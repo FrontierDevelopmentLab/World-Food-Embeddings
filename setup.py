@@ -21,7 +21,7 @@ class PostDevelopCommand(develop):
 install_requires = []  # alternatively, read from `requirements.txt`
 extra_requires = []     # optional dependencies
 test_requires = ['pytest']      # test dependencies
-dev_requires = ['pre-commit']
+dev_requires = ['pre-commit', 'geopandas', 'rasterio', 'gdal']
 
 setup(
     name='wfe',

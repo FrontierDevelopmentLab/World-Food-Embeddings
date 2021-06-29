@@ -15,6 +15,7 @@ from shapely.affinity import affine_transform
 from PIL import Image, ImageDraw
 import pyproj
 import numpy as np
+import pandas as pd
 import rasterio
 from google.auth.transport.requests import AuthorizedSession
 from google.oauth2 import service_account
@@ -139,6 +140,7 @@ class RESTMosaic:
         self.save_path=save_path
         self.workers=workers
         self.cloud_dest=None
+        self.s2tiles_metadata = {}
 
         self.logger = logging.getLogger('RESTMosaic')
         
@@ -282,17 +284,29 @@ class RESTMosaic:
     
     def _mask_by_id(self):
         mask_arr = np.zeros((self.Dy,self.Dx,len(self.image_ids))) 
-
+        # this var keeps the set of s2 times contributing to building the aoi
+        self.aoi_s2tiles_metadata = []
         fills = []
         for ii,_id in enumerate(self.image_ids):
+            s2tile_id = _id[-5:]
             if type(self.s2_tiles)==gpd.GeoDataFrame:
-                granule = self.s2_tiles.loc[_id[-5:],'geometry'] # get the granule from the geodataframe
+                granule = self.s2_tiles.loc[s2tile_id,'geometry'] # get the granule from the geodataframe
+                self.aoi_s2tiles_metadata.append(self.s2_tiles.loc[s2tile_id])
                 granule = ops.unary_union(granule) # reduce geometries
                 granule = granule.intersection(geometry.shape(self.image_geometries[_id])) # get intersection with image pixels
                 granule_utm = ops.transform(self.reproject,granule) # flatten and transform the granule to utm
                 granule_utm = ops.transform(lambda x, y, z=None: (x, y), granule_utm) # remove the z coordinates
             else:
-                granule_ft = utils.load_json_from_bucket('ml4floods',f'worldfloods/s2_tiles/{_id[-5:]}.json')
+                if s2tile_id not in self.s2tiles_metadata.keys():
+                    granule_ft = utils.load_json_from_bucket('fdl2021-wfe-data-dev',f's2_tiles/{s2tile_id}.json')
+                    self.s2tiles_metadata[s2tile_id] = granule_ft
+                else:
+                    granule_ft = self.s2tiles_metadata[s2tile_id]
+                                
+                self.aoi_s2tiles_metadata.append(pd.Series(
+                                                {'geometry': geometry.shape(granule_ft['geometry'])},
+                                                 name= granule_ft['properties']['name']))
+                
                 granule = geometry.shape(granule_ft['geometry'])
                 granule = granule.intersection(geometry.shape(self.image_geometries[_id])) # get intersection with image pixels
                 granule_utm = ops.transform(self.reproject,granule) # transform the granule to utm
@@ -305,6 +319,9 @@ class RESTMosaic:
             mask_arr[...,ii] = np.flip(np.array(im), axis=0) # flip y axis to fill from bottom
             fills.append(mask_arr[...,ii].sum()/mask_arr.shape[0]/mask_arr.shape[1])
 
+        self.aoi_s2tiles_metadata = pd.DataFrame(self.aoi_s2tiles_metadata)
+        # remove duplicate indexes
+        self.aoi_s2tiles_metadata = self.aoi_s2tiles_metadata.groupby(self.aoi_s2tiles_metadata.index).first()
         return mask_arr, fills
     
     def _fill_single_id(self, _id):
