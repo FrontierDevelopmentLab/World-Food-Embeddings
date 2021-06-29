@@ -18,9 +18,14 @@ class PostDevelopCommand(develop):
         develop.run(self)
 
 
-install_requires = []  # alternatively, read from `requirements.txt`
-extra_requires = []     # optional dependencies
-test_requires = ['pytest']      # test dependencies
+install_requires = [
+    'geopandas',
+    'shapely',
+    'rasterio',
+    'pyproj',
+]  # alternatively, read from `requirements.txt`
+extra_requires = []  # optional dependencies
+test_requires = ['pytest']  # test dependencies
 dev_requires = ['pre-commit']
 
 setup(
