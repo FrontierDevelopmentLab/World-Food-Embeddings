@@ -2,36 +2,41 @@
 This script contains all the utility functions that are not specific to a particular kind of dataset.
 These are mainly used for explorations, testing, and demonstrations.
 """
-import os
-import argparse
 import json
+import os
+import pickle
 import subprocess
+from dataclasses import dataclass
+from dataclasses import field
+from io import BytesIO
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict
+from typing import List
+from typing import Optional
+from typing import Tuple
 
 import geopandas as gpd
 import numpy as np
-import rasterio
 from google.cloud import storage
 from shapely.geometry import Polygon
 from shapely.ops import cascaded_union
 
-from dataclasses import dataclass, field
-import subprocess
-from io import BytesIO
-import pickle
 # HOME = str(Path.home())
 
-CLASS_LAND_COPERNICUSEMSHYDRO = ["BH090-Land Subject to Inundation", "BA030-Island", 'BA010-Coastline']
+CLASS_LAND_COPERNICUSEMSHYDRO = [
+    'BH090-Land Subject to Inundation',
+    'BA030-Island',
+    'BA010-Coastline',
+]
 
 
 @dataclass
 class GCPPath:
     full_path: str
-    bucket_id: str = field(default=None)
-    parent_path: str = field(default=None)
-    file_name: str = field(default=None)
-    suffix: str = field(default=None)
+    bucket_id: str
+    file_name: str
+    parent_path: Optional[str] = field(default=None)
+    suffix: Optional[str] = field(default=None)
 
     def __init__(self, full_path):
 
@@ -40,14 +45,16 @@ class GCPPath:
 
         self.full_path = full_path
         #         print(self.full_path)
-        self.bucket_id = str(Path(full_path.split("gs://")[1]).parts[0])
+        self.bucket_id = str(Path(full_path.split('gs://')[1]).parts[0])
 
         #         print(self.bucket_id)
-        self.parent_path = str(Path(full_path.split(self.bucket_id)[1]).parent)[1:]
+        self.parent_path = str(
+            Path(full_path.split(self.bucket_id)[1]).parent,
+        )[1:]
         #         print(self.parent_path)
         self.file_name = str(Path(full_path).name)
         #         print(self.file_name)
-        self.suffix = self.file_name.split(".")[1]
+        self.suffix = self.file_name.split('.')[1]
 
     #         print(self.suffix)
 
@@ -61,10 +68,10 @@ class GCPPath:
         blobs = bucket.list_blobs(prefix=self.parent_path)
         # check if it exists
 
-        files = ["gs://" + str(Path(self.bucket_id).joinpath(x.name)) for x in blobs]
+        files = ['gs://' + str(Path(self.bucket_id).joinpath(x.name)) for x in blobs]
         return files
 
-    def get_files_in_parent_directory_with_suffix(self, suffix:str, **kwargs):
+    def get_files_in_parent_directory_with_suffix(self, suffix: str, **kwargs):
         # initialize client
         client = storage.Client(**kwargs)
         # get bucket
@@ -74,14 +81,16 @@ class GCPPath:
         blobs = bucket.list_blobs(prefix=self.parent_path)
         # check if it exists
         files = [
-            "gs://" + str(Path(self.bucket_id).joinpath(x.name))
+            'gs://' + str(Path(self.bucket_id).joinpath(x.name))
             for x in blobs
             if str(Path(x.name).suffix) == suffix
         ]
         return files
 
     def get_files_in_parent_directory_with_name(
-        self, name: Optional[str] = None, **kwargs
+        self,
+        name: Optional[str] = None,
+        **kwargs,
     ):
         # initialize client
         client = storage.Client(**kwargs)
@@ -95,7 +104,7 @@ class GCPPath:
             name = self.get_file_name_stem()
         # check if it exists
         files = [
-            "gs://" + str(Path(self.bucket_id).joinpath(x.name))
+            'gs://' + str(Path(self.bucket_id).joinpath(x.name))
             for x in blobs
             if name in str(Path(x.name))
         ]
@@ -105,7 +114,10 @@ class GCPPath:
         return str(Path(self.file_name).stem)
 
     def transfer_file_to_bucket(
-        self, destination_bucket_name: str, destination_file_path: str, **kwargs
+        self,
+        destination_bucket_name: str,
+        destination_file_path: str,
+        **kwargs,
     ):
         """Transfers using the google-storage package
         Args:
@@ -133,17 +145,22 @@ class GCPPath:
         destination_bucket = storage_client.get_bucket(destination_bucket_name)
 
         destination_blob_name = str(
-            Path(destination_file_path).joinpath(self.file_name)
+            Path(destination_file_path).joinpath(self.file_name),
         )
         # copy to new destination
-        new_blob = source_bucket.copy_blob(
-            source_blob, destination_bucket, destination_blob_name
+        source_bucket.copy_blob(
+            source_blob,
+            destination_bucket,
+            destination_blob_name,
         )
 
         return self
 
     def transfer_file_to_bucket_gsutils(
-        self, destination_file_path: str, file_name: bool = False, **kwargs
+        self,
+        destination_file_path: str,
+        file_name: bool = False,
+        **kwargs,
     ):
         """Transfers using the gsutils package
         Very useful function when we have files that are quite large.
@@ -171,13 +188,13 @@ class GCPPath:
         # join paths
         if not file_name:
             destination_file_path = str(
-                Path(destination_file_path).joinpath(self.file_name)
+                Path(destination_file_path).joinpath(self.file_name),
             )
         # add prefix
         destination_file_path = add_gcp_prefix(destination_file_path)
 
         subprocess.call(
-            ["gsutil", "cp", f"{self.full_path}", f"{destination_file_path}"]
+            ['gsutil', 'cp', f'{self.full_path}', f'{destination_file_path}'],
         )
 
         return self
@@ -265,7 +282,9 @@ def download_data_from_bucket(
 
         file_name = str(Path(*Path(ifile).parts[1:]))
         save_file_from_bucket(
-            bucket_id, file_name=file_name, destination_file_path=destination_dir
+            bucket_id,
+            file_name=file_name,
+            destination_file_path=destination_dir,
         )
 
 
@@ -284,11 +303,11 @@ def check_file_in_bucket_exists_gs(gs_path: str, **kwargs) -> bool:
     client = storage.Client(**kwargs)
 
     # get bucket
-    bucket_id = gs_path.split("gs://")[-1].split("/")[0]
+    bucket_id = gs_path.split('gs://')[-1].split('/')[0]
     bucket = client.get_bucket(bucket_id)
 
     # get blob
-    filename_full_path = gs_path.replace(f"gs://{bucket_id}/", "")
+    filename_full_path = gs_path.replace(f'gs://{bucket_id}/', '')
     blob = bucket.blob(filename_full_path)
 
     # check if it exists
@@ -296,7 +315,9 @@ def check_file_in_bucket_exists_gs(gs_path: str, **kwargs) -> bool:
 
 
 def check_file_in_bucket_exists(
-    bucket_name: str, filename_full_path: str, **kwargs
+    bucket_name: str,
+    filename_full_path: str,
+    **kwargs,
 ) -> bool:
     """
     Function to check if the file in the bucket exist utilizing Google Cloud Storage
@@ -347,9 +368,9 @@ def load_json_from_bucket(bucket_name: str, filename: str, **kwargs) -> Dict:
 
 
 def filter_land(gpddats: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """ Filter land from pandas dataframe (land class specified in hydrology maps from CopernicusEMS) """
+    """Filter land from pandas dataframe (land class specified in hydrology maps from CopernicusEMS)"""
     isnot_land = gpddats.obj_type.apply(
-        lambda g: g not in CLASS_LAND_COPERNICUSEMSHYDRO
+        lambda g: g not in CLASS_LAND_COPERNICUSEMSHYDRO,
     )
 
     if np.sum(isnot_land) == gpddats.shape[0]:
@@ -363,21 +384,25 @@ def filter_land(gpddats: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     land_geometries = cascaded_union(land_geometries.tolist())
 
     # Not all polygons are valid: filter to valid gpddats_notland
-    gpddats_notland_valid = gpddats_notland[gpddats_notland["geometry"].is_valid]
+    gpddats_notland_valid = gpddats_notland[gpddats_notland['geometry'].is_valid]
 
-    gpddats_notland_valid["geometry"] = gpddats_notland_valid.geometry.apply(
-        lambda g: g.difference(land_geometries)
+    gpddats_notland_valid['geometry'] = gpddats_notland_valid.geometry.apply(
+        lambda g: g.difference(land_geometries),
     )
 
     return gpddats_notland_valid
 
 
 def filter_pols(gpddats: gpd.GeoDataFrame, pol_shapely: Polygon) -> gpd.GeoDataFrame:
-    """ filter pols that do not intersects pol_shapely """
+    """filter pols that do not intersects pol_shapely"""
     gpddats_cp = gpddats[~(gpddats.geometry.isna() | gpddats.geometry.is_empty)].copy()
 
     return (
-        gpddats_cp[gpddats_cp.geometry.apply(lambda g: g.intersects(pol_shapely))]
+        gpddats_cp[
+            gpddats_cp.geometry.apply(
+                lambda g: g.intersects(pol_shapely),
+            )
+        ]
         .reset_index()
         .copy()
     )
@@ -419,7 +444,7 @@ def save_file_from_bucket(bucket_id: str, file_name: str, destination_file_path:
 
     # get full path
     destination_file_name = Path(destination_file_path).joinpath(
-        file_name.split("/")[-1]
+        file_name.split('/')[-1],
     )
     # download data
     blob.download_to_filename(str(destination_file_name))
@@ -494,7 +519,7 @@ def check_path_exists(path: str) -> None:
         None: Returns nothing.
     """
     if not Path(path).is_dir():
-        raise ValueError(f"Unrecognized path: {str(Path(path))}")
+        raise ValueError(f'Unrecognized path: {str(Path(path))}')
     return None
 
 
@@ -553,7 +578,7 @@ def get_files_in_directory(directory: str, suffix: str) -> List[str]:
         List[str]: Returns the list of files that match the given extension
             within the given directory.
     """
-    p = Path(directory).glob(f"*{suffix}")
+    p = Path(directory).glob(f'*{suffix}')
     files = [str(x) for x in p if x.is_file()]
     return files
 
@@ -570,7 +595,7 @@ def get_filenames_in_directory(directory: str, suffix: str) -> List[str]:
         List[str]: Returns the list of files that match the given extension
             within the given directory.
     """
-    p = Path(directory).glob(f"*{suffix}")
+    p = Path(directory).glob(f'*{suffix}')
     files = [str(x.name) for x in p if x.is_file()]
     return files
 
@@ -584,7 +609,10 @@ def get_filenames_in_directory(directory: str, suffix: str) -> List[str]:
 
 
 def get_files_in_bucket_directory_gs(
-    gs_path: str, suffix: str = None, substring: str = None, **kwargs
+    gs_path: str,
+    suffix: str = None,
+    substring: str = None,
+    **kwargs,
 ) -> List[str]:
     """Function to return a list of files in gcp bucket path.
     This function is different from the `get_files_in_bucket_directory()` function
@@ -600,16 +628,16 @@ def get_files_in_bucket_directory_gs(
     client = storage.Client(**kwargs)
 
     # get bucket
-    bucket_id = gs_path.split("gs://")[-1].split("/")[0]
+    bucket_id = gs_path.split('gs://')[-1].split('/')[0]
     bucket = client.get_bucket(bucket_id)
 
     # get blob
-    directory = gs_path.replace(f"gs://{bucket_id}/", "")
+    directory = gs_path.replace(f'gs://{bucket_id}/', '')
     blobs = bucket.list_blobs(prefix=directory)
 
     # check if it exists
     files = [
-        f"gs://{x.bucket.name}/{str(x.name)}"
+        f'gs://{x.bucket.name}/{str(x.name)}'
         for x in blobs
         if ((suffix is None) or (str(Path(x.name).suffix) == suffix))
     ]
@@ -620,7 +648,10 @@ def get_files_in_bucket_directory_gs(
 
 
 def get_files_in_bucket_directory(
-    bucket_id: str, directory: str, suffix: str = None, **kwargs
+    bucket_id: str,
+    directory: str,
+    suffix: str = None,
+    **kwargs,
 ) -> List[str]:
     """Function to return a list of files in bucket directory
     Args:
@@ -648,17 +679,6 @@ def get_files_in_bucket_directory(
     return files
 
 
-def parse_gcp_path(full_path: str) -> Tuple[str]:
-    """Function to parse a GCP bucket file path into smaller components.
-    Args:
-        full_path (str): Full path of a file within a GCP bucket.
-    Returns:
-        Tuple[str]: Returns a tuple of substrings from the full_path that include
-            bucket_id, filepath, and filename.
-    """
-    return None
-
-
 class CustomJSONEncoder(json.JSONEncoder):
 
     # TODO encode shapely.geometry objects
@@ -670,7 +690,7 @@ class CustomJSONEncoder(json.JSONEncoder):
         """
         # Pandas dataframes have a to_json() method, so we'll check for that and
         # return it if so.
-        if hasattr(obj_to_encode, "to_json"):
+        if hasattr(obj_to_encode, 'to_json'):
             return obj_to_encode.to_json()
         # Numpy objects report themselves oddly in error logs, but this generic
         # type mostly captures what we're after.
@@ -680,17 +700,17 @@ class CustomJSONEncoder(json.JSONEncoder):
         if isinstance(obj_to_encode, np.ndarray):
             return obj_to_encode.tolist()
         # torch or tensorflow -> list, pretty straightforward.
-        if hasattr(obj_to_encode, "numpy"):
+        if hasattr(obj_to_encode, 'numpy'):
             return obj_to_encode.numpy().tolist()
         # If none of the above apply, we'll default back to the standard JSON encoding
         # routines and let it work normally.
         return super().default(obj_to_encode)
 
 
-def parse_gcp_path(full_path) -> Tuple[str]:
+def parse_gcp_path(full_path: str) -> Tuple[str, str, str]:
     """Parse the bucket"""
     # parse the components
-    bucket_id = str(Path(full_path.split("gs://")[1]).parts[0])
+    bucket_id = str(Path(full_path.split('gs://')[1]).parts[0])
     file_path = str(Path(full_path.split(bucket_id)[1]).parent)
     file_name = str(Path(full_path).name)
 
@@ -725,8 +745,10 @@ def copy_file_between_gcpbuckets(
     destination_bucket = storage_client.get_bucket(destination_bucket_name)
 
     # copy to new destination
-    new_blob = source_bucket.copy_blob(
-        source_blob, destination_bucket, destination_blob_name
+    source_bucket.copy_blob(
+        source_blob,
+        destination_bucket,
+        destination_blob_name,
     )
 
     return None
@@ -744,9 +766,9 @@ def add_gcp_prefix(filepath: str, bucket_name: Optional[str] = None):
         gs://bucket/test
     """
     if bucket_name is not None:
-        return "gs://" + str(Path(bucket_name).joinpath(filepath))
+        return 'gs://' + str(Path(bucket_name).joinpath(filepath))
     else:
-        return "gs://" + filepath
+        return 'gs://' + filepath
 
 
 def remove_gcp_prefix(filepath: str, gcp_prefix: bool = False):
@@ -760,7 +782,7 @@ def remove_gcp_prefix(filepath: str, gcp_prefix: bool = False):
         >>> add_gcp_prefix("test", "bucket")
         gs://bucket/test
     """
-    filepath = filepath.replace("gs://", "")
+    filepath = filepath.replace('gs://', '')
     if gcp_prefix:
         return str(Path(*Path(filepath).parts[1:]))
     else:
@@ -782,13 +804,13 @@ def write_geojson_to_gcp(gs_path: str, geojson_val: gpd.GeoDataFrame) -> None:
     client = storage.Client()
 
     f = BytesIO()
-    geojson_val.to_file(f, driver="GeoJSON")
+    geojson_val.to_file(f, driver='GeoJSON')
     f.seek(0)
 
-    bucket_id = gs_path.split("gs://")[-1].split("/")[0]
+    bucket_id = gs_path.split('gs://')[-1].split('/')[0]
     bucket = client.get_bucket(bucket_id)
 
-    filename_full_path = gs_path.replace(f"gs://{bucket_id}/", "")
+    filename_full_path = gs_path.replace(f'gs://{bucket_id}/', '')
     blob = bucket.blob(filename_full_path)
 
     blob.upload_from_file(f)
@@ -801,10 +823,10 @@ def write_pickle_to_gcp(gs_path: str, dict_val: dict) -> None:
     pickle.dump(dict_val, f)
     f.seek(0)
 
-    bucket_id = gs_path.split("gs://")[-1].split("/")[0]
+    bucket_id = gs_path.split('gs://')[-1].split('/')[0]
     bucket = client.get_bucket(bucket_id)
 
-    filename_full_path = gs_path.replace(f"gs://{bucket_id}/", "")
+    filename_full_path = gs_path.replace(f'gs://{bucket_id}/', '')
     blob = bucket.blob(filename_full_path)
 
     blob.upload_from_file(f)
@@ -815,10 +837,10 @@ def read_pickle_from_gcp(gs_path) -> dict:
 
     client = storage.Client()
 
-    bucket_id = gs_path.split("gs://")[-1].split("/")[0]
+    bucket_id = gs_path.split('gs://')[-1].split('/')[0]
     bucket = client.get_bucket(bucket_id)
 
-    filename_full_path = gs_path.replace(f"gs://{bucket_id}/", "")
+    filename_full_path = gs_path.replace(f'gs://{bucket_id}/', '')
     blob = bucket.blob(filename_full_path)
 
     pickle_in = blob.download_as_string()
@@ -829,10 +851,10 @@ def read_pickle_from_gcp(gs_path) -> dict:
 
 def write_json_to_gcp(gs_path: str, dict_val: dict) -> None:
     client = storage.Client()
-    bucket_id = gs_path.split("gs://")[-1].split("/")[0]
+    bucket_id = gs_path.split('gs://')[-1].split('/')[0]
     bucket = client.get_bucket(bucket_id)
 
-    filename_full_path = gs_path.replace(f"gs://{bucket_id}/", "")
+    filename_full_path = gs_path.replace(f'gs://{bucket_id}/', '')
     blob = bucket.blob(filename_full_path)
 
     with BytesIO() as f:
@@ -841,13 +863,13 @@ def write_json_to_gcp(gs_path: str, dict_val: dict) -> None:
         blob.upload_from_file(f)
 
 
-def read_json_from_gcp(gs_path: str) ->Dict:
+def read_json_from_gcp(gs_path: str) -> Dict:
     client = storage.Client()
 
-    bucket_id = gs_path.split("gs://")[-1].split("/")[0]
+    bucket_id = gs_path.split('gs://')[-1].split('/')[0]
     bucket = client.get_bucket(bucket_id)
 
-    filename_full_path = gs_path.replace(f"gs://{bucket_id}/", "")
+    filename_full_path = gs_path.replace(f'gs://{bucket_id}/', '')
     blob = bucket.blob(filename_full_path)
     json_string = blob.download_as_string()
     return json.loads(json_string)
