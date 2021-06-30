@@ -19,10 +19,12 @@ class PostDevelopCommand(develop):
 
 
 install_requires = [
+    'numpy',
     'geopandas',
     'shapely',
     'rasterio',
     'pyproj',
+    'earthengine-api',
 ]  # alternatively, read from `requirements.txt`
 extra_requires = []  # optional dependencies
 test_requires = ['pytest']  # test dependencies
