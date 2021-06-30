@@ -12,8 +12,7 @@ def shp_to_geodesic_tiles(shp: Union[geometry.Polygon, geometry.MultiPolygon], p
     """Create a geopandas GeoDataFrame for an input shapely Polygon or MultiPolygon
 
     Args:
-        shp (shapely.geometry.Polygon or shapely.geometry.MultiPolygon): input shapely polygon
-                                                                         or multipolygon with lon,lat wgs84 coordinates
+        shp (shapely.geometry.Polygon or shapely.geometry.MultiPolygon): input shape with lon,lat wgs84 coordinates
         patch_size_m (int): patch size in meters.
     """
 
