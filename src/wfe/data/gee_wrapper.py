@@ -93,11 +93,13 @@ class GEEWrapper:
                 },
             ),
         )
-
-        image_content = response.content
-        arr = np.load(io.BytesIO(image_content))
-        arr = np.dstack([arr[el] for el in arr.dtype.names]).astype(np.int16)
-        return arr
+        try:
+            image_content = response.content
+            arr = np.load(io.BytesIO(image_content))
+            arr = np.dstack([arr[el] for el in arr.dtype.names]).astype(np.int16)
+            return arr
+        except Exception as e:
+            print(f'{image_content} with error {e}')
 
     def mosaic(
         self,
