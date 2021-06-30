@@ -83,6 +83,19 @@ class GEEWrapper:
         dimensions: Tuple[int, int],
         bands: List = ['B4', 'B3', 'B2'],
     ):
+        """Get an image constructed by a mosaic that compose satellite
+            images between the given dates
+
+        Args:
+            start_date (str): start date in %Y-%m-%d format
+            end_date (str): end date in in %Y-%m-%d format
+            coords (Tuple[float, float]): The coordinates from where to get the mosaic
+            dimensions (Tuple[int, int]): Resulting image dimensions (read GEE limitations on data transfer)
+            bands (List, optional): Sen 2 bands. Defaults to ['B4', 'B3', 'B2'].
+
+        Returns:
+            [type]: [description]
+        """
         region = ee.Geometry.Point(coords)
         collection = ee.ImageCollection('COPERNICUS/S2')
         collection = collection.filterBounds(region)
