@@ -1,11 +1,35 @@
 import io
 import json
+from datetime import datetime
+from datetime import timedelta
+from typing import Iterator
 from typing import List
 from typing import Tuple
 
 import ee
 import numpy as np
 from google.auth.transport.requests import AuthorizedSession
+
+
+def date_iterator(start_date: str, end_date: str, day_step: int, format: str = '%Y-%m-%d') -> Iterator[Tuple[str, str]]:
+    """Iterates between a start and end dates by a given step.
+
+    Args:
+        start_date (str): start date
+        end_date (str): end date
+        day_step (int): how many days between each step
+        format (str, optional): date format. Defaults to '%Y-%m-%d'.
+
+    Yields:
+        Iterator[Tuple[str, str]]: an iterator where each element is date range in str format
+    """
+    start = datetime.strptime(start_date, format)
+    end = datetime.strptime(end_date, format)
+    current_start = start
+    for n in range(day_step, int((end - start).days), day_step):
+        current_end = start + timedelta(n)
+        yield current_start.strftime(format), current_end.strftime(format)
+        current_start = current_end
 
 
 class GEEWrapper:
@@ -82,7 +106,7 @@ class GEEWrapper:
         coords: Tuple[float, float],
         dimensions: Tuple[int, int],
         bands: List = ['B4', 'B3', 'B2'],
-    ):
+    ) -> np.ndarray:
         """Get an image constructed by a mosaic that compose satellite
             images between the given dates
 
@@ -102,3 +126,28 @@ class GEEWrapper:
         collection = collection.filterDate(start_date, end_date)
         serialized = ee.serializer.encode(collection.mosaic())
         return self._compute_expression(serialized, coords, dimensions, bands)
+
+    def timeseries_mosaic(
+        self, start_date: str, end_date: str, day_step: int, coords: Tuple[float, float],
+        dimensions: Tuple[int, int],
+        bands: List = ['B4', 'B3', 'B2'],
+    ) -> np.ndarray:
+        """Get mosaic timeseries between given dates at a day_step intervals.
+        For example if day_step is set to 10, it will mosaic images every 10 days
+        having a 10 day timeseries from the same coord location.
+
+        Args:
+            start_date (str): the start date
+            end_date (str): the end date
+            day_step (int): day intervals to sample a new mosaic
+            coords (Tuple[float, float]): The coordinates from where to get the mosaic timeseries
+            dimensions (Tuple[int, int]): Resulting image dimensions (read GEE limitations on data transfer)
+            bands (List, optional):  Sen 2 bands. Defaults to ['B4', 'B3', 'B2'].
+
+        Returns:
+            np.ndarray: Mosaic timeseries
+        """
+        res = []
+        for date_1, date_2 in date_iterator(start_date, end_date, day_step, '%Y-%m-%d'):
+            res.append(self.mosaic(date_1, date_2, coords, dimensions, bands))
+        return np.array(res)
