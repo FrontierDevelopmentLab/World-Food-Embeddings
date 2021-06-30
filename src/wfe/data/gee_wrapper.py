@@ -14,7 +14,7 @@ class GEEWrapper:
         self._session = AuthorizedSession(credentials)
         self._project = gcp_project
 
-    def compute_expression(
+    def _compute_expression(
         self,
         serialized_expression: str,
         coords: Tuple[float, float],
@@ -46,29 +46,46 @@ class GEEWrapper:
 
         response = self._session.post(
             url=url,
-            data=json.dumps({
-                'expression': serialized_expression,
-                'fileFormat': 'NPY',
-                'bandIds': bands,
-                'grid': {
-                    'dimensions': {
-                        'width': dimensions[0],
-                        'height': dimensions[1],
+            data=json.dumps(
+                {
+                    'expression': serialized_expression,
+                    'fileFormat': 'NPY',
+                    'bandIds': bands,
+                    'grid': {
+                        'dimensions': {
+                            'width': dimensions[0],
+                            'height': dimensions[1],
+                        },
+                        'affineTransform': {
+                            'scaleX': scale_x,
+                            'shearX': 0,
+                            'translateX': coords[0],
+                            'shearY': 0,
+                            'scaleY': scale_y,
+                            'translateY': coords[1],
+                        },
+                        'crsCode': 'EPSG:4326',
                     },
-                    'affineTransform': {
-                        'scaleX': scale_x,
-                        'shearX': 0,
-                        'translateX': coords[0],
-                        'shearY': 0,
-                        'scaleY': scale_y,
-                        'translateY': coords[1],
-                    },
-                    'crsCode': 'EPSG:4326',
                 },
-            }),
+            ),
         )
 
         image_content = response.content
         arr = np.load(io.BytesIO(image_content))
         arr = np.dstack([arr[el] for el in arr.dtype.names]).astype(np.int16)
         return arr
+
+    def mosaic(
+        self,
+        start_date: str,
+        end_date: str,
+        coords: Tuple[float, float],
+        dimensions: Tuple[int, int],
+        bands: List = ['B4', 'B3', 'B2'],
+    ):
+        region = ee.Geometry.Point(coords)
+        collection = ee.ImageCollection('COPERNICUS/S2')
+        collection = collection.filterBounds(region)
+        collection = collection.filterDate(start_date, end_date)
+        serialized = ee.serializer.encode(collection.mosaic())
+        return self._compute_expression(serialized, coords, dimensions, bands)
