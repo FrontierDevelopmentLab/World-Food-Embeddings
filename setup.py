@@ -25,6 +25,7 @@ install_requires = [
     'rasterio',
     'pyproj',
     'earthengine-api',
+    'pygc',
 ]  # alternatively, read from `requirements.txt`
 extra_requires = []  # optional dependencies
 test_requires = ['pytest']  # test dependencies
