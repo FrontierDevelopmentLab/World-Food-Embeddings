@@ -21,6 +21,8 @@ from google.cloud import storage
 from shapely.geometry import Polygon
 from shapely.ops import cascaded_union
 
+import math
+
 # HOME = str(Path.home())
 
 CLASS_LAND_COPERNICUSEMSHYDRO = [
