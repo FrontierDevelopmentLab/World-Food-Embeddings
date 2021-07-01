@@ -30,6 +30,26 @@ CLASS_LAND_COPERNICUSEMSHYDRO = [
 ]
 
 
+def latlon2meters(lat, lon):
+    # lat, lon to meters
+    import math
+    r_major = 6378137.000
+    x = r_major * math.radians(lon)
+    scale = x/lon
+    y = 180.0/math.pi * math.log(math.tan(math.pi/4.0 + 
+        lat * (math.pi/180.0)/2.0)) * scale
+    return (y, x)
+
+def meters2latlon(my, mx):
+    "Converts XY point from Spherical Mercator EPSG:900913 to lat/lon in WGS84 Datum"
+
+    lon = (mx / (math.pi * 6378137) ) * 180.0
+    lat = (my / (math.pi * 6378137) ) * 180.0
+
+    lat = 180 / math.pi * (2 * math.atan( math.exp( lat * math.pi / 180.0)) - math.pi / 2.0)
+    return lat, lon
+
+
 @dataclass
 class GCPPath:
     full_path: str
