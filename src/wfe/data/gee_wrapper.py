@@ -248,6 +248,13 @@ class GEEWrapper:
 
         Returns:
             List[ee.batch.Task]: the resulting task. Check status with task.status()
+
+        Example:
+            tasks = gee_wrapper.export_timeseries_mosaic(
+                '2019-06-01', '2019-08-01', 5,
+                [-121.68626826832939,
+                38.059141484827485],
+                (64, 64), ["B4","B3","B2"],'a_bucket', 'a_dirname')
         """
         tasks = []
         for date_1, date_2 in date_iterator(start_date, end_date, day_step, '%Y-%m-%d'):
