@@ -1,11 +1,14 @@
+from functools import partial
 from typing import Union
 
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import pyproj
 from pygc import great_circle
 from pygc import great_distance
 from shapely import geometry
+from shapely.ops import transform
 
 
 def shp_to_geodesic_tiles(shp: Union[geometry.Polygon, geometry.MultiPolygon], patch_size_m: int) -> gpd.GeoDataFrame:
@@ -58,6 +61,53 @@ def shp_to_geodesic_tiles(shp: Union[geometry.Polygon, geometry.MultiPolygon], p
 
     # cast to gpd
     gdf = gpd.GeoDataFrame(tile_df, geometry='geometry')
+
+    # filter out non-intersecting tiles
+    gdf = gdf[gdf.intersects(shp)].reset_index().drop(columns=['index', 'L', 'R', 'B', 'T'])
+
+    return gdf
+
+
+def shp_to_sphmerc_tiles(shp: Union[geometry.Polygon, geometry.MultiPolygon], patch_size_m: int) -> gpd.GeoDataFrame:
+    """Create a geopandas GeoDataFrame for an input shapely Polygon or MultiPolygon
+
+    Args:
+        shp (shapely.geometry.Polygon or shapely.geometry.MultiPolygon): input shape with lon,lat wgs84 coordinates
+        patch_size_m (int): patch size in meters.
+    """
+
+    # create reprojection functions for spherical mercator
+    crs_wgs84 = pyproj.Proj('+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs')  # wgs84 with lon/lat coord order
+    crs_sphmerc = pyproj.Proj('EPSG:900913')
+    reproj_wgs_sphmerc = partial(pyproj.transform, crs_wgs84, crs_sphmerc)
+
+    shp_sphrc = transform(reproj_wgs_sphmerc, shp)  # transform our shape to spherical mercator coords
+
+    # get extents difference and number of tiles
+    Dx = shp_sphrc.bounds[2]-shp_sphrc.bounds[0]
+    Dy = shp_sphrc.bounds[3]-shp_sphrc.bounds[1]
+    Nx = np.ceil(Dx/patch_size_m).astype(int)
+    Ny = np.ceil(Dy/patch_size_m).astype(int)
+
+    # arrange into meshgrid
+    xx, yy = np.meshgrid(
+        np.arange(shp_sphrc.bounds[0], shp_sphrc.bounds[0]+Nx*patch_size_m, patch_size_m),
+        np.arange(shp_sphrc.bounds[1], shp_sphrc.bounds[1]+Ny*patch_size_m, patch_size_m),
+    )
+
+    # cast into dataframe
+    tile_df = pd.DataFrame({'B': yy.flatten(), 'L': xx.flatten()})
+    tile_df['T'] = tile_df['B']+patch_size_m
+    tile_df['R'] = tile_df['L']+patch_size_m
+
+    # make to polygon tiles
+    tile_df['geometry'] = tile_df.apply(lambda row: geometry.box(row['L'], row['B'], row['R'], row['T']), axis=1)
+
+    # cast to gpd
+    gdf = gpd.GeoDataFrame(tile_df, geometry='geometry', crs='EPSG:900913')
+
+    # change crs back to wgs84
+    gdf = gdf.to_crs('EPSG:4326')
 
     # filter out non-intersecting tiles
     gdf = gdf[gdf.intersects(shp)].reset_index().drop(columns=['index', 'L', 'R', 'B', 'T'])
