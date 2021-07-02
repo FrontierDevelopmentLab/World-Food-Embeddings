@@ -18,8 +18,9 @@ from typing import Tuple
 import geopandas as gpd
 import numpy as np
 from google.cloud import storage
-from shapely.geometry import Polygon
+from shapely.geometry import Polygon, Point
 from shapely.ops import cascaded_union
+import shapely
 
 import math
 
@@ -31,6 +32,38 @@ CLASS_LAND_COPERNICUSEMSHYDRO = [
     'BA010-Coastline',
 ]
 
+
+def sample_in_geometry(
+    geom: shapely.geometry, n_samples: int
+) -> List[Point]:
+    """
+    samples points within a shapely object
+
+    args:
+        geom: the shapely object
+        n_samples: the number of samples
+    
+    returns:
+        a list of n_samples shapely Points within geom
+    """
+    r = []
+    
+    # extent of the bounding box of the geometry
+    rangex = geom.bounds[2] - geom.bounds[0]
+    rangey = geom.bounds[3] - geom.bounds[1]
+    p1 = Point(geom.bounds[:2])
+
+    for _ in range(n_samples):
+        # sample a point in the bounding box until it falls within the geometry
+        while (True):
+            p = Point(np.r_[p1.coords][0] + np.random.random(size=2)*np.r_[rangex, rangey])
+            if geom.contains(p):
+                break
+
+        r.append(p)
+        
+    return r
+    
 
 def latlon2meters(lat, lon):
     # lat, lon to meters
@@ -66,19 +99,14 @@ class GCPPath:
         full_path = add_gcp_prefix(remove_gcp_prefix(full_path))
 
         self.full_path = full_path
-        #         print(self.full_path)
         self.bucket_id = str(Path(full_path.split('gs://')[1]).parts[0])
 
-        #         print(self.bucket_id)
         self.parent_path = str(
             Path(full_path.split(self.bucket_id)[1]).parent,
         )[1:]
-        #         print(self.parent_path)
         self.file_name = str(Path(full_path).name)
-        #         print(self.file_name)
         self.suffix = self.file_name.split('.')[1]
 
-    #         print(self.suffix)
 
     def get_files_in_parent_directory(self, **kwargs):
         # initialize client
