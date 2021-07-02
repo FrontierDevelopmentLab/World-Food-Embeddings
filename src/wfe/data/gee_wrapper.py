@@ -1,7 +1,10 @@
+import asyncio
 import io
 import json
+import logging
 from datetime import datetime
 from datetime import timedelta
+from typing import Iterable
 from typing import Iterator
 from typing import List
 from typing import Tuple
@@ -9,13 +12,37 @@ from time import time
 
 import logging
 import hashlib, os, ee
+import aiohttp
+import ee
 import numpy as np
 from . import utils
 from google.auth.transport.requests import AuthorizedSession
 
 logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
-def date_iterator(start_date: str, end_date: str, day_step: int, format: str = '%Y-%m-%d') -> Iterator[Tuple[str, str]]:
+
+async def get(url, session, output):
+    try:
+        async with session.get(url=url) as response:
+            if response.status == 200:
+                resp = await response.read()
+                with open(output, mode='wb') as f:
+                    f.write(resp)
+
+            print(
+                f'Successfully got url {url} with resp of length {len(resp)}.',
+            )
+    except Exception as e:
+        print(f'Unable to get url {url} due to {e.__class__}.')
+
+
+def date_iterator(
+    start_date: str,
+    end_date: str,
+    day_step: int,
+    format: str = '%Y-%m-%d',
+) -> Iterator[Tuple[str, str]]:
     """Iterates between a start and end dates by a given step.
 
     Args:
@@ -107,6 +134,229 @@ class GEEWrapper:
         except Exception as e:
             print(f'{image_content} with error {e}')
 
+    async def download_urls(self, urls: Iterable[Tuple[str, str]]):
+        async with aiohttp.ClientSession() as session:
+            ret = await asyncio.gather(
+                *(get(url[0], session, f'{url[1]}.zip') for url in urls),
+            )
+        print(f'Finalized all. Return is a list of len {len(ret)} outputs.')
+
+    def export_img(
+        self,
+        img: ee.Image,
+        coords: Tuple[float, float],
+        dimensions: Tuple[int, int],
+        description: str,
+        bucket: str,
+        filename: str,
+    ) -> ee.batch.Task:
+        """Create and start an Image task that is added to GEE batch processing.
+
+        Args:
+            img (ee.Image): an GEE Image, for example collection.mosaic()
+            coords (Tuple[float, float]): Starting coords of the region to extract
+            dimensions (Tuple[int, int]): Img dimensions in pixels, ex (256,256)
+            description (str): A description for the task
+            bucket (str): The bucket where to store the results
+            filename (str): The output filename (without extension). Can be a path dir/filename
+
+        Returns:
+            ee.batch.Task: the resulting task. Check status with task.status()
+        """
+        proj = ee.Projection('EPSG:4326').atScale(10).getInfo()
+        scale_y = -proj['transform'][0]
+        scale_x = proj['transform'][4]
+
+        logger.info('Creating new task...')
+        task = ee.batch.Export.image.toCloudStorage(
+            image=img,
+            description=description,
+            bucket=bucket,
+            fileNamePrefix=filename,
+            crs='EPSG:4326',
+            crs_transform=[scale_x, 0, coords[0], 0, scale_y, coords[1]],
+            dimensions=dimensions,
+        )
+        logger.info(f'Starting task {description}...')
+        task.start()
+        return task
+
+    def export_mosaic(
+        self,
+        start_date: str,
+        end_date: str,
+        coords: Tuple[float, float],
+        dimensions: Tuple[int, int],
+        bands: List,
+        bucket: str,
+        dirname: str,
+    ) -> ee.batch.Task:
+        """Start a task to export a mosaic to a bucket
+
+        Args:
+            start_date (str): mosaic start date
+            end_date (str): mosaic end date
+            coords (Tuple[float, float]): Starting coords of the region to extract
+            dimensions (Tuple[int, int]): Mosaic dimensions in pixels, ex (256,256)
+            bands (List): Sen 2 bands to add.
+            bucket (str): The bucket where to store the results
+            dirname (str): The output dir in the bucket
+
+        Returns:
+            ee.batch.Task: the resulting task. Check status with task.status()
+        """
+
+        region = ee.Geometry.Point(coords)
+        collection = ee.ImageCollection('COPERNICUS/S2')
+        collection = collection.select(*bands)
+        collection = collection.filterBounds(region)
+        collection = collection.filterDate(start_date, end_date)
+        collection = collection.mosaic()
+
+        name = f'mosaic_{start_date}_{end_date}_{coords[0]}_{coords[1]}'
+        name += f"_{dimensions[0]}x{dimensions[1]}_{''.join(bands)}"
+
+        filename = f'{dirname}/mosaic/{dimensions[0]}x{dimensions[1]}/'
+        filename += f"{coords[0]}_{coords[1]}/{start_date}_{end_date}_{''.join(bands)}"
+        task = self.export_img(
+            collection,
+            coords,
+            dimensions,
+            name,
+            bucket,
+            filename,
+        )
+        return task
+
+    def export_timeseries_mosaic(
+        self,
+        start_date: str,
+        end_date: str,
+        day_step: int,
+        coords: Tuple[float, float],
+        dimensions: Tuple[int, int],
+        bands: List,
+        bucket: str,
+        dirname: str,
+    ) -> List[ee.batch.Task]:
+        """Export timeseries mosaics between given dates at a day_step intervals.
+        For example if day_step is set to 10, it will mosaic images every 10 days
+        having a 10 day timeseries from the same coord location.
+
+        Args:
+            start_date (str): the start date
+            end_date (str): the end date
+            day_step (int): day intervals to sample a new mosaic
+            coords (Tuple[float, float]): The coordinates from where to get the mosaic timeseries
+            dimensions (Tuple[int, int]): Resulting image dimensions (read GEE limitations on data transfer)
+            bands (List, optional):  Sen 2 bands. Defaults to ['B4', 'B3', 'B2'].
+            bucket (str): The bucket where to store the results
+            dirname (str): The output dir in the bucket
+
+        Returns:
+            List[ee.batch.Task]: the resulting task. Check status with task.status()
+
+        Example:
+            tasks = gee_wrapper.export_timeseries_mosaic(
+                '2019-06-01', '2019-08-01', 5,
+                [-121.68626826832939,
+                38.059141484827485],
+                (64, 64), ["B4","B3","B2"],'a_bucket', 'a_dirname')
+        """
+        tasks = []
+        for date_1, date_2 in date_iterator(start_date, end_date, day_step, '%Y-%m-%d'):
+            logger.info(f'Exporting mosaic for coordinates {coords}')
+            tasks.append(
+                self.export_mosaic(
+                    date_1,
+                    date_2,
+                    coords,
+                    dimensions,
+                    bands,
+                    bucket,
+                    dirname,
+                ),
+            )
+
+        return tasks
+
+    def get_mosaic_url(
+        self,
+        start_date: str,
+        end_date: str,
+        coords: Tuple[float, float],
+        dimensions: Tuple[int, int],
+        bands: List = ['B4', 'B3', 'B2'],
+        file_per_band: bool = True,
+    ) -> Tuple[str, str]:
+
+        proj = ee.Projection('EPSG:4326').atScale(10).getInfo()
+        scale_y = -proj['transform'][0]
+        scale_x = proj['transform'][4]
+
+        region = ee.Geometry.Point(coords)
+        collection = ee.ImageCollection('COPERNICUS/S2')
+        collection = collection.filterBounds(region)
+        collection = collection.filterDate(start_date, end_date)
+        collection = collection.mosaic()
+
+        name = f'mosaic_{coords[0]}_{coords[1]}'
+        url = collection.getDownloadUrl(
+            {
+                'name': name,
+                'crs': 'EPSG:4326',
+                'crs_transform': [scale_x, 0, coords[0], 0, scale_y, coords[1]],
+                'dimensions': dimensions,
+                'bands': bands,
+                'filePerBand': file_per_band,
+            },
+        )
+        return url, name
+
+    def get_timeseries_mosaic_urls(
+        self,
+        start_date: str,
+        end_date: str,
+        day_step: int,
+        coords: Tuple[float, float],
+        dimensions: Tuple[int, int],
+        bands: List = ['B4', 'B3', 'B2'],
+        file_per_band: bool = True,
+    ) -> Iterable[Tuple[str, str]]:
+        """Get mosaic timeseries between given dates at a day_step intervals.
+        For example if day_step is set to 10, it will mosaic images every 10 days
+        having a 10 day timeseries from the same coord location.
+
+        Args:
+            start_date (str): the start date
+            end_date (str): the end date
+            day_step (int): day intervals to sample a new mosaic
+            coords (Tuple[float, float]): The coordinates from where to get the mosaic timeseries
+            dimensions (Tuple[int, int]): Resulting image dimensions (read GEE limitations on data transfer)
+            bands (List, optional):  Sen 2 bands. Defaults to ['B4', 'B3', 'B2'].
+
+        Returns:
+            str: Mosaic timeseries download URL
+        """
+        res = []
+        for date_1, date_2 in date_iterator(start_date, end_date, day_step, '%Y-%m-%d'):
+            try:
+                logger.info(f'Getting mosaic URL for coordinates {coords}')
+                res.append(
+                    self.get_mosaic_url(
+                        date_1,
+                        date_2,
+                        coords,
+                        dimensions,
+                        bands,
+                        file_per_band,
+                    ),
+                )
+            except Exception as e:
+                logger.error(f'Faile to get mosaic for {coords} with exception {e}')
+                continue
+        return res
+
     def mosaic(
         self,
         start_date: str,
@@ -139,7 +389,11 @@ class GEEWrapper:
         return self._compute_expression(serialized, coords, dimensions, bands)
 
     def timeseries_mosaic(
-        self, start_date: str, end_date: str, day_step: int, coords: Tuple[float, float],
+        self,
+        start_date: str,
+        end_date: str,
+        day_step: int,
+        coords: Tuple[float, float],
         dimensions: Tuple[int, int],
         bands: List = ['B4', 'B3', 'B2'],
     ) -> np.ndarray:
@@ -159,8 +413,13 @@ class GEEWrapper:
             np.ndarray: Mosaic timeseries
         """
         res = []
-        for date_1, date_2 in date_iterator(start_date, end_date, day_step, '%Y-%m-%d'):  
-            res.append(self.mosaic(date_1, date_2, coords, dimensions, bands))
+        for date_1, date_2 in date_iterator(start_date, end_date, day_step, '%Y-%m-%d'):
+            try:
+                logger.info(f'Getting mosaic for coordinates {coords}')
+                res.append(self.mosaic(date_1, date_2, coords, dimensions, bands))
+            except Exception as e:
+                logger.error(f'Faile to get mosaic for {coords} with exception {e}')
+                continue
         return np.array(res)
 
 
