@@ -26,6 +26,7 @@ install_requires = [
     'pyproj',
     'earthengine-api',
     'pygc',
+    'aiohttp',
 ]  # alternatively, read from `requirements.txt`
 extra_requires = []  # optional dependencies
 test_requires = ['pytest']  # test dependencies
