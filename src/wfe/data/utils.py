@@ -86,7 +86,7 @@ def sample_in_geometry(
     for _ in range(n_samples):
         # sample a point in the bounding box until it falls within the geometry
         while (True):
-            p = Point(np.r_[p1.coords][0] + np.random.random(size=2)*np.r_[rangex, rangey])
+            p = Point(np.r_[p1.coords][0] + np.random.random(size=2) * np.r_[rangex, rangey])
             if geom.contains(p):
                 break
 
@@ -100,11 +100,10 @@ def latlon2meters(lat, lon):
     import math
     r_major = 6378137.000
     x = r_major * math.radians(lon)
-    scale = x/lon
-    y = 180.0/math.pi * math.log(
+    scale = x / lon
+    y = 180.0 / math.pi * math.log(
         math.tan(
-            math.pi/4.0 +
-            lat * (math.pi/180.0)/2.0,
+            math.pi / 4.0 + lat * (math.pi / 180.0) / 2.0,
         ),
     ) * scale
     return (y, x)

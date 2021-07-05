@@ -20,6 +20,8 @@ from pyproj import Transformer
 
 from . import utils
 
+from . import utils
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
