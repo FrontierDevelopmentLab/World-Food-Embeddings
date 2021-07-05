@@ -16,6 +16,9 @@ import aiohttp
 import ee
 import numpy as np
 from google.auth.transport.requests import AuthorizedSession
+from pyproj import Transformer
+
+from . import utils
 
 from . import utils
 
@@ -97,10 +100,13 @@ class GEEWrapper:
         )
         url = url.format(self._project)
 
-        # Get scales out of the transform.
-        proj = ee.Projection('EPSG:4326').atScale(10).getInfo()
-        scale_y = -proj['transform'][0]
-        scale_x = proj['transform'][4]
+        # Convert to WGS84 coordinates to UTM coordinates
+        crs_code = utils.get_utm_epsg(coords[1], coords[0])  # lat, lon
+        scale_y = -10
+        scale_x = 10
+
+        transformer = Transformer.from_proj('EPSG:4326', crs_code, always_xy=True)
+        UTM_coords = transformer.transform(coords[0], coords[1])
 
         response = self._session.post(
             url=url,
@@ -117,12 +123,12 @@ class GEEWrapper:
                         'affineTransform': {
                             'scaleX': scale_x,
                             'shearX': 0,
-                            'translateX': coords[0],
+                            'translateX': UTM_coords[0],
                             'shearY': 0,
                             'scaleY': scale_y,
-                            'translateY': coords[1],
+                            'translateY': UTM_coords[1],
                         },
-                        'crsCode': 'EPSG:4326',
+                        'crsCode': crs_code,
                     },
                 },
             ),
