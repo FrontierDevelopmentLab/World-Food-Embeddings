@@ -1,5 +1,5 @@
 ## Seasonal Contrast: Unsupervised Pre-Training from Uncurated Remote Sensing Data
-
+.
 ![diagram](.github/images/seco_diagram.png)
 
 This is the official PyTorch implementation of the [SeCo paper](https://arxiv.org/abs/2103.16607):
