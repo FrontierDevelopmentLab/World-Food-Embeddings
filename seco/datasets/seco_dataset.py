@@ -4,9 +4,10 @@ from pathlib import Path
 import numpy as np
 import rasterio
 from PIL import Image
+from pl_bolts.models.self_supervised.moco.transforms import GaussianBlur
+from pl_bolts.models.self_supervised.moco.transforms import imagenet_normalization
 from torch.utils.data import Dataset
 from torchvision import transforms
-from pl_bolts.models.self_supervised.moco.transforms import GaussianBlur, imagenet_normalization
 
 ALL_BANDS = ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B8A', 'B9', 'B11', 'B12']
 RGB_BANDS = ['B4', 'B3', 'B2']
@@ -15,13 +16,13 @@ QUANTILES = {
     'min_q': {
         'B2': 3.0,
         'B3': 2.0,
-        'B4': 0.0
+        'B4': 0.0,
     },
     'max_q': {
         'B2': 88.0,
         'B3': 103.0,
-        'B4': 129.0
-    }
+        'B4': 129.0,
+    },
 }
 
 
@@ -105,9 +106,11 @@ class SeasonalContrastTemporal(SeasonalContrastBase):
 class SeasonalContrastMultiAug(SeasonalContrastBase):
 
     augment = transforms.Compose([
-        transforms.RandomApply([
-            transforms.ColorJitter(0.4, 0.4, 0.4, 0.1)  # not strengthened
-        ], p=0.8),
+        transforms.RandomApply(
+            [
+                transforms.ColorJitter(0.4, 0.4, 0.4, 0.1),  # not strengthened
+            ], p=0.8,
+        ),
         transforms.RandomGrayscale(p=0.2),
         transforms.RandomApply([GaussianBlur([.1, 2.])], p=0.5),
         transforms.RandomHorizontalFlip(),
@@ -115,7 +118,7 @@ class SeasonalContrastMultiAug(SeasonalContrastBase):
     preprocess = transforms.Compose([
         transforms.RandomResizedCrop(224, scale=(0.2, 1.)),
         transforms.ToTensor(),
-        imagenet_normalization()
+        imagenet_normalization(),
     ])
 
     def get_samples(self):
@@ -123,8 +126,8 @@ class SeasonalContrastMultiAug(SeasonalContrastBase):
 
     def __getitem__(self, index):
         root = self.samples[index]
-        sorted_paths = sorted([path for path in root.glob('*') if path.is_dir()], reverse=True)
-        t0, t1, t2 = [read_image(path, self.bands, QUANTILES) for path in np.random.choice(sorted_paths, 3)]
+        sorted_paths = sorted((path for path in root.glob('*') if path.is_dir()), reverse=True)
+        t0, t1, t2 = (read_image(path, self.bands, QUANTILES) for path in np.random.choice(sorted_paths, 3))
 
         q = t0
         k0 = self.augment(t1)

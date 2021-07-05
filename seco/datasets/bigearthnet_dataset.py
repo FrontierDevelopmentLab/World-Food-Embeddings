@@ -5,9 +5,23 @@ import numpy as np
 import rasterio
 from PIL import Image
 from torch.utils.data import Dataset
-from torchvision.datasets.utils import download_and_extract_archive, download_url
+from torchvision.datasets.utils import download_and_extract_archive
+from torchvision.datasets.utils import download_url
 
-ALL_BANDS = ['B01', 'B02', 'B03', 'B04', 'B05', 'B06', 'B07', 'B08', 'B8A', 'B09', 'B11', 'B12']
+ALL_BANDS = [
+    'B01',
+    'B02',
+    'B03',
+    'B04',
+    'B05',
+    'B06',
+    'B07',
+    'B08',
+    'B8A',
+    'B09',
+    'B11',
+    'B12',
+]
 RGB_BANDS = ['B04', 'B03', 'B02']
 
 BAND_STATS = {
@@ -23,7 +37,7 @@ BAND_STATS = {
         'B8A': 2266.46036911,
         'B09': 2246.0605464,
         'B11': 1594.42694882,
-        'B12': 1009.32729131
+        'B12': 1009.32729131,
     },
     'std': {
         'B01': 554.81258967,
@@ -37,27 +51,55 @@ BAND_STATS = {
         'B8A': 1356.13789355,
         'B09': 1302.3292881,
         'B11': 1079.19066363,
-        'B12': 818.86747235
-    }
+        'B12': 818.86747235,
+    },
 }
 
 LABELS = [
-    'Agro-forestry areas', 'Airports',
-    'Annual crops associated with permanent crops', 'Bare rock',
-    'Beaches, dunes, sands', 'Broad-leaved forest', 'Burnt areas',
-    'Coastal lagoons', 'Complex cultivation patterns', 'Coniferous forest',
-    'Construction sites', 'Continuous urban fabric',
-    'Discontinuous urban fabric', 'Dump sites', 'Estuaries',
-    'Fruit trees and berry plantations', 'Green urban areas',
-    'Industrial or commercial units', 'Inland marshes', 'Intertidal flats',
+    'Agro-forestry areas',
+    'Airports',
+    'Annual crops associated with permanent crops',
+    'Bare rock',
+    'Beaches, dunes, sands',
+    'Broad-leaved forest',
+    'Burnt areas',
+    'Coastal lagoons',
+    'Complex cultivation patterns',
+    'Coniferous forest',
+    'Construction sites',
+    'Continuous urban fabric',
+    'Discontinuous urban fabric',
+    'Dump sites',
+    'Estuaries',
+    'Fruit trees and berry plantations',
+    'Green urban areas',
+    'Industrial or commercial units',
+    'Inland marshes',
+    'Intertidal flats',
     'Land principally occupied by agriculture, with significant areas of '
-    'natural vegetation', 'Mineral extraction sites', 'Mixed forest',
-    'Moors and heathland', 'Natural grassland', 'Non-irrigated arable land',
-    'Olive groves', 'Pastures', 'Peatbogs', 'Permanently irrigated land',
-    'Port areas', 'Rice fields', 'Road and rail networks and associated land',
-    'Salines', 'Salt marshes', 'Sclerophyllous vegetation', 'Sea and ocean',
-    'Sparsely vegetated areas', 'Sport and leisure facilities',
-    'Transitional woodland/shrub', 'Vineyards', 'Water bodies', 'Water courses'
+    'natural vegetation',
+    'Mineral extraction sites',
+    'Mixed forest',
+    'Moors and heathland',
+    'Natural grassland',
+    'Non-irrigated arable land',
+    'Olive groves',
+    'Pastures',
+    'Peatbogs',
+    'Permanently irrigated land',
+    'Port areas',
+    'Rice fields',
+    'Road and rail networks and associated land',
+    'Salines',
+    'Salt marshes',
+    'Sclerophyllous vegetation',
+    'Sea and ocean',
+    'Sparsely vegetated areas',
+    'Sport and leisure facilities',
+    'Transitional woodland/shrub',
+    'Vineyards',
+    'Water bodies',
+    'Water courses',
 ]
 
 NEW_LABELS = [
@@ -79,7 +121,7 @@ NEW_LABELS = [
     'Inland wetlands',
     'Coastal wetlands',
     'Inland waters',
-    'Marine waters'
+    'Marine waters',
 ]
 
 GROUP_LABELS = {
@@ -104,7 +146,7 @@ GROUP_LABELS = {
     'Water courses': 'Inland waters',
     'Coastal lagoons': 'Marine waters',
     'Estuaries': 'Marine waters',
-    'Sea and ocean': 'Marine waters'
+    'Sea and ocean': 'Marine waters',
 }
 
 
@@ -122,14 +164,23 @@ class Bigearthnet(Dataset):
     list_file = {
         'train': 'https://storage.googleapis.com/remote_sensing_representations/bigearthnet-train.txt',
         'val': 'https://storage.googleapis.com/remote_sensing_representations/bigearthnet-val.txt',
-        'test': 'https://storage.googleapis.com/remote_sensing_representations/bigearthnet-test.txt'
+        'test': 'https://storage.googleapis.com/remote_sensing_representations/bigearthnet-test.txt',
     }
     bad_patches = [
         'http://bigearth.net/static/documents/patches_with_seasonal_snow.csv',
-        'http://bigearth.net/static/documents/patches_with_cloud_and_shadow.csv'
+        'http://bigearth.net/static/documents/patches_with_cloud_and_shadow.csv',
     ]
 
-    def __init__(self, root, split, bands=None, transform=None, target_transform=None, download=False, use_new_labels=True):
+    def __init__(
+        self,
+        root,
+        split,
+        bands=None,
+        transform=None,
+        target_transform=None,
+        download=False,
+        use_new_labels=True,
+    ):
         self.root = Path(root)
         self.split = split
         self.bands = bands if bands is not None else RGB_BANDS
@@ -167,7 +218,7 @@ class Bigearthnet(Dataset):
         img = np.dstack(channels)
         img = Image.fromarray(img)
 
-        with open(path / f'{patch_id}_labels_metadata.json', 'r') as f:
+        with open(path / f'{patch_id}_labels_metadata.json') as f:
             labels = json.load(f)['labels']
         if self.use_new_labels:
             target = self.get_multihot_new(labels)
@@ -216,12 +267,12 @@ if __name__ == '__main__':
 
     train_dataset = Bigearthnet(
         root=args.data_dir,
-        split='train'
+        split='train',
     )
     make_lmdb(train_dataset, lmdb_file=os.path.join(args.save_dir, 'train.lmdb'))
 
     val_dataset = Bigearthnet(
         root=args.data_dir,
-        split='val'
+        split='val',
     )
     make_lmdb(val_dataset, lmdb_file=os.path.join(args.save_dir, 'val.lmdb'))

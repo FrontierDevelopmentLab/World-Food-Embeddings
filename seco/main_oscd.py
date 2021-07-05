@@ -1,25 +1,27 @@
-from pathlib import Path
-from copy import deepcopy
 from argparse import ArgumentParser
+from copy import deepcopy
+from pathlib import Path
 
+import pytorch_lightning as pl
 import torch
+import wandb
+from datasets.oscd_datamodule import ChangeDetectionDataModule
+from models.moco2_module import MocoV2
+from models.segmentation import get_segmentation_model
+from pytorch_lightning import LightningModule
+from pytorch_lightning import Trainer
+from pytorch_lightning.callbacks import ModelCheckpoint
+from pytorch_lightning.loggers import TensorBoardLogger
+from pytorch_lightning.metrics.classification import F1
+from pytorch_lightning.metrics.classification import Precision
+from pytorch_lightning.metrics.classification import Recall
 from torch.nn import BCEWithLogitsLoss
 from torchvision.models import resnet
-import pytorch_lightning as pl
-from pytorch_lightning import LightningModule, Trainer
-from pytorch_lightning.loggers import TensorBoardLogger
-from pytorch_lightning.callbacks import ModelCheckpoint
-from pytorch_lightning.metrics.classification import Precision, Recall, F1
-import wandb
-wandb.init(project="seco", sync_tensorboard=True)
 
-from datasets.oscd_datamodule import ChangeDetectionDataModule
-from models.segmentation import get_segmentation_model
-from models.moco2_module import MocoV2
+wandb.init(project='seco', sync_tensorboard=True)
 
 
 class SiamSegment(LightningModule):
-
     def __init__(self, backbone, feature_indices, feature_channels):
         super().__init__()
         self.model = get_segmentation_model(backbone, feature_indices, feature_channels)
@@ -71,7 +73,9 @@ class SiamSegment(LightningModule):
 
     def configure_optimizers(self):
         # params = self.model.parameters()
-        params = set(self.model.parameters()).difference(self.model.encoder.parameters())
+        params = set(self.model.parameters()).difference(
+            self.model.encoder.parameters(),
+        )
         optimizer = torch.optim.Adam(params, lr=1e-3, weight_decay=1e-4)
         scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, 0.95)
         return [optimizer], [scheduler]
@@ -100,11 +104,29 @@ if __name__ == '__main__':
     else:
         raise ValueError()
 
-    model = SiamSegment(backbone, feature_indices=(0, 4, 5, 6, 7), feature_channels=(64, 64, 128, 256, 512))
-    model.example_input_array = (torch.zeros((1, 3, 96, 96)), torch.zeros((1, 3, 96, 96)))
+    model = SiamSegment(
+        backbone,
+        feature_indices=(0, 4, 5, 6, 7),
+        feature_channels=(64, 64, 128, 256, 512),
+    )
+    model.example_input_array = (
+        torch.zeros((1, 3, 96, 96)),
+        torch.zeros((1, 3, 96, 96)),
+    )
 
     experiment_name = args.backbone_type
-    logger = TensorBoardLogger(save_dir=str(Path.cwd() / 'logs' / 'oscd'), name=experiment_name)
+    logger = TensorBoardLogger(
+        save_dir=str(Path.cwd() / 'logs' / 'oscd'), name=experiment_name,
+    )
     checkpoint_callback = ModelCheckpoint(filename='{epoch}', save_weights_only=True)
-    trainer = Trainer(gpus=args.gpus, logger=logger, callbacks=[checkpoint_callback], max_epochs=100, weights_summary='full', accelerator='ddp')
+    trainer = Trainer(
+        gpus=args.gpus,
+        logger=logger,
+        callbacks=[
+            checkpoint_callback,
+        ],
+        max_epochs=100,
+        weights_summary='full',
+        accelerator='ddp',
+    )
     trainer.fit(model, datamodule=datamodule)

@@ -1,35 +1,38 @@
 import argparse
 import csv
 import json
-from multiprocessing.dummy import Pool, Lock
 import os
-from collections import OrderedDict
 import time
-from datetime import datetime, timedelta
 import warnings
-warnings.simplefilter('ignore', UserWarning)
+from collections import OrderedDict
+from datetime import datetime
+from datetime import timedelta
+from multiprocessing.dummy import Lock
+from multiprocessing.dummy import Pool
+from typing import Union
 
 import ee
 import numpy as np
 import rasterio
+import shapefile
 import urllib3
+from datasets.seco_dataset import ALL_BANDS
+from datasets.seco_dataset import RGB_BANDS
 from rasterio.transform import Affine
+from shapely.geometry import Point
+from shapely.geometry import shape
 from skimage.exposure import rescale_intensity
 from torchvision.datasets.utils import download_and_extract_archive
-import shapefile
-from shapely.geometry import shape, Point
 
-from datasets.seco_dataset import RGB_BANDS, ALL_BANDS
+warnings.simplefilter('ignore', UserWarning)
 
 
 class GeoSampler:
-
     def sample_point(self):
         raise NotImplementedError()
 
 
 class UniformSampler(GeoSampler):
-
     def sample_point(self):
         lon = np.random.uniform(-180, 180)
         lat = np.random.uniform(-90, 90)
@@ -37,7 +40,6 @@ class UniformSampler(GeoSampler):
 
 
 class GaussianSampler(GeoSampler):
-
     def __init__(self, interest_points=None, std=50):
         if interest_points is None:
             cities = self.get_world_cities()
@@ -63,7 +65,9 @@ class GaussianSampler(GeoSampler):
             reader = csv.DictReader(csvfile, delimiter=',', quotechar='"')
             cities = []
             for row in reader:
-                row['population'] = row['population'].replace('.', '') if row['population'] else '0'
+                row['population'] = (
+                    row['population'].replace('.', '') if row['population'] else '0'
+                )
                 cities.append(row)
         return cities
 
@@ -79,7 +83,6 @@ class GaussianSampler(GeoSampler):
 
 
 class BoundedUniformSampler(GeoSampler):
-
     def __init__(self, boundaries=None):
         if boundaries is None:
             self.boundaries = self.get_country_boundaries()
@@ -97,8 +100,13 @@ class BoundedUniformSampler(GeoSampler):
             return self.sample_point()
 
     @staticmethod
-    def get_country_boundaries(download_root=os.path.expanduser('~/.cache/naturalearth')):
-        url = 'https://www.naturalearthdata.com/http//www.naturalearthdata.com/download/110m/cultural/ne_110m_admin_0_countries.zip'
+    def get_country_boundaries(
+        download_root=os.path.expanduser('~/.cache/naturalearth'),
+    ):
+        url = (
+            'https://www.naturalearthdata.com/http//www.naturalearthdata.com/'
+            'download/110m/cultural/ne_110m_admin_0_countries.zip'
+        )
         filename = 'ne_110m_admin_0_countries.shp'
         if not os.path.exists(os.path.join(download_root, os.path.basename(url))):
             download_and_extract_archive(url, download_root)
@@ -135,7 +143,9 @@ def filter_collection(collection, coords, period=None):
     filtered = filtered.filterBounds(ee.Geometry.Point(coords))  # filter region
     if filtered.size().getInfo() == 0:
         raise ee.EEException(
-            f'ImageCollection.filter: No suitable images found in ({coords[1]:.4f}, {coords[0]:.4f}) between {period[0]} and {period[1]}.')
+            f'ImageCollection.filter: No suitable images found in ({coords[1]:.4f}, {coords[0]:.4f})'
+            f' between {period[0]} and {period[1]}.',
+        )
     return filtered
 
 
@@ -144,7 +154,7 @@ def center_crop(img, out_size):
     crop_height, crop_width = out_size
     crop_top = int((image_height - crop_height + 1) * 0.5)
     crop_left = int((image_width - crop_width + 1) * 0.5)
-    return img[crop_top:crop_top+crop_height, crop_left:crop_left+crop_width]
+    return img[crop_top:crop_top + crop_height, crop_left:crop_left + crop_width]
 
 
 def adjust_coords(coords, old_size, new_size):
@@ -154,7 +164,10 @@ def adjust_coords(coords, old_size, new_size):
     yoff = int((old_size[0] - new_size[0] + 1) * 0.5)
     return [
         [coords[0][0] + (xoff * xres), coords[0][1] - (yoff * yres)],
-        [coords[0][0] + ((xoff + new_size[1]) * xres), coords[0][1] - ((yoff + new_size[0]) * yres)]
+        [
+            coords[0][0] + ((xoff + new_size[1]) * xres),
+            coords[0][1] - ((yoff + new_size[0]) * yres),
+        ],
     ]
 
 
@@ -185,19 +198,24 @@ def get_patch(collection, coords, radius, bands=None, crop=None):
     coords = np.array(features['geometry']['coordinates'][0])
     coords = [
         [coords[:, 0].min(), coords[:, 1].max()],
-        [coords[:, 0].max(), coords[:, 1].min()]
+        [coords[:, 0].max(), coords[:, 1].min()],
     ]
     if crop is not None:
         band = bands[0]
-        old_size = (len(features['properties'][band]), len(features['properties'][band][0]))
+        old_size = (
+            len(features['properties'][band]),
+            len(features['properties'][band][0]),
+        )
         new_size = raster[band].shape[:2]
         coords = adjust_coords(coords, old_size, new_size)
 
-    return OrderedDict({
-        'raster': raster,
-        'coords': coords,
-        'metadata': get_properties(image)
-    })
+    return OrderedDict(
+        {
+            'raster': raster,
+            'coords': coords,
+            'metadata': get_properties(image),
+        },
+    )
 
 
 def get_random_patch(collection, sampler, debug=False, **kwargs):
@@ -226,7 +244,9 @@ def get_random_patches(collection, sampler, dates, debug=False, **kwargs):
     delta = timedelta(days=np.random.randint(365))
     periods = [get_period(date - delta, days=15) for date in dates]
     try:
-        filtered_collections = [filter_collection(collection, coords, p) for p in periods]
+        filtered_collections = [
+            filter_collection(collection, coords, p) for p in periods
+        ]
         patches = [get_patch(c, coords, **kwargs) for c in filtered_collections]
     except (ee.EEException, urllib3.exceptions.HTTPError) as e:
         if debug:
@@ -239,7 +259,12 @@ def save_geotiff(img, coords, filename):
     height, width, channels = img.shape
     xres = (coords[1][0] - coords[0][0]) / width
     yres = (coords[0][1] - coords[1][1]) / height
-    transform = Affine.translation(coords[0][0] - xres / 2, coords[0][1] + yres / 2) * Affine.scale(xres, -yres)
+    transform = (
+        Affine.translation(
+            coords[0][0] - xres / 2,
+            coords[0][1] + yres / 2,
+        ) * Affine.scale(xres, - yres)
+    )
     profile = {
         'driver': 'GTiff',
         'width': width,
@@ -248,7 +273,7 @@ def save_geotiff(img, coords, filename):
         'crs': '+proj=latlong',
         'transform': transform,
         'dtype': img.dtype,
-        'compress': 'JPEG'
+        'compress': 'JPEG',
     }
     with rasterio.open(filename, 'w', **profile) as f:
         f.write(img.transpose(2, 0, 1))
@@ -264,7 +289,11 @@ def save_patch(raster, coords, metadata, path, preview=False):
 
     if preview:
         rgb = np.dstack([raster[band] for band in RGB_BANDS])
-        rgb = rescale_intensity(rgb, in_range=(0, 255 * 0.3), out_range=(0, 255)).astype(np.uint8)
+        rgb = rescale_intensity(
+            rgb,
+            in_range=(0, 255 * 0.3),
+            out_range=(0, 255),
+        ).astype(np.uint8)
         save_geotiff(rgb, coords, os.path.join(path, f'{patch_id}.tif'))
 
     with open(os.path.join(patch_path, 'metadata.json'), 'w') as f:
@@ -272,7 +301,6 @@ def save_patch(raster, coords, metadata, path, preview=False):
 
 
 class Counter:
-
     def __init__(self, start=0):
         self.value = start
         self.lock = Lock()
@@ -316,14 +344,34 @@ if __name__ == '__main__':
     crop10 = (264, 264)
     crop20 = (132, 132)
     crop60 = (44, 44)
-    crop = {'B1': crop60, 'B2': crop10, 'B3': crop10, 'B4': crop10, 'B5': crop20, 'B6': crop20, 'B7': crop20,
-            'B8': crop10, 'B8A': crop20, 'B9': crop60, 'B11': crop20, 'B12': crop20}
+    crop = {
+        'B1': crop60,
+        'B2': crop10,
+        'B3': crop10,
+        'B4': crop10,
+        'B5': crop20,
+        'B6': crop20,
+        'B7': crop20,
+        'B8': crop10,
+        'B8A': crop20,
+        'B9': crop60,
+        'B11': crop20,
+        'B12': crop20,
+    }
 
     start_time = time.time()
     counter = Counter()
 
     def worker(idx):
-        patches = get_random_patches(collection, sampler, dates, radius=1325, bands=ALL_BANDS, crop=crop, debug=args.debug)
+        patches = get_random_patches(
+            collection,
+            sampler,
+            dates,
+            radius=1325,
+            bands=ALL_BANDS,
+            crop=crop,
+            debug=args.debug,
+        )
         if args.save_path is not None:
             location_path = os.path.join(args.save_path, f'{idx:06d}')
             os.makedirs(location_path, exist_ok=True)
@@ -333,13 +381,14 @@ if __name__ == '__main__':
                     coords=patch['coords'],
                     metadata=patch['metadata'],
                     path=location_path,
-                    preview=args.preview
+                    preview=args.preview,
                 )
         count = counter.update(len(patches))
         if count % args.log_freq == 0:
             print(f'Downloaded {count} images in {time.time() - start_time:.3f}s.')
         return
 
+    indices: Union[range, map[int]]
     if args.indices_file is not None:
         indices = map(int, open(args.indices_file).readlines())
     else:

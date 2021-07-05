@@ -2,11 +2,12 @@ from argparse import ArgumentParser
 from itertools import chain
 
 import torch
-from torch import nn, optim
 import torch.nn.functional as F
 import torchvision
-from pytorch_lightning import LightningModule
 from pl_bolts.metrics import precision_at_k
+from pytorch_lightning import LightningModule
+from torch import nn
+from torch import optim
 
 
 class MocoV2(LightningModule):
@@ -44,10 +45,10 @@ class MocoV2(LightningModule):
             param_k.requires_grad = False  # not update by gradient
 
         # create the queue
-        self.register_buffer("queue", torch.randn(emb_spaces, emb_dim, num_negatives))
+        self.register_buffer('queue', torch.randn(emb_spaces, emb_dim, num_negatives))
         self.queue = nn.functional.normalize(self.queue, dim=1)
 
-        self.register_buffer("queue_ptr", torch.zeros(emb_spaces, 1, dtype=torch.long))
+        self.register_buffer('queue_ptr', torch.zeros(emb_spaces, 1, dtype=torch.long))
 
     @torch.no_grad()
     def _momentum_update_key_encoder(self):
@@ -124,7 +125,7 @@ class MocoV2(LightningModule):
             z_pos = z_k[i]
             z_neg = self.queue[i].clone().detach()
             if i > 0:  # embedding space 0 is invariant to all augmentations
-                z_neg = torch.cat([z_neg, *[z_k[j].T for j in range(self.hparams.emb_spaces) if j != i]], dim=1)
+                z_neg = torch.cat([z_neg, *(z_k[j].T for j in range(self.hparams.emb_spaces) if j != i)], dim=1)
 
             # compute logits
             # Einstein sum is more intuitive
@@ -167,9 +168,11 @@ class MocoV2(LightningModule):
 
     def configure_optimizers(self):
         params = chain(self.encoder_q.parameters(), self.heads_q.parameters())
-        optimizer = optim.SGD(params, self.hparams.learning_rate,
-                              momentum=self.hparams.momentum,
-                              weight_decay=self.hparams.weight_decay)
+        optimizer = optim.SGD(
+            params, self.hparams.learning_rate,
+            momentum=self.hparams.momentum,
+            weight_decay=self.hparams.weight_decay,
+        )
         return optimizer
 
     @staticmethod
@@ -195,8 +198,10 @@ def concat_all_gather(tensor):
     Performs all_gather operation on the provided tensors.
     *** Warning ***: torch.distributed.all_gather has no gradient.
     """
-    tensors_gather = [torch.ones_like(tensor)
-                      for _ in range(torch.distributed.get_world_size())]
+    tensors_gather = [
+        torch.ones_like(tensor)
+        for _ in range(torch.distributed.get_world_size())
+    ]
     torch.distributed.all_gather(tensors_gather, tensor, async_op=False)
 
     output = torch.cat(tensors_gather, dim=0)

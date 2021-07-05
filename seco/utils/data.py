@@ -1,9 +1,10 @@
 import pickle
 
+import lmdb
 import numpy as np
 from PIL import Image
-from torch.utils.data import Dataset, DataLoader
-import lmdb
+from torch.utils.data import DataLoader
+from torch.utils.data import Dataset
 from tqdm import tqdm
 
 
@@ -29,7 +30,7 @@ def random_subset(dataset, frac, seed=None):
     return Subset(dataset, indices)
 
 
-class _RepeatSampler(object):
+class _RepeatSampler:
     """
     Sampler that repeats forever.
     Args:

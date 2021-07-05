@@ -1,10 +1,9 @@
 import random
 
+from datasets.oscd_dataset import ChangeDetectionDataset
+from pytorch_lightning import LightningDataModule
 from torch.utils.data import DataLoader
 from torchvision.transforms import functional as TF
-from pytorch_lightning import LightningDataModule
-
-from datasets.oscd_dataset import ChangeDetectionDataset
 
 
 class RandomFlip:
@@ -63,13 +62,13 @@ class ChangeDetectionDataModule(LightningDataModule):
             self.data_dir,
             split='train',
             transform=Compose([RandomFlip(), RandomRotation(), ToTensor()]),
-            patch_size=self.patch_size
+            patch_size=self.patch_size,
         )
         self.val_dataset = ChangeDetectionDataset(
             self.data_dir,
             split='test',
             transform=ToTensor(),
-            patch_size=self.patch_size
+            patch_size=self.patch_size,
         )
 
     def train_dataloader(self):
@@ -79,7 +78,7 @@ class ChangeDetectionDataModule(LightningDataModule):
             shuffle=True,
             num_workers=8,
             drop_last=True,
-            pin_memory=True
+            pin_memory=True,
         )
 
     def val_dataloader(self):
@@ -89,5 +88,5 @@ class ChangeDetectionDataModule(LightningDataModule):
             shuffle=True,
             num_workers=8,
             drop_last=True,
-            pin_memory=True
+            pin_memory=True,
         )

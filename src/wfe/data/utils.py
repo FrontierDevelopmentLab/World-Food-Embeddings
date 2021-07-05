@@ -3,6 +3,7 @@ This script contains all the utility functions that are not specific to a partic
 These are mainly used for explorations, testing, and demonstrations.
 """
 import json
+import math
 import os
 import pickle
 import subprocess
@@ -17,12 +18,11 @@ from typing import Tuple
 
 import geopandas as gpd
 import numpy as np
-from google.cloud import storage
-from shapely.geometry import Polygon, Point
-from shapely.ops import cascaded_union
 import shapely
-
-import math
+from google.cloud import storage
+from shapely.geometry import Point
+from shapely.geometry import Polygon
+from shapely.ops import cascaded_union
 
 # HOME = str(Path.home())
 
@@ -34,7 +34,7 @@ CLASS_LAND_COPERNICUSEMSHYDRO = [
 
 
 def sample_in_geometry(
-    geom: shapely.geometry, n_samples: int
+    geom: shapely.geometry, n_samples: int,
 ) -> List[Point]:
     """
     samples points within a shapely object
@@ -42,12 +42,12 @@ def sample_in_geometry(
     args:
         geom: the shapely object
         n_samples: the number of samples
-    
+
     returns:
         a list of n_samples shapely Points within geom
     """
     r = []
-    
+
     # extent of the bounding box of the geometry
     rangex = geom.bounds[2] - geom.bounds[0]
     rangey = geom.bounds[3] - geom.bounds[1]
@@ -56,32 +56,36 @@ def sample_in_geometry(
     for _ in range(n_samples):
         # sample a point in the bounding box until it falls within the geometry
         while (True):
-            p = Point(np.r_[p1.coords][0] + np.random.random(size=2)*np.r_[rangex, rangey])
+            p = Point(np.r_[p1.coords][0] + np.random.random(size=2) * np.r_[rangex, rangey])
             if geom.contains(p):
                 break
 
         r.append(p)
-        
+
     return r
-    
+
 
 def latlon2meters(lat, lon):
     # lat, lon to meters
     import math
     r_major = 6378137.000
     x = r_major * math.radians(lon)
-    scale = x/lon
-    y = 180.0/math.pi * math.log(math.tan(math.pi/4.0 + 
-        lat * (math.pi/180.0)/2.0)) * scale
+    scale = x / lon
+    y = 180.0 / math.pi * math.log(
+        math.tan(
+            math.pi / 4.0 + lat * (math.pi / 180.0) / 2.0,
+        ),
+    ) * scale
     return (y, x)
 
+
 def meters2latlon(my, mx):
-    "Converts XY point from Spherical Mercator EPSG:900913 to lat/lon in WGS84 Datum"
+    'Converts XY point from Spherical Mercator EPSG:900913 to lat/lon in WGS84 Datum'
 
-    lon = (mx / (math.pi * 6378137) ) * 180.0
-    lat = (my / (math.pi * 6378137) ) * 180.0
+    lon = (mx / (math.pi * 6378137)) * 180.0
+    lat = (my / (math.pi * 6378137)) * 180.0
 
-    lat = 180 / math.pi * (2 * math.atan( math.exp( lat * math.pi / 180.0)) - math.pi / 2.0)
+    lat = 180 / math.pi * (2 * math.atan(math.exp(lat * math.pi / 180.0)) - math.pi / 2.0)
     return lat, lon
 
 
@@ -106,7 +110,6 @@ class GCPPath:
         )[1:]
         self.file_name = str(Path(full_path).name)
         self.suffix = self.file_name.split('.')[1]
-
 
     def get_files_in_parent_directory(self, **kwargs):
         # initialize client

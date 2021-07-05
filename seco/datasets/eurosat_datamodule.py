@@ -1,8 +1,7 @@
+from datasets.eurosat_dataset import EurosatDataset
+from pytorch_lightning import LightningDataModule
 from torch.utils.data import DataLoader
 from torchvision import transforms as T
-from pytorch_lightning import LightningDataModule
-
-from datasets.eurosat_dataset import EurosatDataset
 
 
 class EurosatDataModule(LightningDataModule):
@@ -26,7 +25,7 @@ class EurosatDataModule(LightningDataModule):
             shuffle=True,
             num_workers=8,
             drop_last=True,
-            pin_memory=True
+            pin_memory=True,
         )
 
     def val_dataloader(self):
@@ -36,5 +35,5 @@ class EurosatDataModule(LightningDataModule):
             shuffle=False,
             num_workers=8,
             drop_last=True,
-            pin_memory=True
+            pin_memory=True,
         )
