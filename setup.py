@@ -27,6 +27,8 @@ install_requires = [
     'earthengine-api',
     'pygc',
     'aiohttp',
+    'torch==1.7.1+cu110',
+    'torchvision==0.8.2+cu110',
 ]  # alternatively, read from `requirements.txt`
 extra_requires = []  # optional dependencies
 test_requires = ['pytest']  # test dependencies
