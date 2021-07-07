@@ -29,6 +29,7 @@ from shapely.geometry import Polygon
 from shapely.ops import cascaded_union
 from wfe.data import xarray_utils
 
+
 # HOME = str(Path.home())
 
 CLASS_LAND_COPERNICUSEMSHYDRO = [
@@ -1015,3 +1016,45 @@ def open_rasterio_multiple(
     X.attrs['fill_value_default'] = fill_value_default
 
     return X
+
+
+def getresolution(data: xarray.DataArray) -> Tuple[float, float]:
+    """ Return absolution value of resolution in x and y axes """
+    resx = float(abs(data.coords['x'][1] - data.coords['x'][0]))
+    resy = float(abs(data.coords['y'][1] - data.coords['y'][0]))
+    return resx, resy
+
+
+def coords_to_bounds_transform(
+    coords: xarray.Coordinate,
+) -> Tuple[Tuple[float, float, float, float], rasterio.Affine]:
+    """
+    Compute the bounds and the geotransform from the coordinates of a xarray.DataArray object.
+
+    This function is an inverse of the coordinates computation that is in `xarray.open_rasterio`
+
+    Args:
+        coords: if `data` is an xarray.DataArray object data.coords has its coordinates
+
+    Returns:
+        Bounds and geotransform of the coordinates.
+    """
+
+    resx = float(abs(coords['x'][1] - coords['x'][0]))
+    resy = float(abs(coords['y'][1] - coords['y'][0]))
+    resx2 = resx / 2.
+    resy2 = resy / 2.
+
+    x_min = float(coords['x'][0] - resx2)
+    x_max = float(coords['x'][-1] - resx2 + resx)  # why not + resx2
+    y_max = float(coords['y'][0] + resy2)
+    y_min = float(coords['y'][-1] + resy2 - resy)  # why not - resy2
+
+    # We add in the y coordinate because images are referenced from top coordinate,
+    # see xarray.open_rasterio
+    bounds = (x_min, y_min, x_max, y_max)
+
+    # Compute affine transform for a given bounding box and resolution.
+    transform = rasterio.transform.from_origin(bounds[0], bounds[3], resx, resy)
+
+    return bounds, transform
