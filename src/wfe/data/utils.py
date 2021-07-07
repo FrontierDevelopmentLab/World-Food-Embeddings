@@ -27,7 +27,6 @@ from google.cloud import storage
 from shapely.geometry import Point
 from shapely.geometry import Polygon
 from shapely.ops import cascaded_union
-from wfe.data import xarray_utils
 
 
 # HOME = str(Path.home())
@@ -1011,8 +1010,8 @@ def open_rasterio_multiple(
     else:
         X = xarray.concat(xr_list, dim='band')  # concat though band dimension
 
-    X.attrs['bounds'], X.attrs['transform'] = xarray_utils.coords_to_bounds_transform(X.coords)
-    X.attrs['resolution'] = xarray_utils.getresolution(X)
+    X.attrs['bounds'], X.attrs['transform'] = coords_to_bounds_transform(X.coords)
+    X.attrs['resolution'] = getresolution(X)
     X.attrs['fill_value_default'] = fill_value_default
 
     return X
