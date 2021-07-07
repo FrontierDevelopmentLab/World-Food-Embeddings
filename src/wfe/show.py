@@ -104,9 +104,10 @@ def show(
     figure_kwargs['figsize'] = (columns * s, rows * s)
 
     if ax is None:
-        _, ax = plt.subplots(rows, columns, tight_layout=True, squeeze=False, **figure_kwargs)[1]
+        _, ax = plt.subplots(rows, columns, tight_layout=True, squeeze=False, **figure_kwargs)
+        ax = np.array(ax)
         if order == 'C':
-            ax = np.array(ax).T
+            ax = ax.T
         ax = ax.flatten()
     else:
         pass
