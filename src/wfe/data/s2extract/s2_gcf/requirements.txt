@@ -4,3 +4,5 @@ xarray[io]
 zarr
 gcsfs
 dask[complete]
+shapely
+pyproj
