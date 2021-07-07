@@ -15,14 +15,19 @@ from typing import Dict
 from typing import List
 from typing import Optional
 from typing import Tuple
+from typing import Union
 
 import geopandas as gpd
 import numpy as np
+import rasterio
+import rioxarray
 import shapely
+import xarray
 from google.cloud import storage
 from shapely.geometry import Point
 from shapely.geometry import Polygon
 from shapely.ops import cascaded_union
+from wfe.data import xarray_utils
 
 # HOME = str(Path.home())
 
@@ -956,3 +961,57 @@ def read_json_from_gcp(gs_path: str) -> Dict:
     blob = bucket.blob(filename_full_path)
     json_string = blob.download_as_string()
     return json.loads(json_string)
+
+
+def open_rasterio_multiple(
+    paths: List[str],
+    use_xarray: bool = True,
+    time: bool = False,
+    fill_value_default: Union[int, float] = 0.,
+    chunk_xy: int = 1024 * (2**0),
+) -> xarray.DataArray:
+    '''
+    Open multiple files with xarray.open_rasterio.
+    Args:
+        paths: files to open.
+        use_xarray: (default=True). Return a list of xarray.DataArray objects.
+            Otherwise, a list of DatasetReader objects.
+        time: If use_xarray==True, returns a single (T, C, H, W) load time-cube.
+        chunk_xy: (default=1024*(2**4)).
+            Chunk sizes along x and y dimensions. If chunks is provided,
+            it is used to load each DataArray into a dask array.
+        fill_value_default: value to fill areas out of the raster
+    Returns:
+        list of rasterio.DataReader or xarray.DataArray.
+    '''
+
+    if chunk_xy is None:
+        chunks = None
+    else:
+        chunks = {'x': chunk_xy, 'y': chunk_xy}
+
+    xr_list = []
+    for p in paths:
+        # opening with xarray (xarray.open_rasterio) can't read from different processes
+        # because rasterio.DatasetReader is not process safe.
+        # See https://rasterio.readthedocs.io/en/latest/topics/concurrency.html
+        X_iter = rioxarray.open_rasterio(p, parse_coordinates=True, chunks=chunks, cache=False, lock=False)
+
+        # Set manually the crs as in rasterio otherwise reproject fail for LIR rasters
+        with rasterio.open(p) as src:
+            X_iter.attrs['crs'] = src.crs
+
+        xr_list.append(X_iter)
+
+    if time:
+        dates = xarray.Variable('time', range(len(xr_list)))
+        X = xarray.concat(xr_list, dim=dates)
+        # Bounds attribute - useful for finding overlaps
+    else:
+        X = xarray.concat(xr_list, dim='band')  # concat though band dimension
+
+    X.attrs['bounds'], X.attrs['transform'] = xarray_utils.coords_to_bounds_transform(X.coords)
+    X.attrs['resolution'] = xarray_utils.getresolution(X)
+    X.attrs['fill_value_default'] = fill_value_default
+
+    return X
