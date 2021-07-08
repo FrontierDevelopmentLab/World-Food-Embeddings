@@ -241,7 +241,9 @@ def create_patches(request):
         <http://flask.pocoo.org/docs/1.0/api/#flask.Flask.make_response>.
     """
 
-    request_json = json.loads(request.get_json(silent=True))
+    json_data = request.get_json(silent=True)
+    print(json_data)
+    request_json = json.loads(json_data)
     create_structure = request_json.get('create_structure')
     base_SAFE_url = request_json.get('base_SAFE_url')
     mrgs_tile = request_json.get('mrgs_tile')
