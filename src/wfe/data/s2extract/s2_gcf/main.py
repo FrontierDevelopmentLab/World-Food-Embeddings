@@ -193,7 +193,9 @@ def get_pixels_xy_coordinates(
 
 
 def get_tile_url(
-    base_SAFE_url: str, resolution: str = '10m', band: str = 'B02',
+    base_SAFE_url: str,
+    resolution: str = '10m',
+    band: str = 'B02',
 ) -> Optional[str]:
     """Gets the jp2 image file for a given resolution and band for the given SAFE url
 
@@ -225,7 +227,7 @@ def get_patch(img_path: str, dy: int, dx: int, patch_size: int) -> np.ndarray:
     return w
 
 
-def get_coords_in_tile(request):
+def create_patches(request):
     """HTTP Cloud Function.
     deploy with:
     gcloud functions deploy create_patch_test --runtime python38
