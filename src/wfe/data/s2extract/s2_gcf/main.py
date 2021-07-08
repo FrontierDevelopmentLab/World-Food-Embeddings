@@ -242,7 +242,6 @@ def create_patches(request):
     """
 
     request_json = json.loads(request.get_json(silent=True))
-    print(request_json)
     create_structure = request_json.get('create_structure')
     base_SAFE_url = request_json.get('base_SAFE_url')
     mrgs_tile = request_json.get('mrgs_tile')
