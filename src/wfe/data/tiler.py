@@ -8,7 +8,182 @@ import pyproj
 from pygc import great_circle
 from pygc import great_distance
 from shapely import geometry
+from shapely.ops import cascaded_union
 from shapely.ops import transform
+from wfe.data.utils import get_utm_epsg
+
+
+def utm_reprojs(utm_crs):
+
+    proj_wgs = pyproj.Proj('+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs')
+
+    # define the UTM projection using the utm zone
+    proj_utm = pyproj.Proj(utm_crs)
+
+    # create reprojection functions using functools.partial
+    reproj_wgs_utm = partial(pyproj.transform, proj_wgs, proj_utm)
+    reproj_utm_wgs = partial(pyproj.transform, proj_utm, proj_wgs)
+
+    return {'wgs2utm': reproj_wgs_utm, 'utm2wgs': reproj_utm_wgs}
+
+
+def shp_to_utm_tiles(
+    shp: Union[geometry.Polygon, geometry.MultiPolygon],
+    s2_path: str,
+    patch_size_m: int = None,
+    N_subtiles: int = None,
+) -> gpd.GeoDataFrame:
+    """Create a geopandas GeoDataFrame for an input shapely Polygon or MultiPolygon
+
+    Args:
+        shp (shapely.geometry.Polygon or shapely.geometry.MultiPolygon): input shape with lon,lat wgs84 coordinates
+        patch_size_m (int): patch size in meters.
+    """
+
+    def explode_m(utm_geom, patch_size):
+
+        mini_df = pd.DataFrame(columns=['L', 'R', 'B', 'T'])
+
+        Nx = np.ceil((utm_geom.bounds[2] - 9800 - utm_geom.bounds[0]) / patch_size)
+        Ny = np.ceil((utm_geom.bounds[3] - 9800 - utm_geom.bounds[1]) / patch_size)
+
+        L = np.arange(utm_geom.bounds[0], utm_geom.bounds[0] + Nx * patch_size, patch_size)
+        B = np.arange(utm_geom.bounds[1], utm_geom.bounds[1] + Ny * patch_size, patch_size)
+        L, B = np.meshgrid(L, B)
+        L = L.flatten()
+        B = B.flatten()
+        R = L + patch_size
+        T = B + patch_size
+
+        mini_df = mini_df.append(pd.DataFrame({'L': L, 'R': R, 'B': B, 'T': T}))
+        mini_df['utm_geom'] = mini_df.apply(lambda row: geometry.box(row['L'], row['B'], row['R'], row['T']), axis=1)
+
+        return mini_df
+
+    def explode_N(utm_geom, N_splits):
+
+        mini_df = pd.DataFrame(columns=['L', 'R', 'B', 'T'])
+
+        dx = (utm_geom.bounds[2] - utm_geom.bounds[0]) / N_splits
+        dy = (utm_geom.bounds[3] - utm_geom.bounds[1]) / N_splits
+        L = np.arange(utm_geom.bounds[0], utm_geom.bounds[2], dx)
+        B = np.arange(utm_geom.bounds[1], utm_geom.bounds[3], dy)
+        L, B = np.meshgrid(L, B)
+        L = L.flatten()
+        B = B.flatten()
+        R = L + (utm_geom.bounds[2] - utm_geom.bounds[0]) / N_splits
+        T = B + (utm_geom.bounds[3] - utm_geom.bounds[1]) / N_splits
+
+        mini_df = mini_df.append(pd.DataFrame({'L': L, 'R': R, 'B': B, 'T': T}))
+        mini_df['utm_geom'] = mini_df.apply(lambda row: geometry.box(row['L'], row['B'], row['R'], row['T']), axis=1)
+
+        return mini_df
+
+    # load the s2_tiles
+    s2tiles = gpd.read_file(s2_path)
+
+    # flatten geometries
+    s2tiles['geometry'] = s2tiles['geometry'].apply(
+        lambda geom: transform(lambda x, y, z=None: (x, y), cascaded_union(geom)),
+    )
+
+    # get intersecting geometries with our shp
+    tiles_subset = s2tiles[s2tiles.intersects(shp)]
+
+    # get epsg code for each tile
+    tiles_subset['utm_epsg'] = tiles_subset.apply(
+        lambda r: get_utm_epsg(
+            r['geometry'].centroid.y, r['geometry'].centroid.x,
+        ), axis=1,
+    )
+
+    # get reprojection instances to reuse
+    reprojs = {}
+    for kk in tiles_subset['utm_epsg'].unique():
+        reprojs[kk] = utm_reprojs(kk)
+
+    # get utm geometries for the intersecting tiles
+    tiles_subset['utm_geom'] = tiles_subset.apply(
+        lambda r: transform(
+            reprojs[r['utm_epsg']]['wgs2utm'], r['geometry'],
+        ), axis=1,
+    )
+
+    mini_dfs = []
+    for idx, row in tiles_subset.iterrows():
+
+        if N_subtiles is not None:
+            expl_df = explode_N(row['utm_geom'], N_subtiles)
+        elif patch_size_m is not None:
+            expl_df = explode_m(row['utm_geom'], patch_size_m)
+
+        expl_df['utm_epsg'] = row['utm_epsg']
+        expl_df['tile_name'] = row['Name']
+        mini_dfs.append(expl_df)
+
+    # make an exploded dataframe
+    expl_tiles = pd.concat(mini_dfs)
+
+    # make cast geometries back to wgs84
+    expl_tiles['geom'] = expl_tiles.apply(lambda r: transform(reprojs[r['utm_epsg']]['utm2wgs'], r['utm_geom']), axis=1)
+    expl_tiles = gpd.GeoDataFrame(expl_tiles, geometry='geom')
+
+    # eliminate fully contained tiles
+    # begin with rightmost epsg and eliminate fully containted polys
+    sorted_crs_codes = sorted(expl_tiles['utm_epsg'].unique(), key=lambda k: k[-2:], reverse=True)
+    print(sorted_crs_codes)
+
+    for ii in range(len(sorted_crs_codes) - 1):
+        east_crs = sorted_crs_codes[ii]
+        west_crs = sorted_crs_codes[ii + 1]
+
+        # eliminate west_crs patches fully contained in east_crs
+        # buffer 0.00001 degrees just to avoid holes from reprojections
+        east_crs_geom = expl_tiles.loc[expl_tiles['utm_epsg'] == east_crs, :].buffer(0.0001).unary_union
+
+        print('ini', len(expl_tiles))
+        expl_tiles = expl_tiles[(expl_tiles['utm_epsg'] != west_crs) | (
+            (expl_tiles['utm_epsg'] == west_crs) & (~expl_tiles.within(east_crs_geom))
+        )]
+        print('after', len(expl_tiles))
+
+    return expl_tiles[expl_tiles.intersects(shp)]
+
+
+def shp_to_utm_tiles_sentinelhub(
+    shp: Union[geometry.Polygon, geometry.MultiPolygon],
+    patch_size_m: int,
+) -> gpd.GeoDataFrame:
+    """Create a geopandas GeoDataFrame for an input shapely Polygon or MultiPolygon
+
+    Args:
+        shp (shapely.geometry.Polygon or shapely.geometry.MultiPolygon): input shapely polygon or
+                                                                         multipolygon with lon,lat wgs84 coordinates
+        patch_size_m (int): patch size in meters.
+    """
+    from sentinelhub import CRS, UtmZoneSplitter
+
+    # split the shape using utm zones with sentinelhub's splitter
+    utm_zone_splitter = UtmZoneSplitter([shp], CRS.WGS84, (patch_size_m, patch_size_m))
+
+    # get the list of bbox geometries
+    bboxes = utm_zone_splitter.get_bbox_list()
+
+    # convert bboxes to WGS84 features and then cast to GeoDataFrame
+    gdf = gpd.GeoDataFrame.from_features(
+        [
+            {
+                'geometry': b.transform(CRS.WGS84).geojson,
+                'properties': {
+                    'utm_geom': b.geojson,
+                    'crs': str(b.crs),
+                },
+            }
+            for b in bboxes
+        ],
+    )
+
+    return gdf
 
 
 def shp_to_geodesic_tiles(shp: Union[geometry.Polygon, geometry.MultiPolygon], patch_size_m: int) -> gpd.GeoDataFrame:
@@ -28,7 +203,7 @@ def shp_to_geodesic_tiles(shp: Union[geometry.Polygon, geometry.MultiPolygon], p
     )['distance']
 
     # figure out the latitude step corresponding to an arc length of our patch size
-    lat_step = (shp.bounds[3]-shp.bounds[1])/NS_arc * patch_size_m
+    lat_step = (shp.bounds[3] - shp.bounds[1]) / NS_arc * patch_size_m
 
     # get a list of starting latitudes
     start_lats = np.arange(shp.bounds[1], shp.bounds[3], lat_step).tolist()
@@ -45,15 +220,15 @@ def shp_to_geodesic_tiles(shp: Union[geometry.Polygon, geometry.MultiPolygon], p
     D_lons = step_1_lons - np.array(shp.bounds[0])
 
     # how many lons to step across at each latitude?
-    steps_lons = np.ceil((shp.bounds[2]-shp.bounds[0])/D_lons)
+    steps_lons = np.ceil((shp.bounds[2] - shp.bounds[0]) / D_lons)
 
     # compose tile corners
     tile_df = pd.DataFrame(columns=['L', 'R', 'B', 'T'])
     for ii, _B in enumerate(start_lats):
-        L = np.arange(steps_lons[ii])*D_lons[ii]+shp.bounds[0]
-        R = L+D_lons[ii]
-        B = np.ones(int(steps_lons[ii]))*_B
-        T = B+lat_step
+        L = np.arange(steps_lons[ii]) * D_lons[ii] + shp.bounds[0]
+        R = L + D_lons[ii]
+        B = np.ones(int(steps_lons[ii])) * _B
+        T = B + lat_step
         tile_df = tile_df.append(pd.DataFrame({'L': L, 'R': R, 'B': B, 'T': T}))
 
     # make to polygon tiles
@@ -84,21 +259,21 @@ def shp_to_sphmerc_tiles(shp: Union[geometry.Polygon, geometry.MultiPolygon], pa
     shp_sphrc = transform(reproj_wgs_sphmerc, shp)  # transform our shape to spherical mercator coords
 
     # get extents difference and number of tiles
-    Dx = shp_sphrc.bounds[2]-shp_sphrc.bounds[0]
-    Dy = shp_sphrc.bounds[3]-shp_sphrc.bounds[1]
-    Nx = np.ceil(Dx/patch_size_m).astype(int)
-    Ny = np.ceil(Dy/patch_size_m).astype(int)
+    Dx = shp_sphrc.bounds[2] - shp_sphrc.bounds[0]
+    Dy = shp_sphrc.bounds[3] - shp_sphrc.bounds[1]
+    Nx = np.ceil(Dx / patch_size_m).astype(int)
+    Ny = np.ceil(Dy / patch_size_m).astype(int)
 
     # arrange into meshgrid
     xx, yy = np.meshgrid(
-        np.arange(shp_sphrc.bounds[0], shp_sphrc.bounds[0]+Nx*patch_size_m, patch_size_m),
-        np.arange(shp_sphrc.bounds[1], shp_sphrc.bounds[1]+Ny*patch_size_m, patch_size_m),
+        np.arange(shp_sphrc.bounds[0], shp_sphrc.bounds[0] + Nx * patch_size_m, patch_size_m),
+        np.arange(shp_sphrc.bounds[1], shp_sphrc.bounds[1] + Ny * patch_size_m, patch_size_m),
     )
 
     # cast into dataframe
     tile_df = pd.DataFrame({'B': yy.flatten(), 'L': xx.flatten()})
-    tile_df['T'] = tile_df['B']+patch_size_m
-    tile_df['R'] = tile_df['L']+patch_size_m
+    tile_df['T'] = tile_df['B'] + patch_size_m
+    tile_df['R'] = tile_df['L'] + patch_size_m
 
     # make to polygon tiles
     tile_df['geometry'] = tile_df.apply(lambda row: geometry.box(row['L'], row['B'], row['R'], row['T']), axis=1)
