@@ -7,6 +7,7 @@ import math
 import os
 import pickle
 import subprocess
+import sys
 from dataclasses import dataclass
 from dataclasses import field
 from io import BytesIO
@@ -24,6 +25,7 @@ import rioxarray
 import shapely
 import xarray
 from google.cloud import storage
+from joblib import Parallel
 from shapely.geometry import Point
 from shapely.geometry import Polygon
 from shapely.ops import cascaded_union
@@ -36,6 +38,18 @@ CLASS_LAND_COPERNICUSEMSHYDRO = [
     'BA030-Island',
     'BA010-Coastline',
 ]
+
+
+class mParallel(Parallel):
+    """
+    Substitutes joblib.Parallel with more verbose progress information.
+    """
+
+    def _print(self, msg, msg_args):
+        if self.verbose > 10:
+            fmsg = f'[{self}]: {msg % msg_args}'
+            sys.stdout.write('\r ' + fmsg)
+            sys.stdout.flush()
 
 
 def get_utm_zone(lat, lon):
@@ -57,10 +71,11 @@ def get_utm_zone(lat, lon):
     return zone_str
 
 
-def get_utm_epsg(lat, lon):
+def get_utm_epsg(lat, lon, utm_zone=None):
     """A function to combine the UTM zone number and the hemisphere into an EPSG code"""
 
-    utm_zone = get_utm_zone(lat, lon)
+    if utm_zone is None:
+        utm_zone = get_utm_zone(lat, lon)
 
     if lat > 0:
         return f'EPSG:{str(326)+str(utm_zone)}'
