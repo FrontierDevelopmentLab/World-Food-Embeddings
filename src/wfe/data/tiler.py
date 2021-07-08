@@ -1,3 +1,5 @@
+import logging
+from copy import copy
 from functools import partial
 from typing import Union
 
@@ -5,12 +7,33 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import pyproj
+from joblib import delayed
 from pygc import great_circle
 from pygc import great_distance
 from shapely import geometry
 from shapely.ops import cascaded_union
 from shapely.ops import transform
 from wfe.data.utils import get_utm_epsg
+from wfe.data.utils import mParallel
+logging.basicConfig(level=logging.INFO)
+
+
+def transform_worker(geom, utm_crs, direction='wgs2utm'):
+    """A worker to be used with joblib for crs transformations"""
+
+    proj_wgs = pyproj.Proj('+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs')
+
+    # define the UTM projection using the utm crs
+    proj_utm = pyproj.Proj(utm_crs)
+
+    # create reprojection functions using functools.partial
+    reproj_wgs_utm = partial(pyproj.transform, proj_wgs, proj_utm)
+    reproj_utm_wgs = partial(pyproj.transform, proj_utm, proj_wgs)
+
+    if direction == 'utm2wgs':
+        return transform(reproj_utm_wgs, geom)
+    else:
+        return transform(reproj_wgs_utm, geom)
 
 
 def utm_reprojs(utm_crs):
@@ -30,8 +53,7 @@ def utm_reprojs(utm_crs):
 def shp_to_utm_tiles(
     shp: Union[geometry.Polygon, geometry.MultiPolygon],
     s2_path: str,
-    patch_size_m: int = None,
-    N_subtiles: int = None,
+    patch_size_m: int,
 ) -> gpd.GeoDataFrame:
     """Create a geopandas GeoDataFrame for an input shapely Polygon or MultiPolygon
 
@@ -44,11 +66,13 @@ def shp_to_utm_tiles(
 
         mini_df = pd.DataFrame(columns=['L', 'R', 'B', 'T'])
 
-        Nx = np.ceil((utm_geom.bounds[2] - 9800 - utm_geom.bounds[0]) / patch_size)
-        Ny = np.ceil((utm_geom.bounds[3] - 9800 - utm_geom.bounds[1]) / patch_size)
+        utm_bounds = np.round(np.array(utm_geom.bounds), -1)
 
-        L = np.arange(utm_geom.bounds[0], utm_geom.bounds[0] + Nx * patch_size, patch_size)
-        B = np.arange(utm_geom.bounds[1], utm_geom.bounds[1] + Ny * patch_size, patch_size)
+        Nx = np.ceil((utm_bounds[2] - 9800 - utm_bounds[0]) / patch_size)
+        Ny = np.ceil((utm_bounds[3] - 9800 - utm_bounds[1]) / patch_size)
+
+        L = np.arange(utm_bounds[0], utm_bounds[0] + Nx * patch_size, patch_size)
+        B = np.arange(utm_bounds[1], utm_bounds[1] + Ny * patch_size, patch_size)
         L, B = np.meshgrid(L, B)
         L = L.flatten()
         B = B.flatten()
@@ -60,25 +84,9 @@ def shp_to_utm_tiles(
 
         return mini_df
 
-    def explode_N(utm_geom, N_splits):
+    logger = logging.getLogger('UTM-Tiler')
 
-        mini_df = pd.DataFrame(columns=['L', 'R', 'B', 'T'])
-
-        dx = (utm_geom.bounds[2] - utm_geom.bounds[0]) / N_splits
-        dy = (utm_geom.bounds[3] - utm_geom.bounds[1]) / N_splits
-        L = np.arange(utm_geom.bounds[0], utm_geom.bounds[2], dx)
-        B = np.arange(utm_geom.bounds[1], utm_geom.bounds[3], dy)
-        L, B = np.meshgrid(L, B)
-        L = L.flatten()
-        B = B.flatten()
-        R = L + (utm_geom.bounds[2] - utm_geom.bounds[0]) / N_splits
-        T = B + (utm_geom.bounds[3] - utm_geom.bounds[1]) / N_splits
-
-        mini_df = mini_df.append(pd.DataFrame({'L': L, 'R': R, 'B': B, 'T': T}))
-        mini_df['utm_geom'] = mini_df.apply(lambda row: geometry.box(row['L'], row['B'], row['R'], row['T']), axis=1)
-
-        return mini_df
-
+    logger.info(f'Reading S2-Tiles from {s2_path}')
     # load the s2_tiles
     s2tiles = gpd.read_file(s2_path)
 
@@ -88,34 +96,26 @@ def shp_to_utm_tiles(
     )
 
     # get intersecting geometries with our shp
-    tiles_subset = s2tiles[s2tiles.intersects(shp)]
+    tiles_subset = s2tiles[s2tiles.intersects(shp)].copy(deep=True)
 
+    logger.info(f'Got {len(tiles_subset)} tiles. Converting S2-Tiles to UTM')
     # get epsg code for each tile
     tiles_subset['utm_epsg'] = tiles_subset.apply(
         lambda r: get_utm_epsg(
-            r['geometry'].centroid.y, r['geometry'].centroid.x,
+            r['geometry'].centroid.y, r['geometry'].centroid.x, r['Name'][0:2],
         ), axis=1,
     )
-
-    # get reprojection instances to reuse
-    reprojs = {}
-    for kk in tiles_subset['utm_epsg'].unique():
-        reprojs[kk] = utm_reprojs(kk)
 
     # get utm geometries for the intersecting tiles
     tiles_subset['utm_geom'] = tiles_subset.apply(
-        lambda r: transform(
-            reprojs[r['utm_epsg']]['wgs2utm'], r['geometry'],
-        ), axis=1,
+        lambda r: transform_worker(r['geometry'], r['utm_epsg']), axis=1,
     )
 
+    logger.info(f'Exploding UTM tiles with patch_size {patch_size_m}m')
     mini_dfs = []
     for idx, row in tiles_subset.iterrows():
 
-        if N_subtiles is not None:
-            expl_df = explode_N(row['utm_geom'], N_subtiles)
-        elif patch_size_m is not None:
-            expl_df = explode_m(row['utm_geom'], patch_size_m)
+        expl_df = explode_m(row['utm_geom'], patch_size_m)
 
         expl_df['utm_epsg'] = row['utm_epsg']
         expl_df['tile_name'] = row['Name']
@@ -124,30 +124,45 @@ def shp_to_utm_tiles(
     # make an exploded dataframe
     expl_tiles = pd.concat(mini_dfs)
 
-    # make cast geometries back to wgs84
-    expl_tiles['geom'] = expl_tiles.apply(lambda r: transform(reprojs[r['utm_epsg']]['utm2wgs'], r['utm_geom']), axis=1)
+    logger.info('Transforming patches back to WGS84')
+    # cast geoms back to wgs84 parallelised with reprojs dict
+    expl_tiles['geom'] = mParallel(
+        n_jobs=-1,
+        verbose=30,
+    )(
+        delayed(transform_worker)(
+            r['utm_geom'],
+            r['utm_epsg'],
+            'utm2wgs',
+        ) for idx, r in expl_tiles.iterrows()
+    )
+
+    # cast to gdf
     expl_tiles = gpd.GeoDataFrame(expl_tiles, geometry='geom')
 
     # eliminate fully contained tiles
-    # begin with rightmost epsg and eliminate fully containted polys
+
+    logger.info('Eliminating fully-contained tiles.')
+    # sort the crs codes from east to west
     sorted_crs_codes = sorted(expl_tiles['utm_epsg'].unique(), key=lambda k: k[-2:], reverse=True)
-    print(sorted_crs_codes)
 
-    for ii in range(len(sorted_crs_codes) - 1):
-        east_crs = sorted_crs_codes[ii]
-        west_crs = sorted_crs_codes[ii + 1]
+    # copy the geometry so it can be mutated
+    remaining_geometry = copy(shp)
 
-        # eliminate west_crs patches fully contained in east_crs
-        # buffer 0.00001 degrees just to avoid holes from reprojections
-        east_crs_geom = expl_tiles.loc[expl_tiles['utm_epsg'] == east_crs, :].buffer(0.0001).unary_union
+    # from east to west, keep tiles that intersect with the remaining geometry
+    for crs_code in sorted_crs_codes:
 
-        print('ini', len(expl_tiles))
-        expl_tiles = expl_tiles[(expl_tiles['utm_epsg'] != west_crs) | (
-            (expl_tiles['utm_epsg'] == west_crs) & (~expl_tiles.within(east_crs_geom))
+        # 1. drop intersecting tiles in crs_code that do not intersect with remaining geometry
+        expl_tiles = expl_tiles[(expl_tiles['utm_epsg'] != crs_code) | (
+            (expl_tiles['utm_epsg'] == crs_code) & (expl_tiles.intersects(remaining_geometry))
         )]
-        print('after', len(expl_tiles))
 
-    return expl_tiles[expl_tiles.intersects(shp)]
+        # 2. remove crs_code tiles from remaining geometry
+        remaining_geometry = remaining_geometry.difference(
+            expl_tiles.loc[expl_tiles['utm_epsg'] == crs_code, :].buffer(0.0001).unary_union,
+        )
+
+    return expl_tiles.drop(columns=['L', 'R', 'B', 'T'])
 
 
 def shp_to_utm_tiles_sentinelhub(
