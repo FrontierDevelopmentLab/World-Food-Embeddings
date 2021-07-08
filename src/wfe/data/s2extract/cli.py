@@ -9,6 +9,7 @@ import geopandas as gpd
 import google.auth.transport.requests
 import google.oauth2.id_token
 import numpy as np
+import pandas as pd
 import pyproj
 import shapely
 from sentinelhub import CRS
@@ -18,15 +19,26 @@ from shapely.geometry import Point
 from shapely.geometry import Polygon
 from shapely.ops import transform
 
+from google.cloud import bigquery
+from progressbar import progressbar as pbar
+from shapely.geometry import Point, Polygon, GeometryCollection
+
+import pkg_resources
+
 
 class S2Tiles:
 
-    def __init__(self, s2tiles_file):
+    def __init__(self):
         """
         tile: a record from S2tiles.gpkg
         """
-        self.s2tiles_file = s2tiles_file
-        self.s2tiles = gpd.read_file(s2tiles_file)
+        try:
+            self.s2tiles = self.__class__.s2tiles
+        except:
+            print ("loading Sentinel 2 tiles geometries")
+            stream = pkg_resources.resource_stream(__name__, 'resources/S2_tiles.gpkg')        
+            self.__class__.s2tiles = gpd.read_file(stream)
+            self.s2tiles = self.__class__.s2tiles
 
     def get_tiles(self, xlat, xlon):
         r = self.s2tiles[[i.contains(Point([xlon, xlat])) for i in self.s2tiles.geometry.values]]
@@ -155,25 +167,178 @@ def get_corners(upolygon):
 
     return nw, se, ne, sw
 
+def divide_chunks(l, n):
+      
+    # looping till length l
+    for i in range(0, len(l), n): 
+        yield l[i:i + n]
+    
+class S2CloudExtractorPatchInitTask:
+    
+    def __init__(self, mgrs_tile, sensing_times_list, patch_coords):
+        self.mgrs_tile = mgrs_tile
+        self.patch_coords = patch_coords
+        self.sensing_times_list = sensing_times_list 
+        
+    def __repr__(self):
+        return f'{self.mgrs_tile} @ ({self.patch_coords}), with {len(self.sensing_times_list)} time steps'
 
-def get_observations(project_id, bigq_client, tiles, xstart_date, xend_date):
-    # observations in those tiles in that time range
+    
+class S2CloudExtractorPatchGetTask:
+    
+    def __init__(self, base_url, mgrs_tile, mgrs_tile_geometry, sensing_time, patches_coords, band):
+        self.mgrs_tile = mgrs_tile
+        self.base_url = base_url
+        self.mgrs_tile_geometry = mgrs_tile_geometry
+        self.patches_coords = patches_coords
+        self.sensing_time = sensing_time
+        self.band = band
+        
+        
+    def __repr__(self):
+        return f'{self.mgrs_tile} {self.sensing_time} [{len(self.patches_coords)} patches]'    
+    
+class S2CloudExtractorClient:
+    
+    def __init__(self, dataset_name, google_project_id, region_to_patch, start_date, end_date, patch_size_m, bands):
+        
+        self.dataset_name = dataset_name
+        self.region_to_patch = region_to_patch
+        self.start_date = start_date
+        self.end_date = end_date
+        self.patch_size_m = patch_size_m 
+        self.bigq_client = bigquery.Client()
+        self.google_project_id = google_project_id
+        self.bands = bands
+            
+    def get_observations(self, tiles):
+        # observations in those tiles in that time range
 
-    # tiles: a dataframe with columns 'mgrs_tile' and 'geometry'
-    tile_list = '(' + ', '.join([f"'{i}'" for i in np.unique(tiles.mgrs_tile.values)]) + ')'
-    q = (
-        f"""SELECT * FROM `{project_id}.SENTINEL_2.L2_INDEX`
-            WHERE mgrs_tile IN {tile_list}
-            AND sensing_time>='{xstart_date}'
-            AND sensing_time<='{xend_date}'
-            """
-    )
-    query_job = bigq_client.query(q)  # API request
-    obs = query_job.result().to_dataframe()  # Waits for query to finish
-    obs = obs[['mgrs_tile', 'base_url']].merge(tiles, on='mgrs_tile')
-    return obs
+        # tiles: a dataframe with columns 'mgrs_tile' and 'geometry'
+        tile_list = '(' + ', '.join([f"'{i}'" for i in np.unique(tiles.mgrs_tile.values)]) + ')'
+        q = (
+            f"""SELECT * FROM `{self.google_project_id}.SENTINEL_2.L2_INDEX`
+                WHERE mgrs_tile IN {tile_list}
+                AND sensing_time>='{self.start_date}'
+                AND sensing_time<='{self.end_date}'
+                """
+        )
+        query_job = self.bigq_client.query(q)  # API request
+        obs = query_job.result().to_dataframe()  # Waits for query to finish
+        obs = obs[['mgrs_tile', 'base_url', 'sensing_time']].merge(tiles, on='mgrs_tile')
+        return obs            
+            
+    def create_patch_specs(self):
+        
+        print (f"generating patches from {self.start_date} to {self.end_date}")
+        self.region_patches= shp_to_utm_tiles(self.region_to_patch.geometry, patch_size_m=self.patch_size_m)
 
+        print (f"there are {len(self.region_patches)} patches in the selected region  ")
 
+        # get the nw corner of each patch
+        print ("getting the corners of each patch", flush=True)
+        
+        nw_coords = []
+        se_coords = []
+        for g in pbar(self.region_patches.geometry.values):
+            (nw_lon, nw_lat), (se_lon, se_lat), _, _ = get_corners(g)
+            nw_coords.append([nw_lon, nw_lat])
+            se_coords.append([se_lon, se_lat])
+
+        # get the s2 tiles that contain all patch corners
+        s2tiles = S2Tiles()
+
+        print ("getting s2 tiles that contain the patches", flush=True)
+
+        nw_points = [Point(i) for i in nw_coords]
+        se_points = [Point(i) for i in se_coords]
+
+        print (f"searching within {len(s2tiles.s2tiles.geometry)} Sentinel 2 tiles", flush=True)
+        all_points = GeometryCollection(nw_points + se_points)
+        all_points_convex_hull = all_points.convex_hull
+        all_tiles = s2tiles.s2tiles[[g.intersects(all_points_convex_hull) \
+                                     for g in pbar(s2tiles.s2tiles.geometry.values)]]
+        
+        # as a point might be covered by several intersecting s2 tiles
+        # compute for each point the tiles it intersects
+        print (f"specified region intersects with {len(all_tiles)} Sentinel 2 tiles, computing patches", flush=True)
+        tiles_with_coords = []
+        for _,t in pbar(all_tiles.iterrows(), max_value=len(all_tiles)):
+            points_in_tile = [nwp for nwp, sep in zip(nw_points, se_points) if t.geometry.contains(nwp) or t.geometry.contains(sep)]
+            for p in points_in_tile:
+                tiles_with_coords.append([t.Name, 
+                                          list(t.geometry.convex_hull.boundary.coords), 
+                                          *list(p.coords)[0]])
+        tiles_with_coords = pd.DataFrame(tiles_with_coords, columns=['mgrs_tile', 'mgrs_tile_geometry', 'lon', 'lat'])
+
+        # get the observations
+        print ("s2 tiles for extraction", list(np.unique(tiles_with_coords.mgrs_tile)), flush=True)
+        obs = self.get_observations(tiles_with_coords)
+
+        base_urls = np.unique(obs.base_url)
+        print (f"will extract {len(obs)*len(self.bands)} patches in {len(base_urls)} tiles x dates x bands", flush=True)
+
+        self.s2_patch_set = obs
+        
+    def create_patch_initialization_tasks(self):
+        self.init_tasks = []
+        print ("creating patch initialization tasks", flush=True)
+
+        for (mgrs_tile, lon, lat), patch_series in self.s2_patch_set.groupby(['mgrs_tile', 'lon', 'lat']):
+
+            self.init_tasks.append( 
+                S2CloudExtractorPatchInitTask(
+                                              mgrs_tile, 
+                                              list(patch_series.sensing_time.values),
+                                              (lon,lat)
+                                             )
+            )
+        print (f"created {len(self.init_tasks)} patch initialization tasks")
+        
+
+    def create_patch_get_tasks(self, max_patches_per_task=None):
+        self.get_tasks = []
+        print ("creating patch retrieval tasks", flush=True)
+
+        for (base_url, sensing_time), patches in self.s2_patch_set.groupby(['base_url', 'sensing_time']):
+
+            assert len(np.unique(patches.mgrs_tile))==1, "a base_url must cover only one tile"
+
+            mgrs_tile = patches.mgrs_tile.values[0]
+            mgrs_tile_geometry = patches.mgrs_tile_geometry.values[0]
+            patches_coords = [list(i) for i in patches[['lon', 'lat']].values]
+            max_patches_in_this_baseurl = len(patches_coords) if max_patches_per_task is None else max_patches_per_task
+
+            for patches_coords_chunk in divide_chunks(patches_coords, max_patches_in_this_baseurl):
+                for band in self.bands:            
+                    self.get_tasks.append( 
+                        S2CloudExtractorPatchGetTask(
+                                                      base_url,
+                                                      mgrs_tile, 
+                                                      mgrs_tile_geometry,
+                                                      sensing_time,
+                                                      patches_coords_chunk,
+                                                      band
+                                                     )
+                    )
+        print (f"created {len(self.get_tasks)} patch retrieval tasks")
+        
+
+        
+    def check_task_numbers(self):
+        """
+        there is an init task per patch, each patch contains dates and bands
+        there is at least one get task per s2 tile. retrieving several patches in one date and one band
+
+        the total number of patches computed from the init tasks must be equal to the total
+        number of patches computed from the get tasks
+        """
+        npatches_inittasks = np.sum([len(i.patches_coords) for i in self.get_tasks])
+        npatches_gettasks  = np.sum([len(i.sensing_times_list) for i in self.init_tasks])*2
+        print ("number of extractions", npatches_inittasks, npatches_gettasks )
+        assert npatches_gettasks == npatches_inittasks, "number of patches in init and get tasks do not match"
+        return True
+        
 async def post(
     session: aiohttp.ClientSession,
     service_url: str, json_data,
