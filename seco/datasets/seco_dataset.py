@@ -7,6 +7,9 @@ from PIL import Image
 from torch.utils.data import Dataset
 from torchvision import transforms
 from pl_bolts.models.self_supervised.moco.transforms import GaussianBlur, imagenet_normalization
+import xarray as xr
+
+
 
 ALL_BANDS = ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B8A', 'B9', 'B11', 'B12']
 RGB_BANDS = ['B4', 'B3', 'B2']
@@ -131,6 +134,49 @@ class SeasonalContrastMultiAug(SeasonalContrastBase):
         k1 = t2
         k2 = self.augment(t0)
 
+        q = self.preprocess(q)
+        k0 = self.preprocess(k0)
+        k1 = self.preprocess(k1)
+        k2 = self.preprocess(k2)
+
+        return q, [k0, k1, k2]
+
+    
+class SeasonalContrastMultiAug_custom(SeasonalContrastBase):
+
+    augment = transforms.Compose([
+        transforms.RandomApply([
+            transforms.ColorJitter(0.4, 0.4, 0.4, 0.1)  # not strengthened
+        ], p=0.8),
+        transforms.RandomGrayscale(p=0.2),
+        transforms.RandomApply([GaussianBlur([.1, 2.])], p=0.5),
+        transforms.RandomHorizontalFlip(),
+    ])
+    preprocess = transforms.Compose([
+        #transforms.RandomResizedCrop(224, scale=(0.2, 1.)),
+        transforms.ToTensor(),
+        imagenet_normalization()
+    ])
+
+    def get_samples(self):
+        return [path for path in self.root.glob('*') if path.is_dir()]
+
+    def __getitem__(self, index):
+        root = self.samples[index]
+        ds_gcs = xr.open_dataset(root,engine="zarr")
+        
+        
+        q = ds_gcs.patch[0:3,:,:,0].values.astype('float32').transpose(1,2,0)
+        t1 =  ds_gcs.patch[0:3,:,:,1].values.astype('float32').transpose(1,2,0)
+        t2 = ds_gcs.patch[0:3,:,:,2].values.astype('float32').transpose(1,2,0)
+        
+        
+        #k0 = self.augment(t1)
+        ##k1 = t2
+        #k2 = self.augment(t0)
+        k0 = t1
+        k1 = t2
+        k2 = t2
         q = self.preprocess(q)
         k0 = self.preprocess(k0)
         k1 = self.preprocess(k1)

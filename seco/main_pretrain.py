@@ -9,7 +9,7 @@ from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.plugins.ddp_plugin import DDPPlugin
 from pl_bolts.models.self_supervised.moco.callbacks import MocoLRScheduler
 
-from datasets.seco_datamodule import SeasonalContrastBasicDataModule, SeasonalContrastTemporalDataModule, SeasonalContrastMultiAugDataModule
+from datasets.seco_datamodule import SeasonalContrastBasicDataModule, SeasonalContrastTemporalDataModule, SeasonalContrastMultiAugDataModule, SeasonalContrastMultiAugDataModule_custom
 from models.moco2_module import MocoV2
 from models.ssl_online import SSLOnlineEvaluator
 
@@ -27,7 +27,7 @@ if __name__ == '__main__':
     parser = ArgumentParser(parents=[parser], conflict_handler='resolve', add_help=False)
     parser.add_argument('--gpus', type=int, default=1)
     parser.add_argument('--data_dir', type=str)
-    parser.add_argument('--data_mode', type=str, choices=['moco', 'moco_tp', 'seco'], default='seco')
+    parser.add_argument('--data_mode', type=str, choices=['moco', 'moco_tp', 'seco', 'custom'], default='seco')
     parser.add_argument('--max_epochs', type=int, default=200)
     parser.add_argument('--schedule', type=int, nargs='*', default=[120, 160])
     parser.add_argument('--online_data_dir', type=str)
@@ -52,6 +52,12 @@ if __name__ == '__main__':
         datamodule = SeasonalContrastMultiAugDataModule(
             data_dir=args.data_dir,
             batch_size=args.batch_size,
+            num_workers=args.num_workers
+        )
+    elif args.data_mode == 'custom':
+        datamodule = SeasonalContrastMultiAugDataModule_custom(
+            data_dir=args.data_dir,
+            batch_size=2,
             num_workers=args.num_workers
         )
     else:
