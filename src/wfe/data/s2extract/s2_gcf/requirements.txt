@@ -6,3 +6,6 @@ gcsfs
 dask[complete]
 shapely
 pyproj
+tqdm
+rasterio
+google-cloud-storage
