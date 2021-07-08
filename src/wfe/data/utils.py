@@ -15,14 +15,19 @@ from typing import Dict
 from typing import List
 from typing import Optional
 from typing import Tuple
+from typing import Union
 
 import geopandas as gpd
 import numpy as np
+import rasterio
+import rioxarray
 import shapely
+import xarray
 from google.cloud import storage
 from shapely.geometry import Point
 from shapely.geometry import Polygon
 from shapely.ops import cascaded_union
+
 
 # HOME = str(Path.home())
 
@@ -956,3 +961,99 @@ def read_json_from_gcp(gs_path: str) -> Dict:
     blob = bucket.blob(filename_full_path)
     json_string = blob.download_as_string()
     return json.loads(json_string)
+
+
+def open_rasterio_multiple(
+    paths: List[str],
+    use_xarray: bool = True,
+    time: bool = False,
+    fill_value_default: Union[int, float] = 0.,
+    chunk_xy: int = 1024 * (2**0),
+) -> xarray.DataArray:
+    '''
+    Open multiple files with xarray.open_rasterio.
+    Args:
+        paths: files to open.
+        use_xarray: (default=True). Return a list of xarray.DataArray objects.
+            Otherwise, a list of DatasetReader objects.
+        time: If use_xarray==True, returns a single (T, C, H, W) load time-cube.
+        chunk_xy: (default=1024*(2**4)).
+            Chunk sizes along x and y dimensions. If chunks is provided,
+            it is used to load each DataArray into a dask array.
+        fill_value_default: value to fill areas out of the raster
+    Returns:
+        list of rasterio.DataReader or xarray.DataArray.
+    '''
+
+    if chunk_xy is None:
+        chunks = None
+    else:
+        chunks = {'x': chunk_xy, 'y': chunk_xy}
+
+    xr_list = []
+    for p in paths:
+        # opening with xarray (xarray.open_rasterio) can't read from different processes
+        # because rasterio.DatasetReader is not process safe.
+        # See https://rasterio.readthedocs.io/en/latest/topics/concurrency.html
+        X_iter = rioxarray.open_rasterio(p, parse_coordinates=True, chunks=chunks, cache=False, lock=False)
+
+        # Set manually the crs as in rasterio otherwise reproject fail for LIR rasters
+        with rasterio.open(p) as src:
+            X_iter.attrs['crs'] = src.crs
+
+        xr_list.append(X_iter)
+
+    if time:
+        dates = xarray.Variable('time', range(len(xr_list)))
+        X = xarray.concat(xr_list, dim=dates)
+        # Bounds attribute - useful for finding overlaps
+    else:
+        X = xarray.concat(xr_list, dim='band')  # concat though band dimension
+
+    X.attrs['bounds'], X.attrs['transform'] = coords_to_bounds_transform(X.coords)
+    X.attrs['resolution'] = getresolution(X)
+    X.attrs['fill_value_default'] = fill_value_default
+
+    return X
+
+
+def getresolution(data: xarray.DataArray) -> Tuple[float, float]:
+    """ Return absolution value of resolution in x and y axes """
+    resx = float(abs(data.coords['x'][1] - data.coords['x'][0]))
+    resy = float(abs(data.coords['y'][1] - data.coords['y'][0]))
+    return resx, resy
+
+
+def coords_to_bounds_transform(
+    coords: xarray.Coordinate,
+) -> Tuple[Tuple[float, float, float, float], rasterio.Affine]:
+    """
+    Compute the bounds and the geotransform from the coordinates of a xarray.DataArray object.
+
+    This function is an inverse of the coordinates computation that is in `xarray.open_rasterio`
+
+    Args:
+        coords: if `data` is an xarray.DataArray object data.coords has its coordinates
+
+    Returns:
+        Bounds and geotransform of the coordinates.
+    """
+
+    resx = float(abs(coords['x'][1] - coords['x'][0]))
+    resy = float(abs(coords['y'][1] - coords['y'][0]))
+    resx2 = resx / 2.
+    resy2 = resy / 2.
+
+    x_min = float(coords['x'][0] - resx2)
+    x_max = float(coords['x'][-1] - resx2 + resx)  # why not + resx2
+    y_max = float(coords['y'][0] + resy2)
+    y_min = float(coords['y'][-1] + resy2 - resy)  # why not - resy2
+
+    # We add in the y coordinate because images are referenced from top coordinate,
+    # see xarray.open_rasterio
+    bounds = (x_min, y_min, x_max, y_max)
+
+    # Compute affine transform for a given bounding box and resolution.
+    transform = rasterio.transform.from_origin(bounds[0], bounds[3], resx, resy)
+
+    return bounds, transform
