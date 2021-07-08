@@ -1,6 +1,0 @@
-flask
-numpy
-xarray[io]
-zarr
-gcsfs
-dask[complete]
