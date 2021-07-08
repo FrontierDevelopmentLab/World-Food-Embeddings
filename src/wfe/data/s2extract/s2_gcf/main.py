@@ -1,3 +1,4 @@
+import json
 from functools import partial
 from typing import Optional
 
@@ -6,7 +7,6 @@ import pyproj
 import rasterio
 import shapely
 import xarray as xr
-from flask import jsonify
 from google.cloud import storage
 from rasterio.windows import Window
 from shapely.geometry import Point
@@ -192,7 +192,9 @@ def get_pixels_xy_coordinates(
     return res
 
 
-def get_tile_url(base_SAFE_url: str, resolution: str = '10m', band: str = 'B02') -> Optional[str]:
+def get_tile_url(
+    base_SAFE_url: str, resolution: str = '10m', band: str = 'B02',
+) -> Optional[str]:
     """Gets the jp2 image file for a given resolution and band for the given SAFE url
 
     Args:
@@ -237,11 +239,11 @@ def get_coords_in_tile(request):
         <http://flask.pocoo.org/docs/1.0/api/#flask.Flask.make_response>.
     """
 
-    request_json = request.get_json(silent=True)
-
+    request_json = json.loads(request.get_json(silent=True))
+    print(request_json)
     create_structure = request_json.get('create_structure')
     base_SAFE_url = request_json.get('base_SAFE_url')
-    tile_name = request_json.get('tile_name')
+    mrgs_tile = request_json.get('mrgs_tile')
     resolution = request_json.get('resolution')
     band = request_json.get('band')
     date = request_json.get('date')
@@ -256,7 +258,7 @@ def get_coords_in_tile(request):
 
     # Now, new data can be appended to the existing dataset
     pixel_coords = get_pixels_xy_coordinates(
-        utm_zone=tile_name[:2],
+        utm_zone=mrgs_tile[:2],
         coords=coords,
         tile_geometry=tile_geometry,
         tile_pixels_lon=tile_pixels_lon,
@@ -266,7 +268,12 @@ def get_coords_in_tile(request):
         print('Creating zarr patch structure if it is the first one...')
         for coords in tqdm(pixel_coords):
             create_patch_structure(
-                tile_name, coords, patch_size, BANDS, dates, storage_bucket,
+                mrgs_tile,
+                coords,
+                patch_size,
+                BANDS,
+                dates,
+                storage_bucket,
             )
     else:
         print('Extracting patches from jp2 file...')
@@ -277,6 +284,6 @@ def get_coords_in_tile(request):
                 coords[0],
                 patch_size,
             )
-            store_patch(tile_name, coords, patch, band, date, storage_bucket)
+            store_patch(mrgs_tile, coords, patch, band, date, storage_bucket)
 
-    return jsonify(pixel_coords)
+    return 'Run completed.'
