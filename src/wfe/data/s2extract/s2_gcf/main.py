@@ -1,7 +1,9 @@
 import json
+import os
 from functools import partial
 from typing import Optional
 
+import dask.array as da
 import numpy as np
 import pyproj
 import rasterio
@@ -37,7 +39,7 @@ PROJECT = 'fdl-europe-world-food'
 def get_date_index(zarr_path: str, date: str) -> int:
 
     # Open dataset without loading in memory
-
+    print(zarr_path)
     ds_gcs = xr.open_dataset(
         zarr_path,
         backend_kwargs={'storage_options': {'project': PROJECT, 'token': None}},
@@ -51,21 +53,37 @@ def get_band_index(band: str) -> int:
     return BANDS.index(band)
 
 
-def create_patch_structure(mrgs_tile, pixel_coords, patch_size, bands, dates, bucket):
+def get_template(bucket, patch_size):
+    ds = xr.open_dataset(
+        f'gs://{bucket}/template_{patch_size}',
+        backend_kwargs={
+            'storage_options': {'project': 'fdl-europe-world-food', 'token': None},
+        },
+        engine='zarr',
+    )
+    return ds
+
+
+def create_patch_structure(mrgs_tile, pixel_coords, patch_size, dates, bucket):
+
+    first_array = da.zeros(
+        (14, len(dates), patch_size, patch_size),
+        chunks=(1, 1, patch_size, patch_size), dtype=np.uint16,
+    )
+
     data = xr.DataArray(
-        np.zeros((len(bands), patch_size, patch_size, len(dates)), dtype=np.uint16),
-        dims=('bands', 'x', 'y', 'timeseries'),
+        first_array,
+        dims=('bands', 'timeseries', 'x', 'y'),
         coords={'date': ('timeseries', dates)},
     )
     ds = xr.Dataset({'patch': data})
 
     try:
+        print('Saving to bucket...')
         res = ds.to_zarr(
-            f'gs://{bucket}',
-            group=f'{mrgs_tile}_{pixel_coords}_{patch_size}',
-            compute=False,
-            consolidated=True,
-            mode='w-',
+            f'gs://{bucket}', group=f'{mrgs_tile}_{pixel_coords}_{patch_size}',
+            mode='w',
+            consolidated=True, compute=False,
         )
     except Exception as e:
         res = None
@@ -74,11 +92,11 @@ def create_patch_structure(mrgs_tile, pixel_coords, patch_size, bands, dates, bu
 
 
 def store_patch(mrgs_tile, pixel_coords, patch, band, date, bucket):
-    patch_size = patch.shape[1]
+    patch_size = patch.shape[2]
     band_index = get_band_index(band)
     group = f'{mrgs_tile}_{pixel_coords}_{patch_size}'
-    date_index = get_date_index(f'gs://{bucket}/{group}', date)
-    data = xr.DataArray(patch, dims=('bands', 'x', 'y', 'timeseries'))
+    date_index = get_date_index(f'{bucket}/{group}', date)
+    data = xr.DataArray(patch, dims=('timeseries', 'bands', 'x', 'y'))
     ds = xr.Dataset({'patch': data})
     print(f'Storing patch to {bucket}/{group}')
     ds.to_zarr(
@@ -220,9 +238,10 @@ def get_tile_url(
 
 
 def get_patch(img_path: str, dy: int, dx: int, patch_size: int) -> np.ndarray:
+    print('getting path', img_path)
     with rasterio.open(img_path) as src:
         w = src.read(1, window=Window(dx, dy, patch_size, patch_size))
-    w = np.expand_dims(w, 2)
+    w = np.expand_dims(w, 0)
     w = np.expand_dims(w, 0)
     return w
 
@@ -241,8 +260,9 @@ def create_patches(request):
         <http://flask.pocoo.org/docs/1.0/api/#flask.Flask.make_response>.
     """
 
+    os.environ['GOOGLE_APPLICATION_CREDENTIALS'] = 'fdl-europe-world-food-d8a969ca27ec.json'
+
     json_data = request.get_json(silent=True)
-    print(json_data)
     request_json = json.loads(json_data)
     create_structure = request_json.get('create_structure')
     base_SAFE_url = request_json.get('base_SAFE_url')
@@ -257,7 +277,7 @@ def create_patches(request):
     coords = request_json.get('coords')
     tile_geometry = request_json.get('tile_geometry')
     tile_pixels_lon = request_json.get('tile_pixels_lon')
-    tile_pixels_lat = request_json.get('tile_pixels_lat')
+    tile_pixels_lat = request_json.get('tile_pixels_lat')    # --- RLX TEST END ----
 
     # Now, new data can be appended to the existing dataset
     pixel_coords = get_pixels_xy_coordinates(
@@ -274,7 +294,6 @@ def create_patches(request):
                 mrgs_tile,
                 coords,
                 patch_size,
-                BANDS,
                 dates,
                 storage_bucket,
             )
