@@ -96,7 +96,7 @@ def store_patch(mrgs_tile, pixel_coords, patch, band, date, bucket):
     band_index = get_band_index(band)
     group = f'{mrgs_tile}_{pixel_coords}_{patch_size}'
     date_index = get_date_index(f'{bucket}/{group}', date)
-    data = xr.DataArray(patch, dims=('timeseries', 'bands', 'x', 'y'))
+    data = xr.DataArray(patch, dims=('bands', 'timeseries', 'x', 'y'))
     ds = xr.Dataset({'patch': data})
     print(f'Storing patch to {bucket}/{group}')
     ds.to_zarr(
