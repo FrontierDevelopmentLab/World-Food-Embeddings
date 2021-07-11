@@ -180,7 +180,7 @@ async def post(
     headers,
 ) -> dict:
     print(f'Posting to {service_url}')
-    resp = await session.post(service_url, json=json_data, headers=headers)
+    resp = await session.post(service_url, json=json_data, headers=headers, timeout=600)
     # Note that this may raise an exception for non-2xx responses
     # You can either handle that here, or pass the exception through
     data = await resp.text()
