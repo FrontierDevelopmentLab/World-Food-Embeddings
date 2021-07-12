@@ -46,4 +46,7 @@ setup(
         'dev': test_requires + extra_requires + dev_requires,
     },
     cmdclass={'develop': PostDevelopCommand},
+    include_package_data=True,
+    package_data={'': ['wfe/data/s2extract/resources/*']},
+
 )
