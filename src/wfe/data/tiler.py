@@ -18,7 +18,7 @@ from wfe.data.utils import mParallel
 logging.basicConfig(level=logging.INFO)
 
 
-def transform_worker(geom, utm_crs, direction='wgs2utm'):
+def transform_worker(geoms, utm_crs, direction='wgs2utm'):
     """A worker to be used with joblib for crs transformations"""
 
     proj_wgs = pyproj.Proj('+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs')
@@ -31,9 +31,15 @@ def transform_worker(geom, utm_crs, direction='wgs2utm'):
     reproj_utm_wgs = partial(pyproj.transform, proj_utm, proj_wgs)
 
     if direction == 'utm2wgs':
-        return transform(reproj_utm_wgs, geom)
+        if type(geoms) == list:
+            return [transform(reproj_utm_wgs, geom) for geom in geoms]
+        else:
+            return transform(reproj_utm_wgs, geoms)
     else:
-        return transform(reproj_wgs_utm, geom)
+        if type(geoms) == list:
+            return [transform(reproj_wgs_utm, geom) for geom in geoms]
+        else:
+            return transform(reproj_wgs_utm, geoms)
 
 
 def utm_reprojs(utm_crs):
@@ -72,21 +78,22 @@ def shp_to_utm_tiles(
         Ny = np.ceil((utm_bounds[3] - 9800 - utm_bounds[1]) / patch_size)
 
         L = np.arange(utm_bounds[0], utm_bounds[0] + Nx * patch_size, patch_size)
-        B = np.arange(utm_bounds[1], utm_bounds[1] + Ny * patch_size, patch_size)
-        L, B = np.meshgrid(L, B)
+        T = np.arange(utm_bounds[3], utm_bounds[3] - Ny * patch_size, -1 * patch_size)
+        L, T = np.meshgrid(L, T)
         L = L.flatten()
-        B = B.flatten()
+        T = T.flatten()
         R = L + patch_size
-        T = B + patch_size
+        B = T - patch_size
 
         mini_df = mini_df.append(pd.DataFrame({'L': L, 'R': R, 'B': B, 'T': T}))
         mini_df['utm_geom'] = mini_df.apply(lambda row: geometry.box(row['L'], row['B'], row['R'], row['T']), axis=1)
+        mini_df['utm_nwp'] = mini_df.apply(lambda row: geometry.Point(row['L'], row['T']), axis=1)
 
         return mini_df
 
     logger = logging.getLogger('UTM-Tiler')
 
-    if isinstance(s2_path, str): 
+    if isinstance(s2_path, str):
         logger.info(f'Reading S2-Tiles from {s2_path}')
         # load the s2_tiles
         s2tiles = gpd.read_file(s2_path)
@@ -128,19 +135,21 @@ def shp_to_utm_tiles(
     # make an exploded dataframe
     expl_tiles = pd.concat(mini_dfs)
 
-    logger.info('Transforming patches back to WGS84')
-    print (f"Transforming {len(expl_tiles)} tiles")
+    logger.info('Transforming patches and points back to WGS84')
     # cast geoms back to wgs84 parallelised with reprojs dict
-    expl_tiles['geom'] = mParallel(
+    expl_tiles['geom_list'] = mParallel(
         n_jobs=-1,
         verbose=30,
     )(
         delayed(transform_worker)(
-            r['utm_geom'],
+            [r['utm_geom'], r['utm_nwp']],
             r['utm_epsg'],
             'utm2wgs',
         ) for idx, r in expl_tiles.iterrows()
     )
+
+    expl_tiles['geom'] = expl_tiles['geom_list'].str[0]
+    expl_tiles['nwp'] = expl_tiles['geom_list'].str[1]
 
     # cast to gdf
     expl_tiles = gpd.GeoDataFrame(expl_tiles, geometry='geom')
