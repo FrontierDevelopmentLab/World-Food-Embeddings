@@ -1,8 +1,11 @@
 import json
+import os
 from functools import partial
 from typing import Optional
 
+import dask.array as da
 import numpy as np
+import pandas as pd
 import pyproj
 import rasterio
 import shapely
@@ -37,7 +40,7 @@ PROJECT = 'fdl-europe-world-food'
 def get_date_index(zarr_path: str, date: str) -> int:
 
     # Open dataset without loading in memory
-
+    print(zarr_path)
     ds_gcs = xr.open_dataset(
         zarr_path,
         backend_kwargs={'storage_options': {'project': PROJECT, 'token': None}},
@@ -51,21 +54,37 @@ def get_band_index(band: str) -> int:
     return BANDS.index(band)
 
 
-def create_patch_structure(mrgs_tile, pixel_coords, patch_size, bands, dates, bucket):
+def get_template(bucket, patch_size):
+    ds = xr.open_dataset(
+        f'gs://{bucket}/template_{patch_size}',
+        backend_kwargs={
+            'storage_options': {'project': 'fdl-europe-world-food', 'token': None},
+        },
+        engine='zarr',
+    )
+    return ds
+
+
+def create_patch_structure(mrgs_tile, pixel_coords, patch_size, dates, bucket):
+
+    first_array = da.zeros(
+        (14, len(dates), patch_size, patch_size),
+        chunks=(1, 1, patch_size, patch_size), dtype=np.uint16,
+    )
+
     data = xr.DataArray(
-        np.zeros((len(bands), patch_size, patch_size, len(dates)), dtype=np.uint16),
-        dims=('bands', 'x', 'y', 'timeseries'),
+        first_array,
+        dims=('bands', 'timeseries', 'x', 'y'),
         coords={'date': ('timeseries', dates)},
     )
     ds = xr.Dataset({'patch': data})
 
     try:
+        print('Saving to bucket...')
         res = ds.to_zarr(
-            f'gs://{bucket}',
-            group=f'{mrgs_tile}_{pixel_coords}_{patch_size}',
-            compute=False,
-            consolidated=True,
-            mode='w-',
+            f'gs://{bucket}', group=f'{mrgs_tile}_{pixel_coords}_{patch_size}',
+            mode='w',
+            consolidated=True, compute=False,
         )
     except Exception as e:
         res = None
@@ -74,16 +93,32 @@ def create_patch_structure(mrgs_tile, pixel_coords, patch_size, bands, dates, bu
 
 
 def store_patch(mrgs_tile, pixel_coords, patch, band, date, bucket):
-    patch_size = patch.shape[1]
+    patch_size = patch.shape[2]
     band_index = get_band_index(band)
     group = f'{mrgs_tile}_{pixel_coords}_{patch_size}'
-    date_index = get_date_index(f'gs://{bucket}/{group}', date)
-    data = xr.DataArray(patch, dims=('bands', 'x', 'y', 'timeseries'))
+    date_index = get_date_index(f'{bucket}/{group}', date)
+    data = xr.DataArray(patch, dims=('bands', 'timeseries', 'x', 'y'))
     ds = xr.Dataset({'patch': data})
     print(f'Storing patch to {bucket}/{group}')
     ds.to_zarr(
         f'gs://{bucket}',
         group=group,
+        region={
+            'bands': slice(band_index, band_index + 1),
+            'timeseries': slice(date_index, date_index + 1),
+        },
+    )
+
+
+def store_tile_to_zarr(mrgs_tile, band, date, tile_array, storage_bucket):
+    date_index = get_date_index(f'{storage_bucket}/{mrgs_tile}', date)
+    data = xr.DataArray(tile_array, dims=('bands', 'timeseries', 'x', 'y'))
+    band_index = get_band_index(band)
+    ds = xr.Dataset({'tile': data})
+    print(f'Storing patch to {storage_bucket}/{mrgs_tile}')
+    ds.to_zarr(
+        f'gs://{storage_bucket}',
+        group=mrgs_tile,
         region={
             'bands': slice(band_index, band_index + 1),
             'timeseries': slice(date_index, date_index + 1),
@@ -215,16 +250,141 @@ def get_tile_url(
     blobs = storage_client.list_blobs(bucket_name, prefix=prefix)
     for blob in blobs:
         if f'{band.upper()}_{resolution}.jp2' in blob.name:
+            print(blob.name)
             return f'gs://{bucket_name}/{blob.name}'
     return None
 
 
 def get_patch(img_path: str, dy: int, dx: int, patch_size: int) -> np.ndarray:
+    print('getting path', img_path)
     with rasterio.open(img_path) as src:
         w = src.read(1, window=Window(dx, dy, patch_size, patch_size))
-    w = np.expand_dims(w, 2)
+    w = np.expand_dims(w, 0)
     w = np.expand_dims(w, 0)
     return w
+
+
+def get_tile_array(base_SAFE_url, resolution, band) -> np.ndarray:
+
+    tile_url = get_tile_url(base_SAFE_url, resolution, band)
+    print(f'Extracting tile from {base_SAFE_url}')
+    with rasterio.open(tile_url) as src:
+        w = src.read(1)
+    w = np.expand_dims(w, 0)
+    w = np.expand_dims(w, 0)
+    return w
+
+
+def extract_date_from_url(base_SAFE_url: str) -> pd.Timestamp:
+    return pd.to_datetime(base_SAFE_url.split('_')[2])
+
+
+def extract_mrgs_tile_from_url(base_SAFE_url: str) -> str:
+    return ''.join(base_SAFE_url.split('/')[-4:-1])
+
+
+def create_tile_structure(mrgs_tile: str, dates: pd.Timestamp, storage_bucket: str):
+    first_array = da.zeros(
+        (14, len(dates), 10980, 10980),
+        chunks=(1, 1, 10980, 10980), dtype=np.uint16,
+    )
+
+    data = xr.DataArray(
+        first_array,
+        dims=('bands', 'timeseries', 'x', 'y'),
+        coords={'date': ('timeseries', dates)},
+    )
+    ds = xr.Dataset({'tile': data})
+
+    try:
+        print('Saving to bucket...')
+        res = ds.to_zarr(
+            f'gs://{storage_bucket}', group=f'{mrgs_tile}',
+            mode='w',
+            consolidated=True, compute=False,
+        )
+    except Exception as e:
+        res = None
+        print(f'Error creating zarr tile structure {e}')
+    return res
+
+
+def store_tile(request):
+    """HTTP Cloud Function.
+    deploy with:
+    gcloud functions deploy create_patch_test --runtime python38
+    --trigger-http   --allow-unauthenticated --memory 512
+    Args:
+        request (flask.Request): The request object.
+        <http://flask.pocoo.org/docs/1.0/api/#flask.Request>
+    Returns:
+        The response text, or any set of values that can be turned into a
+        Response object using `make_response`
+        <http://flask.pocoo.org/docs/1.0/api/#flask.Flask.make_response>.
+    """
+
+    os.environ['GOOGLE_APPLICATION_CREDENTIALS'] = 'fdl-europe-world-food-d8a969ca27ec.json'
+
+    json_data = request.get_json(silent=True)
+    request_json = json.loads(json_data)
+
+    base_SAFE_url = request_json.get('base_SAFE_url')
+    mrgs_tile = extract_mrgs_tile_from_url(base_SAFE_url)
+    band = request_json.get('band')
+    resolution = request_json.get('resolution')
+    date = extract_date_from_url(base_SAFE_url)
+
+    storage_bucket = request_json.get('storage_bucket')
+
+    print(f'Storing {mrgs_tile} band {band} with resolution {resolution} in tile zarr structure...')
+
+    tile_array = get_tile_array(
+        base_SAFE_url,
+        resolution,
+        band,
+    )
+    store_tile_to_zarr(mrgs_tile, band, date, tile_array, storage_bucket)
+
+    return f'{mrgs_tile} tile for band {band} at {resolution} stored.'
+
+
+def create_tile(request):
+    """HTTP Cloud Function.
+    deploy with:
+    gcloud functions deploy create_patch_test --runtime python38
+    --trigger-http   --allow-unauthenticated --memory 512
+    Args:
+        request (flask.Request): The request object.
+        <http://flask.pocoo.org/docs/1.0/api/#flask.Request>
+    Returns:
+        The response text, or any set of values that can be turned into a
+        Response object using `make_response`
+        <http://flask.pocoo.org/docs/1.0/api/#flask.Flask.make_response>.
+    """
+
+    os.environ['GOOGLE_APPLICATION_CREDENTIALS'] = 'fdl-europe-world-food-d8a969ca27ec.json'
+
+    json_data = request.get_json(silent=True)
+    request_json = json.loads(json_data)
+
+    base_SAFE_urls = request_json.get('base_SAFE_urls')
+
+    dates = request_json.get('dates')
+
+    dates = list(map(extract_date_from_url, base_SAFE_urls))
+    mrgs_tile = extract_mrgs_tile_from_url(base_SAFE_urls[0])
+
+    storage_bucket = request_json.get('storage_bucket')
+
+    print(f'Creating {mrgs_tile} tile zarr structure...')
+
+    create_tile_structure(
+        mrgs_tile,
+        dates,
+        storage_bucket,
+    )
+
+    return f'{mrgs_tile} tile structure created.'
 
 
 def create_patches(request):
@@ -241,8 +401,9 @@ def create_patches(request):
         <http://flask.pocoo.org/docs/1.0/api/#flask.Flask.make_response>.
     """
 
+    os.environ['GOOGLE_APPLICATION_CREDENTIALS'] = 'fdl-europe-world-food-d8a969ca27ec.json'
+
     json_data = request.get_json(silent=True)
-    print(json_data)
     request_json = json.loads(json_data)
     create_structure = request_json.get('create_structure')
     base_SAFE_url = request_json.get('base_SAFE_url')
@@ -257,7 +418,7 @@ def create_patches(request):
     coords = request_json.get('coords')
     tile_geometry = request_json.get('tile_geometry')
     tile_pixels_lon = request_json.get('tile_pixels_lon')
-    tile_pixels_lat = request_json.get('tile_pixels_lat')
+    tile_pixels_lat = request_json.get('tile_pixels_lat')    # --- RLX TEST END ----
 
     # Now, new data can be appended to the existing dataset
     pixel_coords = get_pixels_xy_coordinates(
@@ -274,7 +435,6 @@ def create_patches(request):
                 mrgs_tile,
                 coords,
                 patch_size,
-                BANDS,
                 dates,
                 storage_bucket,
             )
