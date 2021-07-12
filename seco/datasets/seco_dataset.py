@@ -69,6 +69,17 @@ def read_image(path, bands, quantiles=None):
     return img
 
 
+def prepoces_custom(q):
+    channels = []
+    for i in range(3):
+        ch = normalize(q[:,:,i], min_q=quantiles['min_q'][b], max_q=quantiles['max_q'][b])
+        channels.append(ch)
+    img = np.dstack(channels)
+    print(img.shape)
+    img = Image.fromarray(img)
+    return img
+
+
 class SeasonalContrastBasic(SeasonalContrastBase):
 
     def get_samples(self):
@@ -165,18 +176,22 @@ class SeasonalContrastMultiAug_custom(SeasonalContrastBase):
         root = self.samples[index]
         ds_gcs = xr.open_dataset(root,engine="zarr")
         
+        # TODO: decide if we take out the clouds 
+        t0 = ds_gcs.patch[[4,3,2],:,:,0].values.astype('float32').transpose(1,2,0)
+        t1 =  ds_gcs.patch[[4,3,2],:,:,1].values.astype('float32').transpose(1,2,0)
+        t2 = ds_gcs.patch[[4,3,2],:,:,2].values.astype('float32').transpose(1,2,0)
+        #normalize [0,1]
+        #convert to pil 
         
-        q = ds_gcs.patch[0:3,:,:,0].values.astype('float32').transpose(1,2,0)
-        t1 =  ds_gcs.patch[0:3,:,:,1].values.astype('float32').transpose(1,2,0)
-        t2 = ds_gcs.patch[0:3,:,:,2].values.astype('float32').transpose(1,2,0)
+        img_t0 = prepoces_custom(t0)
+        img_t1 = prepoces_custom(t1)
+        img_t2 = prepoces_custom(t2)
         
-        
-        #k0 = self.augment(t1)
-        ##k1 = t2
-        #k2 = self.augment(t0)
-        k0 = t1
-        k1 = t2
-        k2 = t2
+        q = img_t0
+        k0 = self.augment(img_t1)
+        k1 = img_t2
+        k2 = self.augment(img_t0)
+
         q = self.preprocess(q)
         k0 = self.preprocess(k0)
         k1 = self.preprocess(k1)
