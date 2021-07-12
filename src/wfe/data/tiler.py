@@ -52,7 +52,7 @@ def utm_reprojs(utm_crs):
 
 def shp_to_utm_tiles(
     shp: Union[geometry.Polygon, geometry.MultiPolygon],
-    s2_path: str,
+    s2_path: Union[str, gpd.GeoDataFrame],
     patch_size_m: int,
 ) -> gpd.GeoDataFrame:
     """Create a geopandas GeoDataFrame for an input shapely Polygon or MultiPolygon
@@ -86,9 +86,13 @@ def shp_to_utm_tiles(
 
     logger = logging.getLogger('UTM-Tiler')
 
-    logger.info(f'Reading S2-Tiles from {s2_path}')
-    # load the s2_tiles
-    s2tiles = gpd.read_file(s2_path)
+    if isinstance(s2_path, str): 
+        logger.info(f'Reading S2-Tiles from {s2_path}')
+        # load the s2_tiles
+        s2tiles = gpd.read_file(s2_path)
+    else:
+        logger.info('using S2-Tiles geodatagrame')
+        s2tiles = s2_path
 
     # flatten geometries
     s2tiles['geometry'] = s2tiles['geometry'].apply(
@@ -125,6 +129,7 @@ def shp_to_utm_tiles(
     expl_tiles = pd.concat(mini_dfs)
 
     logger.info('Transforming patches back to WGS84')
+    print (f"Transforming {len(expl_tiles)} tiles")
     # cast geoms back to wgs84 parallelised with reprojs dict
     expl_tiles['geom'] = mParallel(
         n_jobs=-1,
