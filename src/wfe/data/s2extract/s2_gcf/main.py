@@ -270,37 +270,70 @@ def get_patch(img_path: str, dy: int, dx: int, patch_size: int) -> np.ndarray:
     return w
 
 
-def create_zarr_patch_structure(storage_gs_path, mgrs_tile, pixel_coords, patch_size, sensing_times_len, bands_len):
+def create_zarr_patch_structure(
+    storage_gs_path, mgrs_tile, pixel_coords, patch_size, sensing_times,
+):
     elapsed_times.start('create_patch_structure')
 
     from gcsfs import GCSMap
-    gspath = f'{storage_gs_path}/{mgrs_tile}_{pixel_coords}_{patch_size}'
-    g = zarr.open_array(GCSMap(gspath),
-                        shape  = (patch_size, patch_size, sensing_times_len, bands_len), 
-                        chunks = (patch_size, patch_size, 1, 1), 
-                        dtype='i4')
 
+    sensing_times_len = len(sensing_times)
+
+    tile_group_path = f'{storage_gs_path}/{mgrs_tile}'
+    zarr.open(GCSMap(tile_group_path), mode='a')
+
+    z_dates = zarr.open_array(
+        GCSMap(f'{tile_group_path}/timestamps'),
+        mode='a',
+        shape=(sensing_times_len),
+        chunks=(sensing_times_len),
+        dtype='<U15',
+    )
+    z_dates[:] = sensing_times
+
+    patch_path = f'{tile_group_path}/{pixel_coords}'
+    zarr.open_array(
+        GCSMap(patch_path),
+        'w',
+        shape=(patch_size, patch_size, len(BANDS), sensing_times_len),
+        chunks=(patch_size, patch_size, 1, 1),
+    )
 
     elapsed_times.stop('create_patch_structure')
 
-def store_zarr_patch(storage_gs_path, mgrs_tile, pixel_coords, patch_size, 
-                     sensing_time_idx, sensing_times_len, 
-                     band_idx, bands_len,
-                     patch):
+
+def store_zarr_patch(
+    storage_gs_path,
+    mgrs_tile,
+    pixel_coords,
+    patch_size,
+    sensing_time,
+    band,
+    patch,
+):
     elapsed_times.start('store_patch')
     from gcsfs import GCSMap
 
     # if patch is smaller than expected patch size simply put in in the top left corner
     expanded_patch = np.zeros((patch_size, patch_size))
-    expanded_patch[:patch.shape[0], :patch.shape[1]] = patch
-    
-    gspath = f'{storage_gs_path}/{mgrs_tile}_{pixel_coords}_{patch_size}'
-    g = zarr.open_array(GCSMap(gspath),
-                        shape  = (patch_size, patch_size, sensing_times_len, bands_len), 
-                        chunks = (patch_size, patch_size, 1, 1), 
-                        dtype='i4')
-    g[:,:,sensing_time_idx, band_idx] = expanded_patch
-    
+    expanded_patch[: patch.shape[0], : patch.shape[1]] = patch
+
+    gspath = f'{storage_gs_path}/{mgrs_tile}/{pixel_coords}'
+    g = zarr.open_array(
+        GCSMap(gspath),
+        chunks=(patch_size, patch_size, 1, 1),
+        dtype='i4',
+    )
+
+    timestamps = zarr.open_array(
+        GCSMap(f'{storage_gs_path}/{mgrs_tile}/timestamps'),
+        mode='r',
+        dtype='<U15',
+    )
+
+    sensing_time_idx = np.where(timestamps[:] == sensing_time)[0][0]
+    band_idx = BANDS.index(band.upper())
+    g[:, :, sensing_time_idx, band_idx] = expanded_patch
     elapsed_times.stop('store_patch')
 
 
@@ -321,7 +354,7 @@ def create_patches(event, context):
     json_data = base64.b64decode(event['data']).decode('utf-8')
     request_json = json.loads(json_data)
     mgrs_tile = request_json.get('mgrs_tile')
-    sensing_times_len = request_json.get('sensing_times_len')
+    sensing_times = request_json.get('sensing_times')
     patch_size_m = int(request_json.get('patch_size_m'))
     storage_gs_path = request_json.get('storage_gs_path')
     patches_coords = request_json.get('patches_coords')
@@ -331,7 +364,6 @@ def create_patches(event, context):
     task_id = request_json.get('task_id')
     job_id = request_json.get('job_id')
     task_tracking_table = request_json.get('task_tracking_table')
-    bands_len = request_json.get('bands_len')
 
     log_insert(
         task_tracking_table,
@@ -356,7 +388,11 @@ def create_patches(event, context):
         # extract and store the patches
         for coords in pixel_coords:
             create_zarr_patch_structure(
-                storage_gs_path, mgrs_tile, coords, patch_size_m // 10, sensing_times_len, bands_len
+                storage_gs_path,
+                mgrs_tile,
+                coords,
+                patch_size_m // 10,
+                sensing_times,
             )
 
         summary = {'time_' + k: v for k, v in elapsed_times.elapsed_times.items()}
@@ -391,11 +427,7 @@ def extract_patches(event, context):
     mgrs_tile = request_json.get('mgrs_tile')
     resolution = request_json.get('resolution')
     band = request_json.get('band')
-    band_idx = request_json.get('band_idx')
-    bands_len = request_json.get('bands_len')
     sensing_time = request_json.get('sensing_time')
-    sensing_time_idx = request_json.get('sensing_time_idx')
-    sensing_times_len = request_json.get('sensing_times_len')
     patch_size_m = request_json.get('patch_size_m')
     storage_gs_path = request_json.get('storage_gs_path')
     patches_coords = request_json.get('patches_coords')
@@ -407,8 +439,8 @@ def extract_patches(event, context):
     task_tracking_table = request_json.get('task_tracking_table')
     filters = request_json.get('filters')
 
-    print ("XXX", request_json)
-    
+    print('XXX', request_json)
+
     log_insert(
         task_tracking_table,
         storage_gs_path,
@@ -445,11 +477,16 @@ def extract_patches(event, context):
             if np.sum(skip) > 0:
                 nb_patches_skipped += 1
                 continue
-            store_zarr_patch(storage_gs_path, mgrs_tile, coords, patch_size_m // 10, 
-                             sensing_time_idx, sensing_times_len,
-                             band_idx, bands_len,
-                             patch)
-            
+            store_zarr_patch(
+                storage_gs_path,
+                mgrs_tile,
+                coords,
+                patch_size_m // 10,
+                sensing_time,
+                band,
+                patch,
+            )
+
         summary = {'time_' + k: v for k, v in elapsed_times.elapsed_times.items()}
         summary['n_patches_extracted'] = len(pixel_coords)
         summary['n_patches_skipped'] = nb_patches_skipped
