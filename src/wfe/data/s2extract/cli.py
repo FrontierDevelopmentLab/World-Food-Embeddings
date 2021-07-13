@@ -353,7 +353,7 @@ class S2CloudExtractorClient:
         task_id = 1
         for mgrs_tile, patches in self.observed_patches.groupby(['mgrs_tile']):
 
-            mgrs_tile_geometry = patches.mgrs_tile_geometry.values[0]
+            mgrs_tile_geometry = list(patches.mgrs_tile_geometry.values[0].boundary.coords)
 
             patches_coords = [[float(i.split('::')[1]), float(i.split('::')[0])]
                               for i in np.unique(patches.latlon.values)]
@@ -400,7 +400,7 @@ class S2CloudExtractorClient:
             assert len(np.unique(patches.mgrs_tile)) == 1, 'a base_url must cover only one tile'
 
             base_url = patches.base_url.values[0]
-            mgrs_tile_geometry = patches.mgrs_tile_geometry.values[0]
+            mgrs_tile_geometry = list(patches.mgrs_tile_geometry.values[0].boundary.coords)
             patches_coords = [list(i) for i in patches[['lon', 'lat']].values]
             max_patches_in_this_baseurl = len(patches_coords) if max_patches_per_task is None else max_patches_per_task
 
