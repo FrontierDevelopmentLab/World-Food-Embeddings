@@ -98,7 +98,7 @@ def shp_to_utm_tiles(
         # load the s2_tiles
         s2tiles = gpd.read_file(s2_path)
     else:
-        logger.info('using S2-Tiles geodatagrame')
+        logger.info('using S2-Tiles geodataframe')
         s2tiles = s2_path
 
     # flatten geometries
@@ -135,7 +135,7 @@ def shp_to_utm_tiles(
     # make an exploded dataframe
     expl_tiles = pd.concat(mini_dfs)
 
-    logger.info('Transforming patches and points back to WGS84')
+    logger.info(f'Transforming patches and points back to WGS84 on {len(expl_tiles)} polygons')
     # cast geoms back to wgs84 parallelised with reprojs dict
     expl_tiles['geom_list'] = mParallel(
         n_jobs=-1,
