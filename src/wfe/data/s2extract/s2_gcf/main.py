@@ -286,8 +286,8 @@ def create_zarr_patch_structure(
     zarr.open_array(
         GCSMap(patch_path),
         'w',
-        shape=(patch_size, patch_size, len(BANDS), sensing_times_len),
-        chunks=(patch_size, patch_size, 1, 1),
+        shape=(sensing_times_len, len(BANDS), patch_size, patch_size),
+        chunks=(1, 1, patch_size, patch_size),
     )
 
     elapsed_times.stop('create_patch_structure')
@@ -313,13 +313,13 @@ def store_zarr_patch(
     gspath = f'{storage_gs_path}/{mgrs_tile}/{pixel_coords}'
     g = zarr.open_array(
         GCSMap(gspath),
-        chunks=(patch_size, patch_size, 1, 1),
+        chunks=(1, 1, patch_size, patch_size),
         dtype='i4',
     )
 
     sensing_time_idx = np.where(timestamps == sensing_time)[0][0]
     band_idx = BANDS.index(band.upper())
-    g[:, :, sensing_time_idx, band_idx] = expanded_patch
+    g[sensing_time_idx, band_idx, :, :] = expanded_patch
     elapsed_times.stop('store_patch')
 
 
