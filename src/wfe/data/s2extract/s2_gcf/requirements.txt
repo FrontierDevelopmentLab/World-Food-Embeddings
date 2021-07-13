@@ -1,11 +1,10 @@
 flask
 numpy
-xarray[io]
+pandas
 zarr
-gcsfs
-dask[complete]
 shapely
 pyproj
-tqdm
 rasterio
+gcsfs
 google-cloud-storage
+google-cloud-bigquery

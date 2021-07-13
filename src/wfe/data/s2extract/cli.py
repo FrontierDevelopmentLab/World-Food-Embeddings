@@ -1,8 +1,9 @@
 import asyncio
+import hashlib
 import json
+from datetime import datetime
 from functools import partial
 from typing import List
-from typing import Union
 
 import aiohttp
 import geopandas as gpd
@@ -10,30 +11,27 @@ import google.auth.transport.requests
 import google.oauth2.id_token
 import numpy as np
 import pandas as pd
+import pkg_resources
 import pyproj
 import shapely
-from sentinelhub import CRS
-from sentinelhub import UtmZoneSplitter
-from shapely import geometry
+from google.cloud import bigquery
 from shapely.geometry import Point
 from shapely.geometry import Polygon
 from shapely.ops import transform
-
-from google.cloud import bigquery
-from progressbar import progressbar as pbar
-from shapely.geometry import Point, Polygon, GeometryCollection
 from wfe.data import tiler
-import hashlib
-from datetime import datetime
-import pkg_resources
 
-def get_s2tiles():
-    stream = pkg_resources.resource_stream(__name__, 'resources/S2_tiles.gpkg')        
-    return gpd.read_file(stream)    
+
+def get_s2tiles(s2_path=None):
+    if s2_path is None:
+        stream = pkg_resources.resource_stream(__name__, 'resources/S2_tiles.gpkg')
+        return gpd.read_file(stream)
+    else:
+        return gpd.read_file(s2_path)
+
 
 class S2Tiles:
 
-    def __init__(self, s2tiles = None):
+    def __init__(self, s2tiles=None):
         """
         tile: a record from S2tiles.gpkg
         """
@@ -42,9 +40,9 @@ class S2Tiles:
                 self.s2tiles = self.__class__.s2tiles
             else:
                 self.s2tiles = s2tiles
-        except:
-            print ("loading Sentinel 2 tiles geometries")
-            stream = pkg_resources.resource_stream(__name__, 'resources/S2_tiles.gpkg')        
+        except Exception:
+            print('loading Sentinel 2 tiles geometries')
+            stream = pkg_resources.resource_stream(__name__, 'resources/S2_tiles.gpkg')
             self.__class__.s2tiles = gpd.read_file(stream)
             self.s2tiles = self.__class__.s2tiles
 
@@ -152,126 +150,144 @@ def get_corners(upolygon):
 
     return nw, se, ne, sw
 
+
 def divide_chunks(l, n):
-      
+
     # looping till length l
-    for i in range(0, len(l), n): 
+    for i in range(0, len(l), n):
         yield l[i:i + n]
-        
-        
+
+
 class PixelFilter:
-    
+
     def __init__(self, op, threshold, pct):
         assert op in ['>', '<']
-        assert pct>0 and pct<1
-        
+        assert pct > 0 and pct < 1
+
         self.op = op
         self.threshold = threshold
         self.pct = pct
-        
+
     def to_json(self):
         return {'op': self.op, 'threshold': self.threshold, 'pct': self.pct}
-    
+
     @classmethod
     def from_json(cls, json):
         return cls(json['op'], json['threshold'], json['pct'])
-        
+
     def filter(self, img):
         """
         for instance if op = '>', threshold = 2000 and pct = 0.6
         returns true if there are more than 60% of the values in img
-        are greater than 2000        
+        are greater than 2000
         """
-        
+
         expr = f'np.mean(img.flatten(){self.op}{self.threshold})>{self.pct}'
         return eval(expr)
-    
+
     def __repr__(self):
         return f'np.mean(img.flatten(){self.op}{self.threshold})>{self.pct}'
-        
-        
-        
+
+
 class S2CloudExtractorTask:
-    def __init__(self, mgrs_tile, task_type, task_id = None, **kwargs ):
-        assert task_type in ["create", "extract"], f"invalid task type '{task_type}'"
-        
+    def __init__(self, mgrs_tile, task_type, task_id=None, **kwargs):
+        assert task_type in ['create', 'extract'], f"invalid task type '{task_type}'"
+
         self.mgrs_tile = mgrs_tile
         self.task_id = task_id
         self.task_type = task_type
-        
+
         self.values = kwargs
-        
+
     def __setitem__(self, key, value):
         self.values[key] = value
         return self
-            
+
     def __getitem__(self, key):
-        if not key in self.values:
-            return ""
+        if key not in self.values:
+            return ''
         else:
             return self.values[key]
-                        
+
     def get_json_request(self):
-        
+
         r = self.values.copy()
         r['task_id'] = self.task_id
         r['mgrs_tile'] = self.mgrs_tile
         r['tile_pixels_lon'] = 10980
-        r['tile_pixels_lat'] = 10980            
+        r['tile_pixels_lat'] = 10980
         return r
-            
+
     def log_insert(self, table_name, msg_type, msg_payload):
 
         msg_types = [
-                      'PARAMS', 'STATUS', 
+            'PARAMS', 'STATUS',
                       'ELAPSED_TIME_READING', 'ELAPSED_TIME_WRITING', 'ELAPSED_TIME_EXTRACTING',
-                    ]
+        ]
 
         assert msg_type in msg_types, f"msg_type '{msg_type}' not allowed. msg_type must be in '{msg_types}' "
 
-        if not 'bqclient' in dir(self):
+        if 'bqclient' not in dir(self):
             self.bqclient = bigquery.Client()
 
         vals = {
-                u'task_id': self.task_id, 
-                u'mgrs_tile': self.mgrs_tile,
-                u'dataset': self.dataset_name,
-                u'task_type': self.get_type(),
-                u'msg_type': msg_type,
-                u'msg_payload': msg_payload,
-                u'timestamp': datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%f")
-               }    
+            'task_id': self.task_id,
+            'mgrs_tile': self.mgrs_tile,
+            'dataset': self.dataset_name,
+            'task_type': self.get_type(),
+            'msg_type': msg_type,
+            'msg_payload': msg_payload,
+            'timestamp': datetime.now().strftime('%Y-%m-%dT%H:%M:%S.%f'),
+        }
 
         errors = self.bqclient.insert_rows_json(table_name, [vals])
         if errors != []:
-            print (errors)
-            raise ValueError(f"there where {len(errors)} error when inserting")
-         
+            print(errors)
+            raise ValueError(f'there where {len(errors)} error when inserting')
+
     def __repr__(self):
         if self.task_type == 'create':
-            return f"{self['storage_gs_path']}:{self.task_id} {self.mgrs_tile} [{len(self['patches_coords'])} patches], with {len(self['sensing_times_list'])} time steps"
+            return (
+                f"{self['storage_gs_path']}:{self.task_id} {self.mgrs_tile}"
+                f" [{len(self['patches_coords'])} patches], with {len(self['sensing_times_list'])} time steps"
+            )
+
         else:
-            return f"{self['storage_gs_path']}:{self.task_id} {self.mgrs_tile} {self['sensing_time']} [{len(self['patches_coords'])} patches] [{self['band']}]"
-        
+            return (
+                f"{self['storage_gs_path']}:{self.task_id} {self.mgrs_tile} {self['sensing_time']} "
+                "[{len(self['patches_coords'])} patches] [{self['band']}]"
+            )
+
+
 class S2CloudExtractorClient:
-    
-    def __init__(self, storage_gs_path, region_to_patch, start_date, end_date, patch_size_m, resolution, bands, filters=[]):
-        
+
+    def __init__(
+            self,
+            storage_gs_path,
+            region_to_patch,
+            start_date,
+            end_date,
+            patch_size_m,
+            resolution,
+            bands,
+            filters=[],
+    ):
+
         self.region_to_patch = region_to_patch
         self.start_date = start_date
         self.end_date = end_date
-        self.patch_size_m = patch_size_m 
+        self.patch_size_m = patch_size_m
         self.bigq_client = bigquery.Client()
         self.bands = bands
         self.resolution = resolution
         self.storage_gs_path = storage_gs_path
-        
+
         self.tile_index_table = 'fdl-europe-world-food.SENTINEL_2.L2_INDEX'
         self.task_tracking_table = 'fdl-europe-world-food.SENTINEL_2.cloud_extractor_task_tracking'
-            
+
         self.job_id = hashlib.sha224((str(datetime.today()) + self.storage_gs_path).encode()).hexdigest()[:10]
         self.filters = filters
-            
+
     def get_observations(self, tiles):
         # observations in those tiles in that time range
 
@@ -287,16 +303,17 @@ class S2CloudExtractorClient:
         query_job = self.bigq_client.query(q)  # API request
         obs = query_job.result().to_dataframe()  # Waits for query to finish
         obs = obs[['mgrs_tile', 'base_url', 'sensing_time']].merge(tiles, on='mgrs_tile')
-        return obs            
-    
-    def create_region_patches(self):
-        self.region_patches= tiler.shp_to_utm_tiles(shp = self.region_to_patch, 
-                                                    patch_size_m = self.patch_size_m, 
-                                                    s2_path = S2Tiles.s2tiles)
+        return obs
 
-        print (f"there are {len(self.region_patches)} patches in the selected region  ")
-            
-            
+    def create_region_patches(self):
+        self.region_patches = tiler.shp_to_utm_tiles(
+            shp=self.region_to_patch,
+            patch_size_m=self.patch_size_m,
+            s2_path=S2Tiles.s2tiles,
+        )
+
+        print(f'there are {len(self.region_patches)} patches in the selected region  ')
+
     def create_patch_specs(self):
 
         print(f'generating patches from {self.start_date} to {self.end_date}')
@@ -327,25 +344,23 @@ class S2CloudExtractorClient:
         # group lat/lon to compute unique locations later on
         obs['latlon'] = obs.lat.astype(str) + '::' + obs.lon.astype(str)
         self.observed_patches = obs
-        
-        
     def create_patch_tasks(self, max_patches_per_task=None):
         """
         creates one task per geographical patch, including several dates per patch
         """
         self.init_tasks = []
         print ("creating patch tasks", flush=True)
-        
         task_id = 1
         for mgrs_tile, patches in self.observed_patches.groupby(['mgrs_tile']):
 
             mgrs_tile_geometry = patches.mgrs_tile_geometry.values[0]
 
-            patches_coords = [[float(i.split('::')[1]), float(i.split('::')[0])] for i in np.unique(patches.latlon.values)]
+            patches_coords = [[float(i.split('::')[1]), float(i.split('::')[0])]
+                              for i in np.unique(patches.latlon.values)]
             max_patches_in_this_baseurl = len(patches_coords) if max_patches_per_task is None else max_patches_per_task
             for patches_coords_chunk in divide_chunks(patches_coords, max_patches_in_this_baseurl):
-            
-                self.init_tasks.append( 
+
+                self.init_tasks.append(
                     S2CloudExtractorTask(
                                           task_type = 'create',
                                           storage_gs_path = self.storage_gs_path,
@@ -361,12 +376,11 @@ class S2CloudExtractorClient:
                                         )
                 )
 
-        for task_id,task in enumerate(self.init_tasks):
-            id_format = 'I{%s:0%sd}'%(task_id+1, len(str(len(self.init_tasks))))
-            task.task_id = eval("f'%s'"%id_format)            
+        for task_id, task in enumerate(self.init_tasks):
+            id_format = f'I{{{task_id+1}:0{len(str(len(self.init_tasks)))}d}}'
+            task.task_id = eval("f'%s'" % id_format)
 
-        print (f"created {len(self.init_tasks)} patch initialization tasks")
-        
+        print(f'created {len(self.init_tasks)} patch initialization tasks')
 
     def create_patch_observation_tasks(self, max_patches_per_task=None):
         """
@@ -383,7 +397,7 @@ class S2CloudExtractorClient:
         
         for (mgrs_tile, sensing_time), patches in self.observed_patches.groupby(['mgrs_tile', 'sensing_time']):
 
-            assert len(np.unique(patches.mgrs_tile))==1, "a base_url must cover only one tile"
+            assert len(np.unique(patches.mgrs_tile)) == 1, 'a base_url must cover only one tile'
 
             base_url = patches.base_url.values[0]
             mgrs_tile_geometry = patches.mgrs_tile_geometry.values[0]
@@ -391,8 +405,8 @@ class S2CloudExtractorClient:
             max_patches_in_this_baseurl = len(patches_coords) if max_patches_per_task is None else max_patches_per_task
 
             for patches_coords_chunk in divide_chunks(patches_coords, max_patches_in_this_baseurl):
-                for band in self.bands:            
-                    self.extraction_tasks.append( 
+                for band in self.bands:
+                    self.extraction_tasks.append(
                         S2CloudExtractorTask(
                                               task_type = 'extract',
                                               storage_gs_path = self.storage_gs_path,
@@ -413,12 +427,12 @@ class S2CloudExtractorClient:
                                               filters = [i.to_json() for i in self.filters]
                                            )
                     )
-        for task_id,task in enumerate(self.extraction_tasks):
-            id_format = 'E{%s:0%sd}'%(task_id+1, len(str(len(self.extraction_tasks))))
-            task.task_id = eval("f'%s'"%id_format)            
+        for task_id, task in enumerate(self.extraction_tasks):
+            id_format = f'E{{{task_id+1}:0{len(str(len(self.extraction_tasks)))}d}}'
+            task.task_id = eval("f'%s'" % id_format)
 
-        print (f"created {len(self.extraction_tasks)} patch extraction tasks")
-                
+        print(f'created {len(self.extraction_tasks)} patch extraction tasks')
+
     def check_task_numbers(self):
         """
         there is an init task per patch, each patch contains dates and bands
@@ -428,20 +442,23 @@ class S2CloudExtractorClient:
         number of patches computed from the get tasks
         """
         npatches_extracttasks = np.sum([len(i['patches_coords']) for i in self.extraction_tasks])
-        npatches_inittasks  = np.sum([len(i['sensing_times']) * len(i['patches_coords']) for i in self.init_tasks]) * len(self.bands)
-        print ("number of extractions", npatches_inittasks, npatches_extracttasks )
-        assert npatches_extracttasks == npatches_inittasks, "number of patches in init and get tasks do not match"
+        npatches_inittasks = np.sum([
+            len(i['sensing_times']) * len(i['patches_coords'])
+            for i in self.init_tasks
+        ]) * len(self.bands)
+        print('number of extractions', npatches_inittasks, npatches_extracttasks)
+        assert npatches_extracttasks == npatches_inittasks, 'number of patches in init and get tasks do not match'
         return True
 
     def check_task_tracking_table(self):
         if not self.bigquery_table_exists(self.task_tracking_table):
             self.create_task_tracking_table()
         else:
-            print (f"task tracking table is {self.task_tracking_table}")
-    
+            print(f'task tracking table is {self.task_tracking_table}')
+
     def launch_patch_initialization_tasks(self):
         self.check_task_tracking_table()
-    
+
     def bigquery_table_exists(self, full_table_name):
 
         from google.api_core.exceptions import NotFound
@@ -452,25 +469,24 @@ class S2CloudExtractorClient:
             return False
 
     def create_task_tracking_table(self):
-        # Construct a BigQuery client object.
-        client = bigquery.Client()
 
         # TODO(developer): Set table_id to the ID of the table to create.
         schema = [
-            bigquery.SchemaField("timestamp", "STRING", mode="REQUIRED"),
-            bigquery.SchemaField("job_id", "STRING", mode="REQUIRED"),
-            bigquery.SchemaField("task_id", "STRING", mode="REQUIRED"),
-            bigquery.SchemaField("storage_gs_path", "STRING", mode="REQUIRED"),
-            bigquery.SchemaField("msg_type", "STRING", mode="REQUIRED"),
-            bigquery.SchemaField("msg_payload", "STRING", mode="REQUIRED"), 
+            bigquery.SchemaField('timestamp', 'STRING', mode='REQUIRED'),
+            bigquery.SchemaField('job_id', 'STRING', mode='REQUIRED'),
+            bigquery.SchemaField('task_id', 'STRING', mode='REQUIRED'),
+            bigquery.SchemaField('storage_gs_path', 'STRING', mode='REQUIRED'),
+            bigquery.SchemaField('msg_type', 'STRING', mode='REQUIRED'),
+            bigquery.SchemaField('msg_payload', 'STRING', mode='REQUIRED'),
         ]
 
         table = bigquery.Table(self.task_tracking_table, schema=schema)
         table = self.bigq_client.create_table(table)  # Make an API request.
         print(
-            "created table {}.{}.{}".format(table.project, table.dataset_id, table.table_id)
-        )    
-        
+            f'created table {table.project}.{table.dataset_id}.{table.table_id}',
+        )
+
+
 async def post(
     session: aiohttp.ClientSession,
     service_url: str, json_data,
@@ -496,7 +512,7 @@ async def run_cloud_functions(service_url, params_dict):
     async with aiohttp.ClientSession() as session:
         tasks = []
         for params in params_dict:
-            print("posting")
+            print('posting')
             tasks.append(
                 post(
                     session=session,
