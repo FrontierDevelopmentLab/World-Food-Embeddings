@@ -1,21 +1,25 @@
+import base64
 import json
 import os
+import traceback
+from datetime import datetime
 from functools import partial
+from io import BytesIO
+from time import time
 from typing import Optional
 
-import dask.array as da
 import numpy as np
 import pandas as pd
 import pyproj
 import rasterio
 import shapely
-import xarray as xr
+import zarr
+from google.cloud import bigquery
 from google.cloud import storage
 from rasterio.windows import Window
 from shapely.geometry import Point
 from shapely.geometry import Polygon
 from shapely.ops import transform
-from tqdm import tqdm
 
 BANDS = [
     'B01',
@@ -35,95 +39,100 @@ BANDS = [
 ]
 
 PROJECT = 'fdl-europe-world-food'
+bqclient = bigquery.Client()
 
 
-def get_date_index(zarr_path: str, date: str) -> int:
+class PixelFilter:
+    def __init__(self, op, threshold, pct):
+        assert op in ['>', '<']
+        assert pct > 0 and pct < 1
 
-    # Open dataset without loading in memory
-    print(zarr_path)
-    ds_gcs = xr.open_dataset(
-        zarr_path,
-        backend_kwargs={'storage_options': {'project': PROJECT, 'token': None}},
-        engine='zarr',
-    )
-    series = ds_gcs.date.to_series()
-    return series[series == date].index[0]
+        self.op = op
+        self.threshold = threshold
+        self.pct = pct
+
+    def to_json(self):
+        return {'op': self.op, 'threshold': self.threshold, 'pct': self.pct}
+
+    @classmethod
+    def from_json(cls, json):
+        return cls(json['op'], json['threshold'], json['pct'])
+
+    def filter(self, img):
+        """
+        for instance if op = '>', threshold = 2000 and pct = 0.6
+        returns true if there are more than 60% of the values in img
+        are greater than 2000
+        """
+
+        expr = f'np.mean(img.flatten(){self.op}{self.threshold})>{self.pct}'
+        return eval(expr)
+
+    def __repr__(self):
+        return f'np.mean(img.flatten(){self.op}{self.threshold})>{self.pct}'
 
 
-def get_band_index(band: str) -> int:
-    return BANDS.index(band)
+class ElapsedTimes:
+    def __init__(self):
+        self.start_times = {}
+        self.elapsed_times = {}
+
+    def start(self, key):
+        self.start_times[key] = time()
+
+    def stop(self, key):
+        if key not in self.elapsed_times.keys():
+            self.elapsed_times[key] = 0
+
+        if key in self.start_times.keys():
+            self.elapsed_times[key] += time() - self.start_times[key]
+
+    def __repr__(self):
+        return str(self.elapsed_times)
 
 
-def get_template(bucket, patch_size):
-    ds = xr.open_dataset(
-        f'gs://{bucket}/template_{patch_size}',
-        backend_kwargs={
-            'storage_options': {'project': 'fdl-europe-world-food', 'token': None},
-        },
-        engine='zarr',
-    )
-    return ds
+elapsed_times = ElapsedTimes()
 
 
-def create_patch_structure(mrgs_tile, pixel_coords, patch_size, dates, bucket):
+def write_nparray_to_gcp(gs_path: str, array: np.ndarray) -> None:
+    client = storage.Client()
 
-    first_array = da.zeros(
-        (14, len(dates), patch_size, patch_size),
-        chunks=(1, 1, patch_size, patch_size), dtype=np.uint16,
-    )
+    f = BytesIO()
+    np.save(f, array)
+    f.seek(0)
 
-    data = xr.DataArray(
-        first_array,
-        dims=('bands', 'timeseries', 'x', 'y'),
-        coords={'date': ('timeseries', dates)},
-    )
-    ds = xr.Dataset({'patch': data})
+    bucket_id = gs_path.split('gs://')[-1].split('/')[0]
+    bucket = client.get_bucket(bucket_id)
 
-    try:
-        print('Saving to bucket...')
-        res = ds.to_zarr(
-            f'gs://{bucket}', group=f'{mrgs_tile}_{pixel_coords}_{patch_size}',
-            mode='w',
-            consolidated=True, compute=False,
+    filename_full_path = gs_path.replace(f'gs://{bucket_id}/', '')
+    blob = bucket.blob(filename_full_path)
+
+    blob.upload_from_file(f)
+
+
+def log_insert(table_name, storage_gs_path, job_id, task_id, msg_type, msg_payload):
+
+    msg_types = ['STARTED', 'FINISHED', 'FAILED']
+
+    assert (
+        msg_type in msg_types
+    ), f"msg_type '{msg_type}' not allowed. msg_type must be in '{msg_types}' "
+
+    vals = {
+        'job_id': job_id,
+        'task_id': task_id,
+        'storage_gs_path': storage_gs_path,
+        'msg_type': msg_type,
+        'msg_payload': msg_payload,
+        'timestamp': datetime.now().strftime('%Y-%m-%dT%H:%M:%S.%f'),
+    }
+
+    print(vals)
+    errors = bqclient.insert_rows_json(table_name, [vals])
+    if errors != []:
+        raise ValueError(
+            f'there where {len(errors)} error when inserting. ' + str(errors),
         )
-    except Exception as e:
-        res = None
-        print(f'Error creating zarr patch structure {e}')
-    return res
-
-
-def store_patch(mrgs_tile, pixel_coords, patch, band, date, bucket):
-    patch_size = patch.shape[2]
-    band_index = get_band_index(band)
-    group = f'{mrgs_tile}_{pixel_coords}_{patch_size}'
-    date_index = get_date_index(f'{bucket}/{group}', date)
-    data = xr.DataArray(patch, dims=('bands', 'timeseries', 'x', 'y'))
-    ds = xr.Dataset({'patch': data})
-    print(f'Storing patch to {bucket}/{group}')
-    ds.to_zarr(
-        f'gs://{bucket}',
-        group=group,
-        region={
-            'bands': slice(band_index, band_index + 1),
-            'timeseries': slice(date_index, date_index + 1),
-        },
-    )
-
-
-def store_tile_to_zarr(mrgs_tile, band, date, tile_array, storage_bucket):
-    date_index = get_date_index(f'{storage_bucket}/{mrgs_tile}', date)
-    data = xr.DataArray(tile_array, dims=('bands', 'timeseries', 'x', 'y'))
-    band_index = get_band_index(band)
-    ds = xr.Dataset({'tile': data})
-    print(f'Storing patch to {storage_bucket}/{mrgs_tile}')
-    ds.to_zarr(
-        f'gs://{storage_bucket}',
-        group=mrgs_tile,
-        region={
-            'bands': slice(band_index, band_index + 1),
-            'timeseries': slice(date_index, date_index + 1),
-        },
-    )
 
 
 def latlon_to_utm(shape, utm_zone):
@@ -202,27 +211,25 @@ def get_pixels_xy_coordinates(
     utm_zone: the utm zone of the tile (first 2 chars of tile name
     tile_geometry: list of coordinate pairs lon/lat
     """
+    elapsed_times.start('get_pixel_coords')
 
     # extract polygon representing the tile
     tpolygon = Polygon(tile_geometry)
     tpolygon = shapely.geometry.polygon.orient(tpolygon)
 
-    print('converting tile_geometry to utm...')
     # polygon and coords in UTM (meters)
     upolygon = latlon_to_utm(tpolygon, utm_zone)
 
     # get polygon corner
-    print('Getting polygon corners...')
     nw, se, _, _ = get_corners(upolygon)
 
     params = [
         (xlon, xlat, utm_zone, nw, se, tile_pixels_lon, tile_pixels_lat)
-        for xlat, xlon in coords
+        for xlon, xlat in coords
     ]
     res = []
-    print('Getting patch coords...')
     res = [get_coords(param) for param in params]
-    print(res)
+    elapsed_times.stop('get_pixel_coords')
 
     return res
 
@@ -249,204 +256,216 @@ def get_tile_url(
     prefix = {'/'.join(url_split[3:])}
     blobs = storage_client.list_blobs(bucket_name, prefix=prefix)
     for blob in blobs:
+        print
         if f'{band.upper()}_{resolution}.jp2' in blob.name:
-            print(blob.name)
             return f'gs://{bucket_name}/{blob.name}'
     return None
 
 
 def get_patch(img_path: str, dy: int, dx: int, patch_size: int) -> np.ndarray:
-    print('getting path', img_path)
+    elapsed_times.start('get_patch')
     with rasterio.open(img_path) as src:
         w = src.read(1, window=Window(dx, dy, patch_size, patch_size))
-    w = np.expand_dims(w, 0)
-    w = np.expand_dims(w, 0)
+    elapsed_times.stop('get_patch')
     return w
 
 
-def get_tile_array(base_SAFE_url, resolution, band) -> np.ndarray:
+def create_zarr_patch_structure(storage_gs_path, mgrs_tile, pixel_coords, patch_size, sensing_times_len, bands_len):
+    elapsed_times.start('create_patch_structure')
 
-    tile_url = get_tile_url(base_SAFE_url, resolution, band)
-    print(f'Extracting tile from {base_SAFE_url}')
-    with rasterio.open(tile_url) as src:
-        w = src.read(1)
-    w = np.expand_dims(w, 0)
-    w = np.expand_dims(w, 0)
-    return w
+    from gcsfs import GCSMap
+    gspath = f'{storage_gs_path}/{mgrs_tile}_{pixel_coords}_{patch_size}'
+    g = zarr.open_array(GCSMap(gspath),
+                        shape  = (patch_size, patch_size, sensing_times_len, bands_len), 
+                        chunks = (patch_size, patch_size, 1, 1), 
+                        dtype='i4')
+
+
+    elapsed_times.stop('create_patch_structure')
+
+def store_zarr_patch(storage_gs_path, mgrs_tile, pixel_coords, patch_size, 
+                     sensing_time_idx, sensing_times_len, 
+                     band_idx, bands_len,
+                     patch):
+    elapsed_times.start('store_patch')
+    from gcsfs import GCSMap
+
+    # if patch is smaller than expected patch size simply put in in the top left corner
+    expanded_patch = np.zeros((patch_size, patch_size))
+    expanded_patch[:patch.shape[0], :patch.shape[1]] = patch
+    
+    gspath = f'{storage_gs_path}/{mgrs_tile}_{pixel_coords}_{patch_size}'
+    g = zarr.open_array(GCSMap(gspath),
+                        shape  = (patch_size, patch_size, sensing_times_len, bands_len), 
+                        chunks = (patch_size, patch_size, 1, 1), 
+                        dtype='i4')
+    g[:,:,sensing_time_idx, band_idx] = expanded_patch
+    
+    elapsed_times.stop('store_patch')
 
 
 def extract_date_from_url(base_SAFE_url: str) -> pd.Timestamp:
     return pd.to_datetime(base_SAFE_url.split('_')[2])
 
 
-def extract_mrgs_tile_from_url(base_SAFE_url: str) -> str:
+def extract_mgrs_tile_from_url(base_SAFE_url: str) -> str:
     return ''.join(base_SAFE_url.split('/')[-4:-1])
 
 
-def create_tile_structure(mrgs_tile: str, dates: pd.Timestamp, storage_bucket: str):
-    first_array = da.zeros(
-        (14, len(dates), 10980, 10980),
-        chunks=(1, 1, 10980, 10980), dtype=np.uint16,
-    )
+def create_patches(event, context):
+    os.environ[
+        'GOOGLE_APPLICATION_CREDENTIALS'
+    ] = 'fdl-europe-world-food-d8a969ca27ec.json'
 
-    data = xr.DataArray(
-        first_array,
-        dims=('bands', 'timeseries', 'x', 'y'),
-        coords={'date': ('timeseries', dates)},
+    # json_data = base64.b64decode(event['data']).decode('utf-8')
+    json_data = base64.b64decode(event['data']).decode('utf-8')
+    request_json = json.loads(json_data)
+    mgrs_tile = request_json.get('mgrs_tile')
+    sensing_times_len = request_json.get('sensing_times_len')
+    patch_size_m = int(request_json.get('patch_size_m'))
+    storage_gs_path = request_json.get('storage_gs_path')
+    patches_coords = request_json.get('patches_coords')
+    mgrs_tile_geometry = request_json.get('mgrs_tile_geometry')
+    tile_pixels_lon = request_json.get('tile_pixels_lon')
+    tile_pixels_lat = request_json.get('tile_pixels_lat')
+    task_id = request_json.get('task_id')
+    job_id = request_json.get('job_id')
+    task_tracking_table = request_json.get('task_tracking_table')
+    bands_len = request_json.get('bands_len')
+
+    log_insert(
+        task_tracking_table,
+        storage_gs_path,
+        job_id,
+        task_id,
+        'STARTED',
+        json.dumps(request_json),
     )
-    ds = xr.Dataset({'tile': data})
 
     try:
-        print('Saving to bucket...')
-        res = ds.to_zarr(
-            f'gs://{storage_bucket}', group=f'{mrgs_tile}',
-            mode='w',
-            consolidated=True, compute=False,
+
+        # get the pixel coordinates of the patches
+        pixel_coords = get_pixels_xy_coordinates(
+            utm_zone=mgrs_tile[:2],
+            coords=patches_coords,
+            tile_geometry=mgrs_tile_geometry,
+            tile_pixels_lon=tile_pixels_lon,
+            tile_pixels_lat=tile_pixels_lat,
         )
-    except Exception as e:
-        res = None
-        print(f'Error creating zarr tile structure {e}')
-    return res
 
-
-def store_tile(request):
-    """HTTP Cloud Function.
-    deploy with:
-    gcloud functions deploy create_patch_test --runtime python38
-    --trigger-http   --allow-unauthenticated --memory 512
-    Args:
-        request (flask.Request): The request object.
-        <http://flask.pocoo.org/docs/1.0/api/#flask.Request>
-    Returns:
-        The response text, or any set of values that can be turned into a
-        Response object using `make_response`
-        <http://flask.pocoo.org/docs/1.0/api/#flask.Flask.make_response>.
-    """
-
-    os.environ['GOOGLE_APPLICATION_CREDENTIALS'] = 'fdl-europe-world-food-d8a969ca27ec.json'
-
-    json_data = request.get_json(silent=True)
-    request_json = json.loads(json_data)
-
-    base_SAFE_url = request_json.get('base_SAFE_url')
-    mrgs_tile = extract_mrgs_tile_from_url(base_SAFE_url)
-    band = request_json.get('band')
-    resolution = request_json.get('resolution')
-    date = extract_date_from_url(base_SAFE_url)
-
-    storage_bucket = request_json.get('storage_bucket')
-
-    print(f'Storing {mrgs_tile} band {band} with resolution {resolution} in tile zarr structure...')
-
-    tile_array = get_tile_array(
-        base_SAFE_url,
-        resolution,
-        band,
-    )
-    store_tile_to_zarr(mrgs_tile, band, date, tile_array, storage_bucket)
-
-    return f'{mrgs_tile} tile for band {band} at {resolution} stored.'
-
-
-def create_tile(request):
-    """HTTP Cloud Function.
-    deploy with:
-    gcloud functions deploy create_patch_test --runtime python38
-    --trigger-http   --allow-unauthenticated --memory 512
-    Args:
-        request (flask.Request): The request object.
-        <http://flask.pocoo.org/docs/1.0/api/#flask.Request>
-    Returns:
-        The response text, or any set of values that can be turned into a
-        Response object using `make_response`
-        <http://flask.pocoo.org/docs/1.0/api/#flask.Flask.make_response>.
-    """
-
-    os.environ['GOOGLE_APPLICATION_CREDENTIALS'] = 'fdl-europe-world-food-d8a969ca27ec.json'
-
-    json_data = request.get_json(silent=True)
-    request_json = json.loads(json_data)
-
-    base_SAFE_urls = request_json.get('base_SAFE_urls')
-
-    dates = request_json.get('dates')
-
-    dates = list(map(extract_date_from_url, base_SAFE_urls))
-    mrgs_tile = extract_mrgs_tile_from_url(base_SAFE_urls[0])
-
-    storage_bucket = request_json.get('storage_bucket')
-
-    print(f'Creating {mrgs_tile} tile zarr structure...')
-
-    create_tile_structure(
-        mrgs_tile,
-        dates,
-        storage_bucket,
-    )
-
-    return f'{mrgs_tile} tile structure created.'
-
-
-def create_patches(request):
-    """HTTP Cloud Function.
-    deploy with:
-    gcloud functions deploy create_patch_test --runtime python38
-    --trigger-http   --allow-unauthenticated --memory 512
-    Args:
-        request (flask.Request): The request object.
-        <http://flask.pocoo.org/docs/1.0/api/#flask.Request>
-    Returns:
-        The response text, or any set of values that can be turned into a
-        Response object using `make_response`
-        <http://flask.pocoo.org/docs/1.0/api/#flask.Flask.make_response>.
-    """
-
-    os.environ['GOOGLE_APPLICATION_CREDENTIALS'] = 'fdl-europe-world-food-d8a969ca27ec.json'
-
-    json_data = request.get_json(silent=True)
-    request_json = json.loads(json_data)
-    create_structure = request_json.get('create_structure')
-    base_SAFE_url = request_json.get('base_SAFE_url')
-    mrgs_tile = request_json.get('mrgs_tile')
-    resolution = request_json.get('resolution')
-    band = request_json.get('band')
-    date = request_json.get('date')
-    patch_size = request_json.get('patch_size')
-    if create_structure:
-        dates = request_json.get('dates')
-    storage_bucket = request_json.get('storage_bucket')
-    coords = request_json.get('coords')
-    tile_geometry = request_json.get('tile_geometry')
-    tile_pixels_lon = request_json.get('tile_pixels_lon')
-    tile_pixels_lat = request_json.get('tile_pixels_lat')    # --- RLX TEST END ----
-
-    # Now, new data can be appended to the existing dataset
-    pixel_coords = get_pixels_xy_coordinates(
-        utm_zone=mrgs_tile[:2],
-        coords=coords,
-        tile_geometry=tile_geometry,
-        tile_pixels_lon=tile_pixels_lon,
-        tile_pixels_lat=tile_pixels_lat,
-    )
-    if create_structure:
-        print('Creating zarr patch structure if it is the first one...')
-        for coords in tqdm(pixel_coords):
-            create_patch_structure(
-                mrgs_tile,
-                coords,
-                patch_size,
-                dates,
-                storage_bucket,
+        # extract and store the patches
+        for coords in pixel_coords:
+            create_zarr_patch_structure(
+                storage_gs_path, mgrs_tile, coords, patch_size_m // 10, sensing_times_len, bands_len
             )
-    else:
-        print('Extracting patches from jp2 file...')
-        for coords in tqdm(pixel_coords):
+
+        summary = {'time_' + k: v for k, v in elapsed_times.elapsed_times.items()}
+        summary['n_patches_created'] = len(pixel_coords)
+
+        log_insert(
+            task_tracking_table,
+            storage_gs_path,
+            job_id,
+            task_id,
+            'FINISHED',
+            json.dumps(summary),
+        )
+
+    except Exception as e:
+        tb = traceback.format_exc()
+        log_insert(task_tracking_table, storage_gs_path, job_id, task_id, 'FAILED', tb)
+        raise e
+
+    return
+
+
+def extract_patches(event, context):
+
+    os.environ[
+        'GOOGLE_APPLICATION_CREDENTIALS'
+    ] = 'fdl-europe-world-food-d8a969ca27ec.json'
+
+    json_data = base64.b64decode(event['data']).decode('utf-8')
+    request_json = json.loads(json_data)
+    base_SAFE_url = request_json.get('base_SAFE_url')
+    mgrs_tile = request_json.get('mgrs_tile')
+    resolution = request_json.get('resolution')
+    band = request_json.get('band')
+    band_idx = request_json.get('band_idx')
+    bands_len = request_json.get('bands_len')
+    sensing_time = request_json.get('sensing_time')
+    sensing_time_idx = request_json.get('sensing_time_idx')
+    sensing_times_len = request_json.get('sensing_times_len')
+    patch_size_m = request_json.get('patch_size_m')
+    storage_gs_path = request_json.get('storage_gs_path')
+    patches_coords = request_json.get('patches_coords')
+    mgrs_tile_geometry = request_json.get('mgrs_tile_geometry')
+    tile_pixels_lon = request_json.get('tile_pixels_lon')
+    tile_pixels_lat = request_json.get('tile_pixels_lat')
+    task_id = request_json.get('task_id')
+    job_id = request_json.get('job_id')
+    task_tracking_table = request_json.get('task_tracking_table')
+    filters = request_json.get('filters')
+
+    print ("XXX", request_json)
+    
+    log_insert(
+        task_tracking_table,
+        storage_gs_path,
+        job_id,
+        task_id,
+        'STARTED',
+        json.dumps(request_json),
+    )
+
+    try:
+
+        filters = [PixelFilter.from_json(i) for i in filters]
+
+        # get the pixel coordinates of the patches
+        pixel_coords = get_pixels_xy_coordinates(
+            utm_zone=mgrs_tile[:2],
+            coords=patches_coords,
+            tile_geometry=mgrs_tile_geometry,
+            tile_pixels_lon=tile_pixels_lon,
+            tile_pixels_lat=tile_pixels_lat,
+        )
+
+        nb_patches_skipped = 0
+
+        # extract and store the patches
+        for coords in pixel_coords:
             patch = get_patch(
                 get_tile_url(base_SAFE_url, resolution, band),
                 coords[1],
                 coords[0],
-                patch_size,
+                patch_size_m // 10,
             )
-            store_patch(mrgs_tile, coords, patch, band, date, storage_bucket)
+            skip = [i.filter(patch) for i in filters]
+            if np.sum(skip) > 0:
+                nb_patches_skipped += 1
+                continue
+            store_zarr_patch(storage_gs_path, mgrs_tile, coords, patch_size_m // 10, 
+                             sensing_time_idx, sensing_times_len,
+                             band_idx, bands_len,
+                             patch)
+            
+        summary = {'time_' + k: v for k, v in elapsed_times.elapsed_times.items()}
+        summary['n_patches_extracted'] = len(pixel_coords)
+        summary['n_patches_skipped'] = nb_patches_skipped
 
-    return 'Run completed.'
+        log_insert(
+            task_tracking_table,
+            storage_gs_path,
+            job_id,
+            task_id,
+            'FINISHED',
+            json.dumps(summary),
+        )
+
+    except Exception as e:
+        tb = traceback.format_exc()
+        log_insert(task_tracking_table, storage_gs_path, job_id, task_id, 'FAILED', tb)
+        raise e
+
+    return
