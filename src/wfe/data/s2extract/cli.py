@@ -290,62 +290,44 @@ class S2CloudExtractorClient:
         return obs            
     
     def create_region_patches(self):
-        self.region_patches= tiler.shp_to_utm_tiles(shp = self.region_to_patch.geometry, 
+        self.region_patches= tiler.shp_to_utm_tiles(shp = self.region_to_patch, 
                                                     patch_size_m = self.patch_size_m, 
                                                     s2_path = S2Tiles.s2tiles)
 
         print (f"there are {len(self.region_patches)} patches in the selected region  ")
             
+            
     def create_patch_specs(self):
-        
-        print (f"generating patches from {self.start_date} to {self.end_date}")
+
+        print(f'generating patches from {self.start_date} to {self.end_date}')
 
         # get the nw corner of each patch
-        print ("getting the corners of each patch", flush=True)
-        
-        nw_coords = []
-        se_coords = []
-        for g in pbar(self.region_patches.geometry.values):
-            (nw_lon, nw_lat), (se_lon, se_lat), _, _ = get_corners(g)
-            nw_coords.append([nw_lon, nw_lat])
-            se_coords.append([se_lon, se_lat])
+        print('getting the corners of each patch', flush=True)
+        tiles_with_coords = pd.merge(
+            self.region_patches,
+            S2Tiles.s2tiles[['Name', 'geometry']].rename(columns={'geometry': 'mgrs_tile_geometry'}),
+            how='left',
+            left_on='tile_name',
+            right_on='Name',
+        ).rename(columns={'tile_name': 'mgrs_tile'})
 
-        # get the s2 tiles that contain all patch corners
-        s2tiles = S2Tiles()
+        tiles_with_coords['lon'] = tiles_with_coords.set_geometry('nwp').geometry.x
+        tiles_with_coords['lat'] = tiles_with_coords.set_geometry('nwp').geometry.y
 
-        print ("getting s2 tiles that contain the patches", flush=True)
-
-        nw_points = [Point(i) for i in nw_coords]
-        se_points = [Point(i) for i in se_coords]
-
-        print (f"searching within {len(s2tiles.s2tiles.geometry)} Sentinel 2 tiles", flush=True)
-        all_points = GeometryCollection(nw_points + se_points)
-        all_points_convex_hull = all_points.convex_hull
-        all_tiles = s2tiles.s2tiles[[g.intersects(all_points_convex_hull) \
-                                     for g in pbar(s2tiles.s2tiles.geometry.values)]]
-        
-        # as a point might be covered by several intersecting s2 tiles
-        # compute for each point the tiles it intersects
-        print (f"specified region intersects with {len(all_tiles)} Sentinel 2 tiles, computing patches", flush=True)
-        tiles_with_coords = []
-        for _,t in pbar(all_tiles.iterrows(), max_value=len(all_tiles)):
-            points_in_tile = [nwp for nwp, sep in zip(nw_points, se_points) if t.geometry.contains(nwp) or t.geometry.contains(sep)]
-            for p in points_in_tile:
-                tiles_with_coords.append([t.Name, 
-                                          [i[:2] for i in list(t.geometry.convex_hull.boundary.coords)], 
-                                          *list(p.coords)[0]])
-        tiles_with_coords = pd.DataFrame(tiles_with_coords, columns=['mgrs_tile', 'mgrs_tile_geometry', 'lon', 'lat'])
+        # mgrs_tile_geometry -> latlon
+        tiles_with_coords = tiles_with_coords[['mgrs_tile', 'mgrs_tile_geometry', 'lon', 'lat']]
 
         # get the observations
-        print ("s2 tiles for extraction", list(np.unique(tiles_with_coords.mgrs_tile)), flush=True)
+        print('s2 tiles for extraction', list(np.unique(tiles_with_coords.mgrs_tile)), flush=True)
         obs = self.get_observations(tiles_with_coords)
 
         base_urls = np.unique(obs.base_url)
-        print (f"will extract {len(obs)*len(self.bands)} patches in {len(base_urls)} tiles x dates x bands", flush=True)
+        print(f'will extract {len(obs)*len(self.bands)} patches in {len(base_urls)} tiles x dates x bands', flush=True)
 
         # group lat/lon to compute unique locations later on
-        obs['latlon'] = obs.lat.astype(str)+'::'+obs.lon.astype(str)
+        obs['latlon'] = obs.lat.astype(str) + '::' + obs.lon.astype(str)
         self.observed_patches = obs
+        
         
     def create_patch_tasks(self, max_patches_per_task=None):
         """
@@ -353,6 +335,7 @@ class S2CloudExtractorClient:
         """
         self.init_tasks = []
         print ("creating patch tasks", flush=True)
+        
         task_id = 1
         for mgrs_tile, patches in self.observed_patches.groupby(['mgrs_tile']):
 
@@ -367,13 +350,14 @@ class S2CloudExtractorClient:
                                           task_type = 'create',
                                           storage_gs_path = self.storage_gs_path,
                                           mgrs_tile = mgrs_tile, 
-                                          sensing_times = list(np.unique(patches.sensing_time.values)),
+                                          sensing_times_len = len(sorted(list(np.unique(patches.sensing_time.values)))),
                                           patches_coords = patches_coords_chunk,
                                           mgrs_tile_geometry = mgrs_tile_geometry,
                                           patch_size_m = self.patch_size_m,
                                           task_tracking_table = self.task_tracking_table,
                                           job_id = self.job_id,
-                                          filters = [i.to_json() for i in self.filters]
+                                          filters = [i.to_json() for i in self.filters],
+                                          bands_len = len(self.bands)
                                         )
                 )
 
@@ -390,7 +374,13 @@ class S2CloudExtractorClient:
         """
         self.extraction_tasks = []
         print ("creating patch observations tasks", flush=True)
-
+        
+        # get the available sensing times per mgrs_tile
+        sensing_times_per_mgrs_tile = {
+                                       mgrs_tile:sorted(list(np.unique(patches.sensing_time.values)))\
+                                       for mgrs_tile, patches in self.observed_patches.groupby(['mgrs_tile'])
+                                      }     
+        
         for (mgrs_tile, sensing_time), patches in self.observed_patches.groupby(['mgrs_tile', 'sensing_time']):
 
             assert len(np.unique(patches.mgrs_tile))==1, "a base_url must cover only one tile"
@@ -410,8 +400,12 @@ class S2CloudExtractorClient:
                                               mgrs_tile = mgrs_tile, 
                                               mgrs_tile_geometry = mgrs_tile_geometry,
                                               sensing_time = sensing_time,
+                                              sensing_times_len = len(sensing_times_per_mgrs_tile[mgrs_tile]),
+                                              sensing_time_idx = int(np.argwhere(np.r_[sensing_times_per_mgrs_tile[mgrs_tile]]==sensing_time)[0,0]),
                                               patches_coords = patches_coords_chunk,
                                               band = band,
+                                              bands_len = len(self.bands),
+                                              band_idx = int(np.argwhere(np.r_[self.bands]==band)[0,0]),
                                               resolution = self.resolution,
                                               patch_size_m = self.patch_size_m,
                                               task_tracking_table = self.task_tracking_table,
