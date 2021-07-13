@@ -60,6 +60,13 @@ if __name__ == '__main__':
             batch_size=2,
             num_workers=args.num_workers
         )
+    elif args.data_mode == 'temporal_year':
+        datamodule = TimeSeriesMultiAug_2heads_DataModule_custom(
+            data_dir=args.data_dir,
+            batch_size=2,
+            num_workers=args.num_workers
+        )
+        
     else:
         raise ValueError()
 

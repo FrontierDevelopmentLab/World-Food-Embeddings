@@ -198,3 +198,52 @@ class SeasonalContrastMultiAug_custom(SeasonalContrastBase):
         k2 = self.preprocess(k2)
 
         return q, [k0, k1, k2]
+
+    
+    
+    
+class TimeSeriesMultiAug_2heads(SeasonalContrastBase):
+
+    augment = transforms.Compose([
+        transforms.RandomApply([
+            transforms.ColorJitter(0.4, 0.4, 0.4, 0.1)  # not strengthened
+        ], p=0.8),
+        transforms.RandomGrayscale(p=0.2),
+        transforms.RandomApply([GaussianBlur([.1, 2.])], p=0.5),
+        transforms.RandomHorizontalFlip(),
+    ])
+    preprocess = transforms.Compose([
+        #transforms.RandomResizedCrop(224, scale=(0.2, 1.)),
+        transforms.ToTensor(),
+        imagenet_normalization()
+    ])
+
+    def get_samples(self):
+        return [path for path in self.root.glob('*') if path.is_dir()]
+
+    def __getitem__(self, index):
+        root = self.samples[index]
+        ds_gcs = xr.open_dataset(root,engine="zarr")
+        
+        # TODO: decide if we take out the clouds 
+        # TODO: 2 heads to start with 
+        dates = ds_gcs.date.values
+        dates_in_2019 = dates <= '2019-12-31'  #assuming they are sorted
+        dates_in_2020 = ~dates_in_2019
+        
+        t0 = ds_gcs.patch[[4,3,2],:,:,dates_in_2019].values.astype('float32').transpose(1,2,0)
+        t1 =  ds_gcs.patch[[4,3,2],:,:,dates_in_2020].values.astype('float32').transpose(1,2,0)
+
+         
+        #TODO: preposces_custom_termporal
+        #img_t0 = prepoces_custom(t0)
+        #img_t1 = prepoces_custom(t1)
+ 
+        q = img_t0
+        k0 = self.augment(img_t1)
+
+        q = self.preprocess(q)
+        k0 = self.preprocess(k0)
+
+
+        return q, k0

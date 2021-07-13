@@ -89,3 +89,16 @@ class SeasonalContrastMultiAugDataModule_custom(SeasonalContrastBaseDataModule):
     @staticmethod
     def train_transform():
         return None
+
+    
+    
+class TimeSeriesMultiAug_2heads_DataModule_custom(SeasonalContrastBaseDataModule):
+    num_keys = 1
+
+    @staticmethod
+    def get_dataset(root, bands, transform):
+        return SeasonalContrastMultiAug_custom(root, bands, transform)
+
+    @staticmethod
+    def train_transform():
+        return None
