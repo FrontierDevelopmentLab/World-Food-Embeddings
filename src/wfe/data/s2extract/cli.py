@@ -344,12 +344,13 @@ class S2CloudExtractorClient:
         # group lat/lon to compute unique locations later on
         obs['latlon'] = obs.lat.astype(str) + '::' + obs.lon.astype(str)
         self.observed_patches = obs
+
     def create_patch_tasks(self, max_patches_per_task=None):
         """
         creates one task per geographical patch, including several dates per patch
         """
         self.init_tasks = []
-        print ("creating patch tasks", flush=True)
+        print('creating patch tasks', flush=True)
         task_id = 1
         for mgrs_tile, patches in self.observed_patches.groupby(['mgrs_tile']):
 
@@ -362,18 +363,18 @@ class S2CloudExtractorClient:
 
                 self.init_tasks.append(
                     S2CloudExtractorTask(
-                                          task_type = 'create',
-                                          storage_gs_path = self.storage_gs_path,
-                                          mgrs_tile = mgrs_tile, 
-                                          sensing_times_len = len(sorted(list(np.unique(patches.sensing_time.values)))),
-                                          patches_coords = patches_coords_chunk,
-                                          mgrs_tile_geometry = mgrs_tile_geometry,
-                                          patch_size_m = self.patch_size_m,
-                                          task_tracking_table = self.task_tracking_table,
-                                          job_id = self.job_id,
-                                          filters = [i.to_json() for i in self.filters],
-                                          bands_len = len(self.bands)
-                                        )
+                        task_type='create',
+                        storage_gs_path=self.storage_gs_path,
+                        mgrs_tile=mgrs_tile,
+                        sensing_times=sorted(list(np.unique(patches.sensing_time.values))),
+                        patches_coords=patches_coords_chunk,
+                        mgrs_tile_geometry=mgrs_tile_geometry,
+                        patch_size_m=self.patch_size_m,
+                        task_tracking_table=self.task_tracking_table,
+                        job_id=self.job_id,
+                        filters=[i.to_json() for i in self.filters],
+                        bands_len=len(self.bands),
+                    ),
                 )
 
         for task_id, task in enumerate(self.init_tasks):
@@ -387,14 +388,14 @@ class S2CloudExtractorClient:
         creates one task per geographical path and per observation of that task
         """
         self.extraction_tasks = []
-        print ("creating patch observations tasks", flush=True)
-        
+        print('creating patch observations tasks', flush=True)
+
         # get the available sensing times per mgrs_tile
         sensing_times_per_mgrs_tile = {
-                                       mgrs_tile:sorted(list(np.unique(patches.sensing_time.values)))\
-                                       for mgrs_tile, patches in self.observed_patches.groupby(['mgrs_tile'])
-                                      }     
-        
+            mgrs_tile: sorted(list(np.unique(patches.sensing_time.values)))
+            for mgrs_tile, patches in self.observed_patches.groupby(['mgrs_tile'])
+        }
+
         for (mgrs_tile, sensing_time), patches in self.observed_patches.groupby(['mgrs_tile', 'sensing_time']):
 
             assert len(np.unique(patches.mgrs_tile)) == 1, 'a base_url must cover only one tile'
@@ -408,24 +409,28 @@ class S2CloudExtractorClient:
                 for band in self.bands:
                     self.extraction_tasks.append(
                         S2CloudExtractorTask(
-                                              task_type = 'extract',
-                                              storage_gs_path = self.storage_gs_path,
-                                              base_SAFE_url = base_url,
-                                              mgrs_tile = mgrs_tile, 
-                                              mgrs_tile_geometry = mgrs_tile_geometry,
-                                              sensing_time = sensing_time,
-                                              sensing_times_len = len(sensing_times_per_mgrs_tile[mgrs_tile]),
-                                              sensing_time_idx = int(np.argwhere(np.r_[sensing_times_per_mgrs_tile[mgrs_tile]]==sensing_time)[0,0]),
-                                              patches_coords = patches_coords_chunk,
-                                              band = band,
-                                              bands_len = len(self.bands),
-                                              band_idx = int(np.argwhere(np.r_[self.bands]==band)[0,0]),
-                                              resolution = self.resolution,
-                                              patch_size_m = self.patch_size_m,
-                                              task_tracking_table = self.task_tracking_table,
-                                              job_id = self.job_id,
-                                              filters = [i.to_json() for i in self.filters]
-                                           )
+                            task_type='extract',
+                            storage_gs_path=self.storage_gs_path,
+                            base_SAFE_url=base_url,
+                            mgrs_tile=mgrs_tile,
+                            mgrs_tile_geometry=mgrs_tile_geometry,
+                            sensing_time=sensing_time,
+                            sensing_times_len=len(sensing_times_per_mgrs_tile[mgrs_tile]),
+                            sensing_time_idx=int(
+                                np.argwhere(
+                                    np.r_[sensing_times_per_mgrs_tile[mgrs_tile]] == sensing_time,
+                                )[0, 0],
+                            ),
+                            patches_coords=patches_coords_chunk,
+                            band=band,
+                            bands_len=len(self.bands),
+                            band_idx=int(np.argwhere(np.r_[self.bands] == band)[0, 0]),
+                            resolution=self.resolution,
+                            patch_size_m=self.patch_size_m,
+                            task_tracking_table=self.task_tracking_table,
+                            job_id=self.job_id,
+                            filters=[i.to_json() for i in self.filters],
+                        ),
                     )
         for task_id, task in enumerate(self.extraction_tasks):
             id_format = f'E{{{task_id+1}:0{len(str(len(self.extraction_tasks)))}d}}'
