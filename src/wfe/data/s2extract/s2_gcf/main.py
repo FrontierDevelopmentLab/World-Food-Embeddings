@@ -14,6 +14,7 @@ import pyproj
 import rasterio
 import shapely
 import zarr
+from gcsfs import GCSMap
 from google.cloud import bigquery
 from google.cloud import storage
 from rasterio.windows import Window
@@ -271,25 +272,15 @@ def get_patch(img_path: str, dy: int, dx: int, patch_size: int) -> np.ndarray:
 
 
 def create_zarr_patch_structure(
-    storage_gs_path, mgrs_tile, pixel_coords, patch_size, sensing_times,
+    storage_gs_path,
+    mgrs_tile,
+    pixel_coords,
+    patch_size,
+    sensing_times_len,
 ):
     elapsed_times.start('create_patch_structure')
 
-    from gcsfs import GCSMap
-
-    sensing_times_len = len(sensing_times)
-
     tile_group_path = f'{storage_gs_path}/{mgrs_tile}'
-    zarr.open(GCSMap(tile_group_path), mode='a')
-
-    z_dates = zarr.open_array(
-        GCSMap(f'{tile_group_path}/timestamps'),
-        mode='a',
-        shape=(sensing_times_len),
-        chunks=(sensing_times_len),
-        dtype='<U15',
-    )
-    z_dates[:] = sensing_times
 
     patch_path = f'{tile_group_path}/{pixel_coords}'
     zarr.open_array(
@@ -304,6 +295,7 @@ def create_zarr_patch_structure(
 
 def store_zarr_patch(
     storage_gs_path,
+    timestamps,
     mgrs_tile,
     pixel_coords,
     patch_size,
@@ -325,13 +317,7 @@ def store_zarr_patch(
         dtype='i4',
     )
 
-    timestamps = zarr.open_array(
-        GCSMap(f'{storage_gs_path}/{mgrs_tile}/timestamps'),
-        mode='r',
-        dtype='<U15',
-    )
-
-    sensing_time_idx = np.where(timestamps[:] == sensing_time)[0][0]
+    sensing_time_idx = np.where(timestamps == sensing_time)[0][0]
     band_idx = BANDS.index(band.upper())
     g[:, :, sensing_time_idx, band_idx] = expanded_patch
     elapsed_times.stop('store_patch')
@@ -385,6 +371,18 @@ def create_patches(event, context):
             tile_pixels_lat=tile_pixels_lat,
         )
 
+        # Create timestamps array
+        tile_group_path = f'{storage_gs_path}/{mgrs_tile}'
+        zarr.open(GCSMap(tile_group_path), mode='a')
+
+        z_dates = zarr.open_array(
+            GCSMap(f'{tile_group_path}/timestamps'),
+            mode='w',
+            shape=(len(sensing_times)),
+            chunks=(len(sensing_times)),
+            dtype='<U27',
+        )
+        z_dates[:] = sensing_times
         # extract and store the patches
         for coords in pixel_coords:
             create_zarr_patch_structure(
@@ -392,7 +390,7 @@ def create_patches(event, context):
                 mgrs_tile,
                 coords,
                 patch_size_m // 10,
-                sensing_times,
+                len(sensing_times),
             )
 
         summary = {'time_' + k: v for k, v in elapsed_times.elapsed_times.items()}
@@ -466,6 +464,11 @@ def extract_patches(event, context):
         nb_patches_skipped = 0
 
         # extract and store the patches
+        timestamps = zarr.open_array(
+            GCSMap(f'{storage_gs_path}/{mgrs_tile}/timestamps'),
+            mode='r',
+            dtype='<U27',
+        )
         for coords in pixel_coords:
             patch = get_patch(
                 get_tile_url(base_SAFE_url, resolution, band),
@@ -479,6 +482,7 @@ def extract_patches(event, context):
                 continue
             store_zarr_patch(
                 storage_gs_path,
+                timestamps[:],
                 mgrs_tile,
                 coords,
                 patch_size_m // 10,
