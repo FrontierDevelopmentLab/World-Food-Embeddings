@@ -213,7 +213,13 @@ def shp_to_utm_tiles(
             expl_tiles.loc[expl_tiles['utm_epsg'] == crs_code, :].buffer(0.0001).unary_union,
         )
 
-    return expl_tiles.drop(columns=['L', 'R', 'B', 'T', 'id_x', 'id_y']).set_index('patch_id')
+    # cleanup so is serialisable
+    expl_tiles = expl_tiles.drop(columns=['L', 'R', 'B', 'T', 'id_x', 'id_y', 'geom_list']).set_index('patch_id')
+
+    for cc in ['utm_geom', 'utm_nwp', 'tile_utm_geom', 'nwp']:
+        expl_tiles[cc] = expl_tiles[cc].apply(lambda r: geometry.mapping(r))
+
+    return expl_tiles
 
 
 def shp_to_utm_tiles_sentinelhub(
