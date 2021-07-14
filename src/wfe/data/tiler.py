@@ -60,6 +60,7 @@ def shp_to_utm_tiles(
     shp: Union[geometry.Polygon, geometry.MultiPolygon],
     s2_path: Union[str, gpd.GeoDataFrame],
     patch_size_m: int,
+    scale_m: int = 10,
 ) -> gpd.GeoDataFrame:
     """Create a geopandas GeoDataFrame for an input shapely Polygon or MultiPolygon
 
@@ -70,7 +71,7 @@ def shp_to_utm_tiles(
 
     def explode_m(utm_geom, patch_size):
 
-        mini_df = pd.DataFrame(columns=['L', 'R', 'B', 'T'])
+        mini_df = pd.DataFrame(columns=['L', 'R', 'B', 'T', 'id_x', 'id_y'])
 
         utm_bounds = np.round(np.array(utm_geom.bounds), -1)
 
@@ -79,13 +80,21 @@ def shp_to_utm_tiles(
 
         L = np.arange(utm_bounds[0], utm_bounds[0] + Nx * patch_size, patch_size)
         T = np.arange(utm_bounds[3], utm_bounds[3] - Ny * patch_size, -1 * patch_size)
+        id_x = np.arange(L.shape[0])
+        id_y = np.arange(T.shape[0])
+
         L, T = np.meshgrid(L, T)
         L = L.flatten()
         T = T.flatten()
+
+        id_x, id_y = np.meshgrid(id_x, id_y)
+        id_x = id_x.flatten().astype(int)
+        id_y = id_y.flatten().astype(int)
+
         R = L + patch_size
         B = T - patch_size
 
-        mini_df = mini_df.append(pd.DataFrame({'L': L, 'R': R, 'B': B, 'T': T}))
+        mini_df = mini_df.append(pd.DataFrame({'L': L, 'R': R, 'B': B, 'T': T, 'id_x': id_x, 'id_y': id_y}))
         mini_df['utm_geom'] = mini_df.apply(lambda row: geometry.box(row['L'], row['B'], row['R'], row['T']), axis=1)
         mini_df['utm_nwp'] = mini_df.apply(lambda row: geometry.Point(row['L'], row['T']), axis=1)
 
@@ -135,6 +144,34 @@ def shp_to_utm_tiles(
     # make an exploded dataframe
     expl_tiles = pd.concat(mini_dfs)
 
+    # make a unique_id
+    expl_tiles['patch_id'] = expl_tiles[['tile_name', 'id_x', 'id_y']].astype(str).agg('_'.join, axis=1)
+
+    # merge on mgrs tiles
+    expl_tiles = pd.merge(
+        expl_tiles,
+        tiles_subset[['Name', 'utm_geom']].set_index('Name').rename(columns={'utm_geom': 'tile_utm_geom'}),
+        how='left',
+        left_on='tile_name',
+        right_index=True,
+    )
+
+    # get pixel-offsets from nwp from top left
+    expl_tiles['pixel_offset_x'] = np.round(
+        (
+            expl_tiles.set_geometry(
+                'utm_nwp',
+            ).geometry.x - expl_tiles.set_geometry('tile_utm_geom').bounds['minx']
+        ) / scale_m,
+    ).astype(int)
+    expl_tiles['pixel_offset_y'] = np.round(
+        (
+            expl_tiles.set_geometry(
+                'tile_utm_geom',
+            ).bounds['maxy'] - expl_tiles.set_geometry('utm_nwp').geometry.y
+        ) / scale_m,
+    ).astype(int)
+
     logger.info(f'Transforming patches and points back to WGS84 on {len(expl_tiles)} polygons')
     # cast geoms back to wgs84 parallelised with reprojs dict
     expl_tiles['geom_list'] = mParallel(
@@ -176,7 +213,7 @@ def shp_to_utm_tiles(
             expl_tiles.loc[expl_tiles['utm_epsg'] == crs_code, :].buffer(0.0001).unary_union,
         )
 
-    return expl_tiles.drop(columns=['L', 'R', 'B', 'T'])
+    return expl_tiles.drop(columns=['L', 'R', 'B', 'T', 'id_x', 'id_y']).set_index('patch_id')
 
 
 def shp_to_utm_tiles_sentinelhub(
