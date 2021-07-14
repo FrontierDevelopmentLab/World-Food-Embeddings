@@ -21,7 +21,8 @@ from rasterio.windows import Window
 from shapely.geometry import Point
 from shapely.geometry import Polygon
 from shapely.ops import transform
-
+from skimage.transform import resize
+    
 BANDS = [
     'B01',
     'B02',
@@ -41,6 +42,13 @@ BANDS = [
 
 PROJECT = 'fdl-europe-world-food'
 bqclient = bigquery.Client()
+
+# ---------------------------------------------------------------
+# deployment commands
+#
+# gcloud functions deploy extract_patches_pubsub --entry-point extract_patches --trigger-topic s2extract --runtime python38 --memory 512 --timeout 540 --region europe-west1
+# gcloud functions deploy create_patches_pubsub --entry-point create_patches --trigger-topic s2create --runtime python38 --memory 512 --timeout 540 --region europe-west1
+# ---------------------------------------------------------------
 
 
 class PixelFilter:
@@ -235,38 +243,75 @@ def get_pixels_xy_coordinates(
     return res
 
 
-def get_tile_url(
-    base_SAFE_url: str,
-    resolution: str = '10m',
-    band: str = 'B02',
-) -> Optional[str]:
-    """Gets the jp2 image file for a given resolution and band for the given SAFE url
-
-    Args:
-        base_SAFE_url (str): base safe url in bucket
-            example: gs://gcp-public-data-sentinel-2/L2/<path>.SAFE"
-        resolution (str, optional): The resolution of the jp2 image. Defaults to "10m".
-        band (str, optional): The Sen2 Band . Defaults to "B02".
-
-    Returns:
-        [str]: the jp2 path
-    """
+def get_tile_url(base_SAFE_url, band):
     storage_client = storage.Client()
     url_split = base_SAFE_url.split('/')
     bucket_name = url_split[2]
     prefix = {'/'.join(url_split[3:])}
     blobs = storage_client.list_blobs(bucket_name, prefix=prefix)
-    for blob in blobs:
-        print
-        if f'{band.upper()}_{resolution}.jp2' in blob.name:
-            return f'gs://{bucket_name}/{blob.name}'
+    
+    # look for existing jp2 files within the base_url
+    blob_names = [blob.name for blob in blobs if band in blob.name and blob.name.endswith("jp2")]
+    blob_name = None
+    
+    # if there is only one blob then return it
+    if len(blob_names)==1:
+        blob_name = blob_names[0]
+    else: 
+        # otherwise return the one with the highest resolution
+        for i in blob_names:
+            if "_10m." in i:
+                blob_name = i; break
+            elif "_20m." in i:
+                blob_name = i; break
+            elif "_60m." in i:
+                blob_name = i; break
+                
+    # if none found just return the first one
+    if blob_name is None and len(blob_names)>0:
+        blob_name = blob_names[0]
+        
+    if blob_name is not None:
+        print ("returning base url", f'gs://{bucket_name}/{blob_name}')
+        return f'gs://{bucket_name}/{blob_name}'
+
+    print ("returning no base url")
     return None
 
 
-def get_patch(img_path: str, dy: int, dx: int, patch_size: int) -> np.ndarray:
+#def get_patch(img_path: str, dy: int, dx: int, patch_size: int) -> np.ndarray:
+#    elapsed_times.start('get_patch')
+#    with rasterio.open(img_path) as src:
+#        w = src.read(1, window=Window(dx, dy, patch_size, patch_size))
+#    elapsed_times.stop('get_patch')
+#    return w
+
+
+def get_patch(img_path: str, dy: int, dx: int, patch_size: int, band=None) -> np.ndarray:
     elapsed_times.start('get_patch')
+    original_patch_size = patch_size
+    scale_factor = {'B01': 6, 
+                    'B02': 1, 'B03': 1, 'B04': 1,
+                    'B05': 2, 'B06': 2, 'B07': 2,
+                    'B08': 1,
+                    'B08a': 2,
+                    'B09': 6, 'B10': 6,
+                    'B11': 2, 'B12': 2
+                   }
+    
+    # downsample coordinates for smaller resolutions
+    if band!=None:
+        dx = dx // scale_factor[band]
+        dy = dy // scale_factor[band]
+        patch_size = patch_size // scale_factor[band]
+        
     with rasterio.open(img_path) as src:
         w = src.read(1, window=Window(dx, dy, patch_size, patch_size))
+
+    # upsample image from smaller resolutions
+    if w.shape[0]!=original_patch_size and w.shape[1]!=original_patch_size:
+        w = resize(w, (original_patch_size, original_patch_size), preserve_range=True)        
+        
     elapsed_times.stop('get_patch')
     return w
 
@@ -319,6 +364,7 @@ def store_zarr_patch(
 
     sensing_time_idx = np.where(timestamps == sensing_time)[0][0]
     band_idx = BANDS.index(band.upper())
+
     g[sensing_time_idx, band_idx, :, :] = expanded_patch
     elapsed_times.stop('store_patch')
 
@@ -437,8 +483,6 @@ def extract_patches(event, context):
     task_tracking_table = request_json.get('task_tracking_table')
     filters = request_json.get('filters')
 
-    print('XXX', request_json)
-
     log_insert(
         task_tracking_table,
         storage_gs_path,
@@ -470,16 +514,22 @@ def extract_patches(event, context):
             dtype='<U27',
         )
         for coords in pixel_coords:
+            tile_url = get_tile_url(base_SAFE_url, band)
+            if tile_url is None:
+                continue
+                
             patch = get_patch(
-                get_tile_url(base_SAFE_url, resolution, band),
+                tile_url,
                 coords[1],
                 coords[0],
                 patch_size_m // 10,
+                band
             )
             skip = [i.filter(patch) for i in filters]
             if np.sum(skip) > 0:
                 nb_patches_skipped += 1
                 continue
+                
             store_zarr_patch(
                 storage_gs_path,
                 timestamps[:],

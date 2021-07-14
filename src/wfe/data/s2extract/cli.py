@@ -271,7 +271,10 @@ class S2CloudExtractorClient:
             resolution,
             bands,
             filters=[],
+            product = 'L1'
     ):
+        
+        assert product in ['L1', 'L2'], 'wrong product name'
 
         self.region_to_patch = region_to_patch
         self.start_date = start_date
@@ -285,6 +288,9 @@ class S2CloudExtractorClient:
         self.tile_index_table = 'fdl-europe-world-food.SENTINEL_2.L2_INDEX'
         self.task_tracking_table = 'fdl-europe-world-food.SENTINEL_2.cloud_extractor_task_tracking'
 
+        if product=='L1':
+            self.tile_index_table = 'bigquery-public-data.cloud_storage_geo_index.sentinel_2_index'
+        
         self.job_id = hashlib.sha224((str(datetime.today()) + self.storage_gs_path).encode()).hexdigest()[:10]
         self.filters = filters
 
@@ -304,6 +310,16 @@ class S2CloudExtractorClient:
         obs = query_job.result().to_dataframe()  # Waits for query to finish
         obs = obs[['mgrs_tile', 'base_url', 'sensing_time']].merge(tiles, on='mgrs_tile')
         return obs
+
+    def job_status(self):
+        q = (
+            f"""SELECT * FROM `{self.task_tracking_table}`
+                WHERE job_id = '{self.job_id}'
+                """
+        )
+        query_job = self.bigq_client.query(q)        # API request
+        status = query_job.result().to_dataframe()  # Waits for query to finish
+        return status
 
     def create_region_patches(self):
         self.region_patches = tiler.shp_to_utm_tiles(
@@ -344,7 +360,9 @@ class S2CloudExtractorClient:
         # group lat/lon to compute unique locations later on
         obs['latlon'] = obs.lat.astype(str) + '::' + obs.lon.astype(str)
         self.observed_patches = obs
-
+        # make sure dates are treated as strings with ms accuracy for easy comparison later on
+        self.observed_patches['sensing_time'] = self.observed_patches['sensing_time'].astype(str).str[:23] 
+        
     def create_patch_tasks(self, max_patches_per_task=None):
         """
         creates one task per geographical patch, including several dates per patch
@@ -389,7 +407,7 @@ class S2CloudExtractorClient:
         """
         self.extraction_tasks = []
         print('creating patch observations tasks', flush=True)
-
+        
         # get the available sensing times per mgrs_tile
         sensing_times_per_mgrs_tile = {
             mgrs_tile: sorted(list(np.unique(patches.sensing_time.values)))
