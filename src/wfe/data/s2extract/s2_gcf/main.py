@@ -144,7 +144,7 @@ def log_insert(table_name, storage_gs_path, job_id, task_id, msg_type, msg_paylo
         )
 
 
-def latlon_to_utm(shape, utm_zone):
+def xlatlon_to_utm(shape, utm_zone):
     """
     transforms the coordinates of a shapely shape from lon/lat to
     a specifc UTM band
@@ -319,22 +319,35 @@ def get_patch(img_path: str, dy: int, dx: int, patch_size: int, band=None) -> np
 def create_zarr_patch_structure(
     storage_gs_path,
     mgrs_tile,
-    pixel_coords,
+    patch_id,
     patch_size,
     sensing_times_len,
 ):
     elapsed_times.start('create_patch_structure')
 
-    tile_group_path = f'{storage_gs_path}/{mgrs_tile}'
+    tile_group_path = f'{storage_gs_path}/{mgrs_tile}'    
+    patch_group_path = f'{tile_group_path}/{patch_id}'
+    zarr.open(GCSMap(patch_group_path), mode='a')
 
-    patch_path = f'{tile_group_path}/{pixel_coords}'
+    patch_path = f'{patch_group_path}/data'
     zarr.open_array(
         GCSMap(patch_path),
         'w',
         shape=(sensing_times_len, len(BANDS), patch_size, patch_size),
         chunks=(1, 1, patch_size, patch_size),
+        dtype=np.uint16
     )
 
+    mask_path = f'{patch_group_path}/mask'
+    zarr.open_array(
+        GCSMap(mask_path),
+        'w',
+        shape=(sensing_times_len, len(BANDS)),
+        chunks=(1, 1),
+        dtype= np.bool
+    )
+    
+    
     elapsed_times.stop('create_patch_structure')
 
 
@@ -342,7 +355,7 @@ def store_zarr_patch(
     storage_gs_path,
     timestamps,
     mgrs_tile,
-    pixel_coords,
+    patch_id,
     patch_size,
     sensing_time,
     band,
@@ -355,17 +368,22 @@ def store_zarr_patch(
     expanded_patch = np.zeros((patch_size, patch_size))
     expanded_patch[: patch.shape[0], : patch.shape[1]] = patch
 
-    gspath = f'{storage_gs_path}/{mgrs_tile}/{pixel_coords}'
-    g = zarr.open_array(
-        GCSMap(gspath),
-        chunks=(1, 1, patch_size, patch_size),
-        dtype='i4',
-    )
+    # store patch
+    gspath = f'{storage_gs_path}/{mgrs_tile}/{patch_id}/data'
+    g = zarr.open_array(GCSMap(gspath))
 
     sensing_time_idx = np.where(timestamps == sensing_time)[0][0]
     band_idx = BANDS.index(band.upper())
 
     g[sensing_time_idx, band_idx, :, :] = expanded_patch
+    
+    # store mask, assuming mask arrays are created with zero values
+    # the mask tells which bands/sensing_times of the patch array 
+    # have been filled with values
+    gspath = f'{storage_gs_path}/{mgrs_tile}/{patch_id}/mask'
+    m = zarr.open_array(GCSMap(gspath))
+    m[sensing_time_idx, band_idx] = 1
+        
     elapsed_times.stop('store_patch')
 
 
@@ -389,14 +407,14 @@ def create_patches(event, context):
     sensing_times = request_json.get('sensing_times')
     patch_size_m = int(request_json.get('patch_size_m'))
     storage_gs_path = request_json.get('storage_gs_path')
-    patches_coords = request_json.get('patches_coords')
+    patch_ids = request_json.get('patch_ids')
     mgrs_tile_geometry = request_json.get('mgrs_tile_geometry')
     tile_pixels_lon = request_json.get('tile_pixels_lon')
     tile_pixels_lat = request_json.get('tile_pixels_lat')
     task_id = request_json.get('task_id')
     job_id = request_json.get('job_id')
     task_tracking_table = request_json.get('task_tracking_table')
-
+    
     log_insert(
         task_tracking_table,
         storage_gs_path,
@@ -407,15 +425,6 @@ def create_patches(event, context):
     )
 
     try:
-
-        # get the pixel coordinates of the patches
-        pixel_coords = get_pixels_xy_coordinates(
-            utm_zone=mgrs_tile[:2],
-            coords=patches_coords,
-            tile_geometry=mgrs_tile_geometry,
-            tile_pixels_lon=tile_pixels_lon,
-            tile_pixels_lat=tile_pixels_lat,
-        )
 
         # Create timestamps array
         tile_group_path = f'{storage_gs_path}/{mgrs_tile}'
@@ -430,17 +439,17 @@ def create_patches(event, context):
         )
         z_dates[:] = sensing_times
         # extract and store the patches
-        for coords in pixel_coords:
+        for patch_id in patch_ids:
             create_zarr_patch_structure(
                 storage_gs_path,
                 mgrs_tile,
-                coords,
+                patch_id,
                 patch_size_m // 10,
                 len(sensing_times),
             )
 
         summary = {'time_' + k: v for k, v in elapsed_times.elapsed_times.items()}
-        summary['n_patches_created'] = len(pixel_coords)
+        summary['n_patches_created'] = len(patch_ids)
 
         log_insert(
             task_tracking_table,
@@ -474,7 +483,7 @@ def extract_patches(event, context):
     sensing_time = request_json.get('sensing_time')
     patch_size_m = request_json.get('patch_size_m')
     storage_gs_path = request_json.get('storage_gs_path')
-    patches_coords = request_json.get('patches_coords')
+    patches_xy_offsets = request_json.get('patches_xy_offsets')
     mgrs_tile_geometry = request_json.get('mgrs_tile_geometry')
     tile_pixels_lon = request_json.get('tile_pixels_lon')
     tile_pixels_lat = request_json.get('tile_pixels_lat')
@@ -482,6 +491,8 @@ def extract_patches(event, context):
     job_id = request_json.get('job_id')
     task_tracking_table = request_json.get('task_tracking_table')
     filters = request_json.get('filters')
+    if filters is None or filters == "":
+        filters = []
 
     log_insert(
         task_tracking_table,
@@ -495,46 +506,38 @@ def extract_patches(event, context):
     try:
 
         filters = [PixelFilter.from_json(i) for i in filters]
-
-        # get the pixel coordinates of the patches
-        pixel_coords = get_pixels_xy_coordinates(
-            utm_zone=mgrs_tile[:2],
-            coords=patches_coords,
-            tile_geometry=mgrs_tile_geometry,
-            tile_pixels_lon=tile_pixels_lon,
-            tile_pixels_lat=tile_pixels_lat,
-        )
-
+        
         nb_patches_skipped = 0
-
+        
         # extract and store the patches
         timestamps = zarr.open_array(
             GCSMap(f'{storage_gs_path}/{mgrs_tile}/timestamps'),
             mode='r',
             dtype='<U27',
         )
-        for coords in pixel_coords:
-            tile_url = get_tile_url(base_SAFE_url, band)
+        tile_url = get_tile_url(base_SAFE_url, band)
+        
+        for patch_id, patch_xy_offsets in patches_xy_offsets:
             if tile_url is None:
                 continue
                 
             patch = get_patch(
                 tile_url,
-                coords[1],
-                coords[0],
+                patch_xy_offsets[1],
+                patch_xy_offsets[0],
                 patch_size_m // 10,
                 band
             )
             skip = [i.filter(patch) for i in filters]
             if np.sum(skip) > 0:
                 nb_patches_skipped += 1
+                print ("skipping", patch_id)
                 continue
-                
             store_zarr_patch(
                 storage_gs_path,
                 timestamps[:],
                 mgrs_tile,
-                coords,
+                patch_id,
                 patch_size_m // 10,
                 sensing_time,
                 band,
@@ -542,7 +545,7 @@ def extract_patches(event, context):
             )
 
         summary = {'time_' + k: v for k, v in elapsed_times.elapsed_times.items()}
-        summary['n_patches_extracted'] = len(pixel_coords)
+        summary['n_patches_extracted'] = len(patch_id)
         summary['n_patches_skipped'] = nb_patches_skipped
 
         log_insert(

@@ -268,7 +268,6 @@ class S2CloudExtractorClient:
             start_date,
             end_date,
             patch_size_m,
-            resolution,
             bands,
             filters=[],
             product = 'L1'
@@ -282,7 +281,6 @@ class S2CloudExtractorClient:
         self.patch_size_m = patch_size_m
         self.bigq_client = bigquery.Client()
         self.bands = bands
-        self.resolution = resolution
         self.storage_gs_path = storage_gs_path
 
         self.tile_index_table = 'fdl-europe-world-food.SENTINEL_2.L2_INDEX'
@@ -327,7 +325,7 @@ class S2CloudExtractorClient:
             patch_size_m=self.patch_size_m,
             s2_path=S2Tiles.s2tiles,
         )
-
+        self.region_patches['patch_id'] = self.region_patches.index
         print(f'there are {len(self.region_patches)} patches in the selected region  ')
 
     def create_patch_specs(self):
@@ -348,7 +346,7 @@ class S2CloudExtractorClient:
         tiles_with_coords['lat'] = tiles_with_coords.set_geometry('nwp').geometry.y
 
         # mgrs_tile_geometry -> latlon
-        tiles_with_coords = tiles_with_coords[['mgrs_tile', 'mgrs_tile_geometry', 'lon', 'lat']]
+        tiles_with_coords = tiles_with_coords[['patch_id', 'mgrs_tile', 'mgrs_tile_geometry', 'lon', 'lat', 'pixel_offset_x', 'pixel_offset_y']]
 
         # get the observations
         print('s2 tiles for extraction', list(np.unique(tiles_with_coords.mgrs_tile)), flush=True)
@@ -357,8 +355,6 @@ class S2CloudExtractorClient:
         base_urls = np.unique(obs.base_url)
         print(f'will extract {len(obs)*len(self.bands)} patches in {len(base_urls)} tiles x dates x bands', flush=True)
 
-        # group lat/lon to compute unique locations later on
-        obs['latlon'] = obs.lat.astype(str) + '::' + obs.lon.astype(str)
         self.observed_patches = obs
         # make sure dates are treated as strings with ms accuracy for easy comparison later on
         self.observed_patches['sensing_time'] = self.observed_patches['sensing_time'].astype(str).str[:23] 
@@ -373,11 +369,10 @@ class S2CloudExtractorClient:
         for mgrs_tile, patches in self.observed_patches.groupby(['mgrs_tile']):
 
             mgrs_tile_geometry = list(patches.mgrs_tile_geometry.values[0].boundary.coords)
-
-            patches_coords = [[float(i.split('::')[1]), float(i.split('::')[0])]
-                              for i in np.unique(patches.latlon.values)]
+            
+            patch_ids = np.unique(patches.patch_id.values)
             max_patches_in_this_baseurl = len(patches_coords) if max_patches_per_task is None else max_patches_per_task
-            for patches_coords_chunk in divide_chunks(patches_coords, max_patches_in_this_baseurl):
+            for patch_ids_chunk in divide_chunks(patch_ids, max_patches_in_this_baseurl):
 
                 self.init_tasks.append(
                     S2CloudExtractorTask(
@@ -385,7 +380,7 @@ class S2CloudExtractorClient:
                         storage_gs_path=self.storage_gs_path,
                         mgrs_tile=mgrs_tile,
                         sensing_times=sorted(list(np.unique(patches.sensing_time.values))),
-                        patches_coords=patches_coords_chunk,
+                        patch_ids=list(patch_ids_chunk),
                         mgrs_tile_geometry=mgrs_tile_geometry,
                         patch_size_m=self.patch_size_m,
                         task_tracking_table=self.task_tracking_table,
@@ -420,10 +415,9 @@ class S2CloudExtractorClient:
 
             base_url = patches.base_url.values[0]
             mgrs_tile_geometry = list(patches.mgrs_tile_geometry.values[0].boundary.coords)
-            patches_coords = [list(i) for i in patches[['lon', 'lat']].values]
-            max_patches_in_this_baseurl = len(patches_coords) if max_patches_per_task is None else max_patches_per_task
-
-            for patches_coords_chunk in divide_chunks(patches_coords, max_patches_in_this_baseurl):
+            patches_xy_offsets = [ [i.patch_id, [i.pixel_offset_x, i.pixel_offset_y]] for _,i in patches.iterrows()]
+            max_patches_in_this_baseurl = len(patches_xy_offsets) if max_patches_per_task is None else max_patches_per_task
+            for patches_xy_offsets_chunk in divide_chunks(patches_xy_offsets, max_patches_in_this_baseurl):
                 for band in self.bands:
                     self.extraction_tasks.append(
                         S2CloudExtractorTask(
@@ -439,11 +433,10 @@ class S2CloudExtractorClient:
                                     np.r_[sensing_times_per_mgrs_tile[mgrs_tile]] == sensing_time,
                                 )[0, 0],
                             ),
-                            patches_coords=patches_coords_chunk,
+                            patches_xy_offsets = patches_xy_offsets_chunk,
                             band=band,
                             bands_len=len(self.bands),
                             band_idx=int(np.argwhere(np.r_[self.bands] == band)[0, 0]),
-                            resolution=self.resolution,
                             patch_size_m=self.patch_size_m,
                             task_tracking_table=self.task_tracking_table,
                             job_id=self.job_id,
@@ -455,6 +448,7 @@ class S2CloudExtractorClient:
             task.task_id = eval("f'%s'" % id_format)
 
         print(f'created {len(self.extraction_tasks)} patch extraction tasks')
+
 
     def check_task_numbers(self):
         """
