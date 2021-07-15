@@ -144,103 +144,6 @@ def log_insert(table_name, storage_gs_path, job_id, task_id, msg_type, msg_paylo
         )
 
 
-def xlatlon_to_utm(shape, utm_zone):
-    """
-    transforms the coordinates of a shapely shape from lon/lat to
-    a specifc UTM band
-    """
-    proj_wgs = pyproj.Proj('+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs')
-
-    # define the UTM projection using the utm zone
-    proj_utm = pyproj.Proj(proj='utm', zone=utm_zone, ellps='WGS84')
-
-    # create reprojection functions using functools.partial
-    reproj_wgs_utm = partial(pyproj.transform, proj_wgs, proj_utm)
-
-    # transform into utm coordinates
-    r = transform(reproj_wgs_utm, shape)
-
-    return r
-
-
-def get_coords(params):
-    xlon = params[0]
-    xlat = params[1]
-    utm_zone = params[2]
-    nw = params[3]
-    se = params[4]
-    tile_pixels_lon = params[5]
-    tile_pixels_lat = params[6]
-    xp = Point([xlon, xlat])
-    up = latlon_to_utm(xp, utm_zone)
-    p = np.r_[up.coords][0]
-
-    # nb pixels proportional to the distance in meters to the ne corner
-    dx = np.abs(tile_pixels_lon * (p - nw)[0] / (se[0] - nw[0])).astype(int)
-    dy = np.abs(tile_pixels_lat * (p - nw)[1] / (nw[1] - se[1])).astype(int)
-    return int(dx), int(dy)
-
-
-def get_corners(upolygon):
-    """
-    computes the ne, sw coordinates of a squaren (polygon)
-    """
-    ucoords = np.r_[list(upolygon.boundary.coords)][:, :2]
-
-    # removes last coord if the same as first one (closed polygon)
-    if np.allclose(ucoords[0], ucoords[-1]):
-        ucoords = ucoords[:-1]
-
-    # coords wrt to centroid (so that we can find the nw and se corners)
-    ucentroid = ucoords.mean(axis=0)
-    ocoords = ucoords - ucentroid
-
-    # nw and se corners
-    nw = ucoords[np.argwhere((ocoords[:, 0] < 0) & (ocoords[:, 1] > 0))[0, 0]]
-    se = ucoords[np.argwhere((ocoords[:, 0] > 0) & (ocoords[:, 1] < 0))[0, 0]]
-    ne = ucoords[np.argwhere((ocoords[:, 0] > 0) & (ocoords[:, 1] > 0))[0, 0]]
-    sw = ucoords[np.argwhere((ocoords[:, 0] < 0) & (ocoords[:, 1] < 0))[0, 0]]
-
-    return nw, se, ne, sw
-
-
-def get_pixels_xy_coordinates(
-    utm_zone: str,
-    coords,
-    tile_geometry,
-    tile_pixels_lon: int = 10980,
-    tile_pixels_lat: int = 10980,
-):
-    """
-    Retrieves the pixel coordinates of a lat/lon position within a sentinel 2 mgr_tile.
-    It computes the distance in meters (euclidean) of the lat/lon position with respect
-    to the nw corner of the tile and computes the pixel position corresponding in
-    proportion to the size in meters of the tile.
-
-    utm_zone: the utm zone of the tile (first 2 chars of tile name
-    tile_geometry: list of coordinate pairs lon/lat
-    """
-    elapsed_times.start('get_pixel_coords')
-
-    # extract polygon representing the tile
-    tpolygon = Polygon(tile_geometry)
-    tpolygon = shapely.geometry.polygon.orient(tpolygon)
-
-    # polygon and coords in UTM (meters)
-    upolygon = latlon_to_utm(tpolygon, utm_zone)
-
-    # get polygon corner
-    nw, se, _, _ = get_corners(upolygon)
-
-    params = [
-        (xlon, xlat, utm_zone, nw, se, tile_pixels_lon, tile_pixels_lat)
-        for xlon, xlat in coords
-    ]
-    res = []
-    res = [get_coords(param) for param in params]
-    elapsed_times.stop('get_pixel_coords')
-
-    return res
 
 
 def get_tile_url(base_SAFE_url, band):
@@ -344,13 +247,35 @@ def create_zarr_patch_structure(
         'w',
         shape=(sensing_times_len, len(BANDS)),
         chunks=(1, 1),
-        dtype= np.bool
+        dtype= np.uint8
     )
     
     
     elapsed_times.stop('create_patch_structure')
 
+def store_zarr_mask(
+    storage_gs_path,
+    timestamps,
+    mgrs_tile,
+    patch_id,
+    patch_size,
+    sensing_time,
+    band,
+    value,
+):
+    elapsed_times.start('store_mask')    
+    sensing_time_idx = np.where(timestamps == sensing_time)[0][0]
+    band_idx = BANDS.index(band.upper())
 
+    # store mask, assuming mask arrays are created with zero values
+    # the mask tells which bands/sensing_times of the patch array 
+    # have been filled with values
+    gspath = f'{storage_gs_path}/{mgrs_tile}/{patch_id}/mask'
+    m = zarr.open_array(GCSMap(gspath))
+    m[sensing_time_idx, band_idx] = value
+        
+    elapsed_times.stop('store_mask')    
+    
 def store_zarr_patch(
     storage_gs_path,
     timestamps,
@@ -376,13 +301,18 @@ def store_zarr_patch(
     band_idx = BANDS.index(band.upper())
 
     g[sensing_time_idx, band_idx, :, :] = expanded_patch
-    
-    # store mask, assuming mask arrays are created with zero values
-    # the mask tells which bands/sensing_times of the patch array 
-    # have been filled with values
-    gspath = f'{storage_gs_path}/{mgrs_tile}/{patch_id}/mask'
-    m = zarr.open_array(GCSMap(gspath))
-    m[sensing_time_idx, band_idx] = 1
+
+    # store mask = 1
+    store_zarr_mask(
+        storage_gs_path,
+        timestamps,
+        mgrs_tile,
+        patch_id,
+        patch_size,
+        sensing_time,
+        band,
+        value=1
+    )        
         
     elapsed_times.stop('store_patch')
 
@@ -531,18 +461,27 @@ def extract_patches(event, context):
             skip = [i.filter(patch) for i in filters]
             if np.sum(skip) > 0:
                 nb_patches_skipped += 1
-                print ("skipping", patch_id)
-                continue
-            store_zarr_patch(
-                storage_gs_path,
-                timestamps[:],
-                mgrs_tile,
-                patch_id,
-                patch_size_m // 10,
-                sensing_time,
-                band,
-                patch,
-            )
+                store_zarr_mask(
+                    storage_gs_path,
+                    timestamps[:],
+                    mgrs_tile,
+                    patch_id,
+                    patch_size_m // 10,
+                    sensing_time,
+                    band,
+                    2,
+                )
+            else:
+                store_zarr_patch(
+                    storage_gs_path,
+                    timestamps[:],
+                    mgrs_tile,
+                    patch_id,
+                    patch_size_m // 10,
+                    sensing_time,
+                    band,
+                    patch,
+                )
 
         summary = {'time_' + k: v for k, v in elapsed_times.elapsed_times.items()}
         summary['n_patches_extracted'] = len(patch_id)
