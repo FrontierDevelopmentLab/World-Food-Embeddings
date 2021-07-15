@@ -1,17 +1,21 @@
 import os
-from argparse import ArgumentParser
 import warnings
+from argparse import ArgumentParser
+
+from datasets.seco_datamodule import SeasonalContrastBasicDataModule
+from datasets.seco_datamodule import SeasonalContrastMultiAugDataModule
+from datasets.seco_datamodule import SeasonalContrastTemporalDataModule
+from datasets.tsem_datamodule import TimeSeriesEmbeddingsMultiAugDataModule
+from models.moco2_module import MocoV2
+from pl_bolts.models.self_supervised.moco.callbacks import MocoLRScheduler
+from pytorch_lightning import Trainer
+from pytorch_lightning.callbacks import ModelCheckpoint
+from pytorch_lightning.loggers import TensorBoardLogger
+from pytorch_lightning.plugins.ddp_plugin import DDPPlugin
 warnings.simplefilter('ignore', UserWarning)
 
-from pytorch_lightning import Trainer
-from pytorch_lightning.loggers import TensorBoardLogger
-from pytorch_lightning.callbacks import ModelCheckpoint
-from pytorch_lightning.plugins.ddp_plugin import DDPPlugin
-from pl_bolts.models.self_supervised.moco.callbacks import MocoLRScheduler
 
-from datasets.seco_datamodule import SeasonalContrastBasicDataModule, SeasonalContrastTemporalDataModule, SeasonalContrastMultiAugDataModule, SeasonalContrastMultiAugDataModule_custom
-from models.moco2_module import MocoV2
-from models.ssl_online import SSLOnlineEvaluator
+# from models.ssl_online import SSLOnlineEvaluator
 
 
 def get_experiment_name(hparams):
@@ -40,33 +44,26 @@ if __name__ == '__main__':
         datamodule = SeasonalContrastBasicDataModule(
             data_dir=args.data_dir,
             batch_size=args.batch_size,
-            num_workers=args.num_workers
+            num_workers=args.num_workers,
         )
     elif args.data_mode == 'moco_tp':
         datamodule = SeasonalContrastTemporalDataModule(
             data_dir=args.data_dir,
             batch_size=args.batch_size,
-            num_workers=args.num_workers
+            num_workers=args.num_workers,
         )
     elif args.data_mode == 'seco':
         datamodule = SeasonalContrastMultiAugDataModule(
             data_dir=args.data_dir,
             batch_size=args.batch_size,
-            num_workers=args.num_workers
+            num_workers=args.num_workers,
         )
-    elif args.data_mode == 'custom':
-        datamodule = SeasonalContrastMultiAugDataModule_custom(
+    elif args.data_mode == 'tsem':
+        datamodule = TimeSeriesEmbeddingsMultiAugDataModule(
             data_dir=args.data_dir,
             batch_size=2,
-            num_workers=args.num_workers
+            num_workers=args.num_workers,
         )
-    elif args.data_mode == 'temporal_year':
-        datamodule = TimeSeriesMultiAug_2heads_DataModule_custom(
-            data_dir=args.data_dir,
-            batch_size=2,
-            num_workers=args.num_workers
-        )
-        
     else:
         raise ValueError()
 
@@ -78,26 +75,27 @@ if __name__ == '__main__':
     else:
         logger = TensorBoardLogger(
             save_dir=os.path.join(os.getcwd(), 'logs', 'pretrain'),
-            name=get_experiment_name(args)
+            name=get_experiment_name(args),
         )
         checkpoint_callback = ModelCheckpoint(filename='{epoch}')
     scheduler = MocoLRScheduler(initial_lr=args.learning_rate, schedule=args.schedule, max_epochs=args.max_epochs)
-    #online_evaluator = SSLOnlineEvaluator(
+    # online_evaluator = SSLOnlineEvaluator(
     #    data_dir=args.online_data_dir,
     #    z_dim=model.mlp_dim,
     #    max_epochs=args.online_max_epochs,
     #    check_val_every_n_epoch=args.online_val_every_n_epoch
-    #)
+    # )
 
     trainer = Trainer.from_argparse_args(
         args,
         logger=logger,
         checkpoint_callback=checkpoint_callback,
-        callbacks=[scheduler,
-                   #online_evaluator
-                  ],
+        callbacks=[
+            scheduler,
+            # online_evaluator
+        ],
         max_epochs=args.max_epochs,
         weights_summary='full',
-        plugins=[DDPPlugin(find_unused_parameters=False),],
+        plugins=[DDPPlugin(find_unused_parameters=False)],
     )
     trainer.fit(model, datamodule=datamodule)
