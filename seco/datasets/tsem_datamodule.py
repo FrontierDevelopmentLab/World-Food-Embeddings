@@ -1,4 +1,4 @@
-from datasets.tsem_dataset import TimeSeriesEmbeddingsMultiAug  # *
+from datasets.tsem_dataset import TimeSeriesEmbeddingsMultiAug
 from pytorch_lightning import LightningDataModule
 from utils.data import InfiniteDataLoader
 # from pl_bolts.models.self_supervised.moco.transforms import Moco2TrainImagenetTransforms
