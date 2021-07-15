@@ -18,7 +18,7 @@ from google.cloud import bigquery
 from shapely.geometry import Point
 from shapely.geometry import Polygon
 from shapely.ops import transform
-from wfe.data import tiler
+from wfe.data import tiler, utils
 
 
 def get_s2tiles(s2_path=None):
@@ -51,104 +51,7 @@ class S2Tiles:
         return r
 
 
-def get_pixel_xy_coordinate(
-        utm_zone: str,
-        xlat: float,
-        xlon: float,
-        tile_geometry: List,
-        tile_pixels_lon: int = 10980,
-        tile_pixels_lat: int = 10980,
-):
-    """
-    Retrieves the pixel coordinates of a lat/lon position within a sentinel 2 mgr_tile.
-    It computes the distance in meters (euclidean) of the lat/lon position with respect
-    to the nw corner of the tile and computes the pixel position corresponding in
-    proportion to the size in meters of the tile.
 
-    utm_zone: the utm zone of the tile (first 2 chars of tile name
-    tile_geometry: list of coordinate pairs lon/lat
-    """
-
-    # extract polygon representing the tile
-    tpolygon = Polygon(tile_geometry)
-    tpolygon = shapely.geometry.polygon.orient(tpolygon)
-
-    # polygon and coords in UTM (meters)
-    upolygon = latlon_to_utm(tpolygon, utm_zone)
-
-    # get polygon corner
-    nw, se, _, _ = get_corners(upolygon)
-
-    # query point in meters in this utm zone
-    xp = Point([xlon, xlat])
-    up = latlon_to_utm(xp, utm_zone)
-    p = np.r_[up.coords][0]
-
-    # nb pixels proportional to the distance in meters to the ne corner
-    dx = np.abs(tile_pixels_lon * (p - nw)[0] / (se[0] - nw[0])).astype(int)
-    dy = np.abs(tile_pixels_lat * (p - nw)[1] / (nw[1] - se[1])).astype(int)
-
-    return dy, dx
-
-
-def latlon_to_utm(shape, utm_zone):
-    """
-    transforms the coordinates of a shapely shape from lon/lat to
-    a specifc UTM band
-    """
-    proj_wgs = pyproj.Proj('+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs')
-
-    # define the UTM projection using the utm zone
-    proj_utm = pyproj.Proj(proj='utm', zone=utm_zone, ellps='WGS84')
-
-    # create reprojection functions using functools.partial
-    reproj_wgs_utm = partial(pyproj.transform, proj_wgs, proj_utm)
-
-    # transform into utm coordinates
-    r = transform(reproj_wgs_utm, shape)
-
-    return r
-
-
-def utm_to_latlon(shape, utm_zone):
-    """
-    transforms the coordinates of a shapely shape from utm to lat/lon
-    """
-    proj_wgs = pyproj.Proj('+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs')
-
-    # define the UTM projection using the utm zone
-    proj_utm = pyproj.Proj(proj='utm', zone=utm_zone, ellps='WGS84')
-
-    # create reprojection functions using functools.partial
-    reproj_utm_wgs = partial(pyproj.transform, proj_utm, proj_wgs)
-
-    # transform into utm coordinates
-    r = transform(reproj_utm_wgs, shape)
-
-    return r
-
-
-def get_corners(upolygon):
-    """
-    computes the ne, sw coordinates of a squaren (polygon)
-    """
-    ucoords = np.r_[list(upolygon.boundary.coords)][:, :2]
-
-    # removes last coord if the same as first one (closed polygon)
-    if np.allclose(ucoords[0], ucoords[-1]):
-        ucoords = ucoords[:-1]
-
-    # coords wrt to centroid (so that we can find the nw and se corners)
-    ucentroid = ucoords.mean(axis=0)
-    ocoords = ucoords - ucentroid
-
-    # nw and se corners
-    nw = ucoords[np.argwhere((ocoords[:, 0] < 0) & (ocoords[:, 1] > 0))[0, 0]]
-    se = ucoords[np.argwhere((ocoords[:, 0] > 0) & (ocoords[:, 1] < 0))[0, 0]]
-    ne = ucoords[np.argwhere((ocoords[:, 0] > 0) & (ocoords[:, 1] > 0))[0, 0]]
-    sw = ucoords[np.argwhere((ocoords[:, 0] < 0) & (ocoords[:, 1] < 0))[0, 0]]
-
-    return nw, se, ne, sw
 
 
 def divide_chunks(l, n):
@@ -270,6 +173,7 @@ class S2CloudExtractorClient:
             patch_size_m,
             bands,
             filters=[],
+            chunk_size_m = None,
             product = 'L1'
     ):
         
@@ -289,8 +193,38 @@ class S2CloudExtractorClient:
         if product=='L1':
             self.tile_index_table = 'bigquery-public-data.cloud_storage_geo_index.sentinel_2_index'
         
+        if chunk_size_m is None:
+            print ("setting chunk_size_m equal to patch_size_m")
+            self.chunk_size_m = patch_size_m
+        else:
+            self.chunk_size_m = chunk_size_m        
+        
+        
+        if self.patch_size_m%self.chunk_size_m != 0:
+            raise ValueError(f"patch_size_m must be a multiple of chunk_size_m")
+        
         self.job_id = hashlib.sha224((str(datetime.today()) + self.storage_gs_path).encode()).hexdigest()[:10]
         self.filters = filters
+        
+        
+    def save_config(self):
+        config = {'storage_gs_path': self.storage_gs_path,
+                  'start_date': self.start_date, 
+                  'end_date': self.end_date,
+                  'patch_size_m': self.patch_size_m,
+                  'chunk_size_m': self.chunk_size_m,
+                  'bands': self.bands,
+                  'tile_index_table': self.tile_index_table,
+                  'task_tracking_table': self.task_tracking_table,
+                  'filters': self.filters
+                   }
+        
+        fname = 'job_config.json'
+        with open(fname, "w") as f:
+            json.dump(config, f)
+            
+        print(f'saving to {self.storage_gs_path}/{fname}')
+        utils.save_file_to_bucket(f'{self.storage_gs_path}/{fname}', fname)            
 
     def get_observations(self, tiles):
         # observations in those tiles in that time range
@@ -309,10 +243,12 @@ class S2CloudExtractorClient:
         obs = obs[['mgrs_tile', 'base_url', 'sensing_time']].merge(tiles, on='mgrs_tile')
         return obs
 
-    def job_status(self):
+    def job_status(self, what):
+        assert what in ['create', 'extract']
+        job_id = self.job_id + ('.E' if what=='extract' else '.C')
         q = (
             f"""SELECT * FROM `{self.task_tracking_table}`
-                WHERE job_id = '{self.job_id}'
+                WHERE job_id = '{job_id}'
                 """
         )
         query_job = self.bigq_client.query(q)        # API request
@@ -326,8 +262,17 @@ class S2CloudExtractorClient:
             s2_path=S2Tiles.s2tiles,
         )
         self.region_patches['patch_id'] = self.region_patches.index
+        self.region_patches.index = range(len(self.region_patches.index))
         print(f'there are {len(self.region_patches)} patches in the selected region  ')
-
+        
+        fname = 'region_patches.gpkg'
+        print(f'saving to {self.storage_gs_path}/{fname}')
+        self.region_patches.to_file(fname, driver='GPKG')  
+        utils.save_file_to_bucket(f'{self.storage_gs_path}/{fname}', fname)
+        
+        # save also the job config at this point
+        self.save_config()
+        
     def create_patch_specs(self):
 
         print(f'generating patches from {self.start_date} to {self.end_date}')
@@ -342,8 +287,8 @@ class S2CloudExtractorClient:
             right_on='Name',
         ).rename(columns={'tile_name': 'mgrs_tile'})
 
-        tiles_with_coords['lon'] = tiles_with_coords.set_geometry('nwp').geometry.x
-        tiles_with_coords['lat'] = tiles_with_coords.set_geometry('nwp').geometry.y
+        tiles_with_coords['lon'] = [i['coordinates'][0] for i in tiles_with_coords.nwp]
+        tiles_with_coords['lat'] = [i['coordinates'][1] for i in tiles_with_coords.nwp]
 
         # mgrs_tile_geometry -> latlon
         tiles_with_coords = tiles_with_coords[['patch_id', 'mgrs_tile', 'mgrs_tile_geometry', 'lon', 'lat', 'pixel_offset_x', 'pixel_offset_y']]
@@ -353,11 +298,20 @@ class S2CloudExtractorClient:
         obs = self.get_observations(tiles_with_coords)
 
         base_urls = np.unique(obs.base_url)
-        print(f'will extract {len(obs)*len(self.bands)} patches in {len(base_urls)} tiles x dates x bands', flush=True)
+        print(f'will extract {len(obs)*len(self.bands)} observations in {len(base_urls)} patches x dates x bands', flush=True)
 
         self.observed_patches = obs
         # make sure dates are treated as strings with ms accuracy for easy comparison later on
         self.observed_patches['sensing_time'] = self.observed_patches['sensing_time'].astype(str).str[:23] 
+        
+        # store observations in dataset
+        dobs = self.region_patches.merge(self.observed_patches[['patch_id', 'sensing_time', 'base_url']], on='patch_id')        
+        fname = 'patches_observed.gpkg'
+        print(f'saving to {self.storage_gs_path}/{fname}')
+        dobs.to_file(fname, driver='GPKG')  
+        utils.save_file_to_bucket(f'{self.storage_gs_path}/{fname}', fname)
+        
+        
         
     def create_patch_tasks(self, max_patches_per_task=None):
         """
@@ -384,9 +338,10 @@ class S2CloudExtractorClient:
                         mgrs_tile_geometry=mgrs_tile_geometry,
                         patch_size_m=self.patch_size_m,
                         task_tracking_table=self.task_tracking_table,
-                        job_id=self.job_id,
+                        job_id=self.job_id+".C",
                         filters=[i.to_json() for i in self.filters],
                         bands_len=len(self.bands),
+                        chunk_size_m = self.chunk_size_m
                     ),
                 )
 
@@ -439,7 +394,7 @@ class S2CloudExtractorClient:
                             band_idx=int(np.argwhere(np.r_[self.bands] == band)[0, 0]),
                             patch_size_m=self.patch_size_m,
                             task_tracking_table=self.task_tracking_table,
-                            job_id=self.job_id,
+                            job_id=self.job_id+'.E',
                             filters=[i.to_json() for i in self.filters],
                         ),
                     )

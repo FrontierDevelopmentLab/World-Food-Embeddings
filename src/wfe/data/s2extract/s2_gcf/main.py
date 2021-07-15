@@ -46,8 +46,8 @@ bqclient = bigquery.Client()
 # ---------------------------------------------------------------
 # deployment commands
 #
-# gcloud functions deploy extract_patches_pubsub --entry-point extract_patches --trigger-topic s2extract --runtime python38 --memory 512 --timeout 540 --region europe-west1
-# gcloud functions deploy create_patches_pubsub --entry-point create_patches --trigger-topic s2create --runtime python38 --memory 512 --timeout 540 --region europe-west1
+# gcloud functions deploy extract_patches_pubsub --entry-point extract_patches --trigger-topic s2extract --runtime python38 --memory 1024 --timeout 540 --region europe-west1
+# gcloud functions deploy create_patches_pubsub --entry-point create_patches --trigger-topic s2create --runtime python38 --memory 1024 --timeout 540 --region europe-west1
 # ---------------------------------------------------------------
 
 
@@ -175,19 +175,9 @@ def get_tile_url(base_SAFE_url, band):
         blob_name = blob_names[0]
         
     if blob_name is not None:
-        print ("returning base url", f'gs://{bucket_name}/{blob_name}')
         return f'gs://{bucket_name}/{blob_name}'
 
-    print ("returning no base url")
     return None
-
-
-#def get_patch(img_path: str, dy: int, dx: int, patch_size: int) -> np.ndarray:
-#    elapsed_times.start('get_patch')
-#    with rasterio.open(img_path) as src:
-#        w = src.read(1, window=Window(dx, dy, patch_size, patch_size))
-#    elapsed_times.stop('get_patch')
-#    return w
 
 
 def get_patch(img_path: str, dy: int, dx: int, patch_size: int, band=None) -> np.ndarray:
@@ -224,6 +214,7 @@ def create_zarr_patch_structure(
     mgrs_tile,
     patch_id,
     patch_size,
+    chunk_size,
     sensing_times_len,
 ):
     elapsed_times.start('create_patch_structure')
@@ -237,7 +228,7 @@ def create_zarr_patch_structure(
         GCSMap(patch_path),
         'w',
         shape=(sensing_times_len, len(BANDS), patch_size, patch_size),
-        chunks=(1, 1, patch_size, patch_size),
+        chunks=(1, 1, chunk_size, chunk_size),
         dtype=np.uint16
     )
 
@@ -249,6 +240,16 @@ def create_zarr_patch_structure(
         chunks=(1, 1),
         dtype= np.uint8
     )
+
+    percentiles_path = f'{patch_group_path}/percentiles_0to100_5incr'
+    zarr.open_array(
+        GCSMap(percentiles_path),
+        'w',
+        shape=(sensing_times_len, len(BANDS), 21),
+        chunks=(1, 1, 21),
+        dtype= np.float32
+    )
+    
     
     
     elapsed_times.stop('create_patch_structure')
@@ -267,14 +268,34 @@ def store_zarr_mask(
     sensing_time_idx = np.where(timestamps == sensing_time)[0][0]
     band_idx = BANDS.index(band.upper())
 
-    # store mask, assuming mask arrays are created with zero values
-    # the mask tells which bands/sensing_times of the patch array 
-    # have been filled with values
     gspath = f'{storage_gs_path}/{mgrs_tile}/{patch_id}/mask'
     m = zarr.open_array(GCSMap(gspath))
     m[sensing_time_idx, band_idx] = value
         
     elapsed_times.stop('store_mask')    
+
+def store_zarr_percentiles(
+    storage_gs_path,
+    timestamps,
+    mgrs_tile,
+    patch_id,
+    patch_size,
+    sensing_time,
+    band,
+    patch,
+):
+    elapsed_times.start('store_percentiles')    
+    
+    percs = np.percentile(patch.flatten(), np.linspace(0,100,21))
+    sensing_time_idx = np.where(timestamps == sensing_time)[0][0]
+    band_idx = BANDS.index(band.upper())
+
+    gspath = f'{storage_gs_path}/{mgrs_tile}/{patch_id}/percentiles_0to100_5incr'
+    m = zarr.open_array(GCSMap(gspath))
+    m[sensing_time_idx, band_idx, :] = percs
+        
+    elapsed_times.stop('store_percentiles')       
+    
     
 def store_zarr_patch(
     storage_gs_path,
@@ -343,6 +364,7 @@ def create_patches(event, context):
     tile_pixels_lat = request_json.get('tile_pixels_lat')
     task_id = request_json.get('task_id')
     job_id = request_json.get('job_id')
+    chunk_size_m = request_json.get('chunk_size_m')
     task_tracking_table = request_json.get('task_tracking_table')
     
     log_insert(
@@ -375,6 +397,7 @@ def create_patches(event, context):
                 mgrs_tile,
                 patch_id,
                 patch_size_m // 10,
+                chunk_size_m // 10,
                 len(sensing_times),
             )
 
@@ -483,6 +506,19 @@ def extract_patches(event, context):
                     patch,
                 )
 
+                
+            store_zarr_percentiles(
+                storage_gs_path,
+                timestamps[:],
+                mgrs_tile,
+                patch_id,
+                patch_size_m // 10,
+                sensing_time,
+                band,
+                patch,
+            )
+                
+                
         summary = {'time_' + k: v for k, v in elapsed_times.elapsed_times.items()}
         summary['n_patches_extracted'] = len(patch_id)
         summary['n_patches_skipped'] = nb_patches_skipped
