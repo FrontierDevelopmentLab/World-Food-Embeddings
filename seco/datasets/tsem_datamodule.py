@@ -1,4 +1,4 @@
-from datasets.tsem_dataset import TimeSeriesEmbeddingsMultiAug
+from datasets.tsem_dataset import TimeSeriesEmbeddingsMultiAug_dask
 from pytorch_lightning import LightningDataModule
 from utils.data import InfiniteDataLoader
 # from pl_bolts.models.self_supervised.moco.transforms import Moco2TrainImagenetTransforms
@@ -45,7 +45,7 @@ class TimeSeriesEmbeddingsMultiAugDataModule(TimeSeriesEmbeddingsBaseDataModule)
 
     @staticmethod
     def get_dataset(root, bands, transform):
-        return TimeSeriesEmbeddingsMultiAug(root, bands, transform)
+        return TimeSeriesEmbeddingsMultiAug_dask(root, bands, transform)
 
     @staticmethod
     def train_transform():
