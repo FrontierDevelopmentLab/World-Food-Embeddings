@@ -6,5 +6,6 @@ shapely
 pyproj
 rasterio
 gcsfs
+scikit-image
 google-cloud-storage
 google-cloud-bigquery
