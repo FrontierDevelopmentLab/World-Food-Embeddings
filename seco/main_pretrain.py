@@ -31,7 +31,7 @@ if __name__ == '__main__':
     parser = ArgumentParser(parents=[parser], conflict_handler='resolve', add_help=False)
     parser.add_argument('--gpus', type=int, default=1)
     parser.add_argument('--data_dir', type=str)
-    parser.add_argument('--data_mode', type=str, choices=['moco', 'moco_tp', 'seco', 'custom'], default='seco')
+    parser.add_argument('--data_mode', type=str, choices=['moco', 'moco_tp', 'seco', 'tsem'], default='seco')
     parser.add_argument('--max_epochs', type=int, default=200)
     parser.add_argument('--schedule', type=int, nargs='*', default=[120, 160])
     parser.add_argument('--online_data_dir', type=str)
