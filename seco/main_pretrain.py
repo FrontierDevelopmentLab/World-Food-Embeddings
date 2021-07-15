@@ -5,14 +5,17 @@ from argparse import ArgumentParser
 from datasets.seco_datamodule import SeasonalContrastBasicDataModule
 from datasets.seco_datamodule import SeasonalContrastMultiAugDataModule
 from datasets.seco_datamodule import SeasonalContrastTemporalDataModule
+from datasets.tsem_datamodule import TimeSeriesEmbeddingsMultiAugDataModule
 from models.moco2_module import MocoV2
 from pl_bolts.models.self_supervised.moco.callbacks import MocoLRScheduler
 from pytorch_lightning import Trainer
 from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.loggers import TensorBoardLogger
 from pytorch_lightning.plugins.ddp_plugin import DDPPlugin
-
 warnings.simplefilter('ignore', UserWarning)
+
+
+# from models.ssl_online import SSLOnlineEvaluator
 
 
 def get_experiment_name(hparams):
@@ -32,12 +35,7 @@ if __name__ == '__main__':
     )
     parser.add_argument('--gpus', type=int, default=1)
     parser.add_argument('--data_dir', type=str)
-    parser.add_argument(
-        '--data_mode',
-        type=str,
-        choices=['moco', 'moco_tp', 'seco'],
-        default='seco',
-    )
+    parser.add_argument('--data_mode', type=str, choices=['moco', 'moco_tp', 'seco', 'tsem'], default='seco')
     parser.add_argument('--max_epochs', type=int, default=200)
     parser.add_argument('--schedule', type=int, nargs='*', default=[120, 160])
     parser.add_argument('--online_data_dir', type=str)
@@ -64,6 +62,12 @@ if __name__ == '__main__':
             batch_size=args.batch_size,
             num_workers=args.num_workers,
         )
+    elif args.data_mode == 'tsem':
+        datamodule = TimeSeriesEmbeddingsMultiAugDataModule(
+            data_dir=args.data_dir,
+            batch_size=2,
+            num_workers=args.num_workers,
+        )
     else:
         raise ValueError()
 
@@ -78,11 +82,7 @@ if __name__ == '__main__':
             name=get_experiment_name(args),
         )
         checkpoint_callback = ModelCheckpoint(filename='{epoch}')
-    scheduler = MocoLRScheduler(
-        initial_lr=args.learning_rate,
-        schedule=args.schedule,
-        max_epochs=args.max_epochs,
-    )
+    scheduler = MocoLRScheduler(initial_lr=args.learning_rate, schedule=args.schedule, max_epochs=args.max_epochs)
     # online_evaluator = SSLOnlineEvaluator(
     #    data_dir=args.online_data_dir,
     #    z_dim=model.mlp_dim,

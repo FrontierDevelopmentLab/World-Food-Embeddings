@@ -1,5 +1,6 @@
 from datasets.seco_dataset import SeasonalContrastBasic
 from datasets.seco_dataset import SeasonalContrastMultiAug
+from datasets.seco_dataset import SeasonalContrastMultiAug_custom
 from datasets.seco_dataset import SeasonalContrastTemporal
 from pl_bolts.models.self_supervised.moco.transforms import Moco2TrainImagenetTransforms
 from pytorch_lightning import LightningDataModule
@@ -73,6 +74,30 @@ class SeasonalContrastMultiAugDataModule(SeasonalContrastBaseDataModule):
     @staticmethod
     def get_dataset(root, bands, transform):
         return SeasonalContrastMultiAug(root, bands, transform)
+
+    @staticmethod
+    def train_transform():
+        return None
+
+
+class SeasonalContrastMultiAugDataModule_custom(SeasonalContrastBaseDataModule):
+    num_keys = 3
+
+    @staticmethod
+    def get_dataset(root, bands, transform):
+        return SeasonalContrastMultiAug_custom(root, bands, transform)
+
+    @staticmethod
+    def train_transform():
+        return None
+
+
+class TimeSeriesMultiAug_2heads_DataModule_custom(SeasonalContrastBaseDataModule):
+    num_keys = 1
+
+    @staticmethod
+    def get_dataset(root, bands, transform):
+        return SeasonalContrastMultiAug_custom(root, bands, transform)
 
     @staticmethod
     def train_transform():
