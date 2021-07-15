@@ -8,6 +8,7 @@ from pl_bolts.models.self_supervised.moco.transforms import GaussianBlur
 from pl_bolts.models.self_supervised.moco.transforms import imagenet_normalization
 from torch.utils.data import Dataset
 from torchvision import transforms
+
 # from gcsfs import GCSMap
 # import rasterio
 # import xarray as xr
@@ -16,7 +17,6 @@ RGB_BANDS = ['B4', 'B3', 'B2']
 
 
 class TimeSeriesEmbeddingsBase(Dataset):
-
     def __init__(self, root, bands=None, transform=None):
         super().__init__()
         self.root = root
@@ -65,39 +65,57 @@ class TimeSeriesEmbeddingsBase(Dataset):
         return len(self.samples)
 
 
-def get_patch_from_data(patch, dates_index_use, date_idx, top_corner_x, top_corner_y, size_crop):
-    chip = patch.get_orthogonal_selection((
-        dates_index_use[date_idx], [4, 3, 2], slice(
-            top_corner_x, top_corner_x+size_crop,
-        ), slice(top_corner_y, top_corner_y+size_crop),
-    )).transpose(1, 2, 0)
+def get_patch_from_data(
+    patch,
+    dates_index_use,
+    date_idx,
+    top_corner_x,
+    top_corner_y,
+    size_crop,
+):
+    chip = patch.get_orthogonal_selection(
+        (
+            dates_index_use[date_idx],
+            [3, 2, 1],
+            slice(
+                top_corner_x,
+                top_corner_x + size_crop,
+            ),
+            slice(top_corner_y, top_corner_y + size_crop),
+        ),
+    ).transpose(1, 2, 0)
     chip[chip > 2000] = 2000
     return chip
 
 
 def normalize_to_255(chip):
-    img = chip/np.max(chip)
+    img = chip / np.max(chip)
     img = np.clip(img * 255.0, 0, 255).astype(np.uint8)
     img_pil = Image.fromarray(img)
     return img_pil
 
 
 class TimeSeriesEmbeddingsMultiAug(TimeSeriesEmbeddingsBase):
-    augment = transforms.Compose([
-        transforms.RandomApply(
-            [
-                transforms.ColorJitter(0.4, 0.4, 0.4, 0.1),  # not strengthened
-            ], p=0.8,
-        ),
-        transforms.RandomGrayscale(p=0.2),
-        transforms.RandomApply([GaussianBlur([.1, 2.])], p=0.5),
-        transforms.RandomHorizontalFlip(),
-    ])
-    preprocess = transforms.Compose([
-        # transforms.RandomResizedCrop(224, scale=(0.2, 1.)),
-        transforms.ToTensor(),
-        imagenet_normalization(),
-    ])
+    augment = transforms.Compose(
+        [
+            transforms.RandomApply(
+                [
+                    transforms.ColorJitter(0.4, 0.4, 0.4, 0.1),  # not strengthened
+                ],
+                p=0.8,
+            ),
+            transforms.RandomGrayscale(p=0.2),
+            transforms.RandomApply([GaussianBlur([0.1, 2.0])], p=0.5),
+            transforms.RandomHorizontalFlip(),
+        ],
+    )
+    preprocess = transforms.Compose(
+        [
+            # transforms.RandomResizedCrop(224, scale=(0.2, 1.)),
+            transforms.ToTensor(),
+            imagenet_normalization(),
+        ],
+    )
 
     def get_group(self):
         # group = zarr.open_consolidated(GCSMap(self.root))
@@ -110,7 +128,8 @@ class TimeSeriesEmbeddingsMultiAug(TimeSeriesEmbeddingsBase):
             for array in list(self.group[group_key]):
                 # ignore timestamps
                 if array != 'timestamps':
-                    patches.append(self.group[group_key][array].data)  # append the array
+                    # append the array
+                    patches.append(self.group[group_key][array].data)
         return patches
 
     def get_masks(self):
@@ -119,7 +138,8 @@ class TimeSeriesEmbeddingsMultiAug(TimeSeriesEmbeddingsBase):
             for array in list(self.group[group_key]):
                 # ignore timestamps
                 if array != 'timestamps':
-                    masks.append(self.group[group_key][array].mask)  # append the array
+                    # append the array
+                    masks.append(self.group[group_key][array].mask)
         return masks
 
     def get_samples(self):
@@ -135,25 +155,44 @@ class TimeSeriesEmbeddingsMultiAug(TimeSeriesEmbeddingsBase):
         # get 3 dates that are available for
         dates_index_use = np.where(
             np.sum(
-                mask.get_orthogonal_selection(
-                    (slice(None), slice(1, 4)),
-                ) == 1, axis=1,
+                mask.get_orthogonal_selection((slice(None), slice(1, 4))) == 1, axis=1,
             ) == 3,
         )[0]
 
         size_crop = 224
-        top_corner_x = np.random.randint(0, 1000-size_crop)
-        top_corner_y = np.random.randint(0, 1000-size_crop)
+        top_corner_x = np.random.randint(0, 1000 - size_crop)
+        top_corner_y = np.random.randint(0, 1000 - size_crop)
 
         # read only random cropped patch
 
-        t0 = get_patch_from_data(patch, dates_index_use, 0, top_corner_x, top_corner_y, size_crop)
+        t0 = get_patch_from_data(
+            patch,
+            dates_index_use,
+            0,
+            top_corner_x,
+            top_corner_y,
+            size_crop,
+        )
         t0_im = normalize_to_255(t0)
 
-        t1 = get_patch_from_data(patch, dates_index_use, 1, top_corner_x, top_corner_y, size_crop)
+        t1 = get_patch_from_data(
+            patch,
+            dates_index_use,
+            1,
+            top_corner_x,
+            top_corner_y,
+            size_crop,
+        )
         t1_im = normalize_to_255(t1)
 
-        t2 = get_patch_from_data(patch, dates_index_use, 2, top_corner_x, top_corner_y, size_crop)
+        t2 = get_patch_from_data(
+            patch,
+            dates_index_use,
+            2,
+            top_corner_x,
+            top_corner_y,
+            size_crop,
+        )
         t2_im = normalize_to_255(t2)
 
         q = t0_im
@@ -170,21 +209,26 @@ class TimeSeriesEmbeddingsMultiAug(TimeSeriesEmbeddingsBase):
 
 
 class TimeSeriesEmbeddingsMultiAug_dask(TimeSeriesEmbeddingsBase):
-    augment = transforms.Compose([
-        transforms.RandomApply(
-            [
-                transforms.ColorJitter(0.4, 0.4, 0.4, 0.1),  # not strengthened
-            ], p=0.8,
-        ),
-        transforms.RandomGrayscale(p=0.2),
-        transforms.RandomApply([GaussianBlur([.1, 2.])], p=0.5),
-        transforms.RandomHorizontalFlip(),
-    ])
-    preprocess = transforms.Compose([
-        # transforms.RandomResizedCrop(224, scale=(0.2, 1.)),
-        transforms.ToTensor(),
-        imagenet_normalization(),
-    ])
+    augment = transforms.Compose(
+        [
+            transforms.RandomApply(
+                [
+                    transforms.ColorJitter(0.4, 0.4, 0.4, 0.1),  # not strengthened
+                ],
+                p=0.8,
+            ),
+            transforms.RandomGrayscale(p=0.2),
+            transforms.RandomApply([GaussianBlur([0.1, 2.0])], p=0.5),
+            transforms.RandomHorizontalFlip(),
+        ],
+    )
+    preprocess = transforms.Compose(
+        [
+            # transforms.RandomResizedCrop(224, scale=(0.2, 1.)),
+            transforms.ToTensor(),
+            imagenet_normalization(),
+        ],
+    )
 
     def get_group(self):
         # group = zarr.open_consolidated(GCSMap(self.root))
@@ -212,7 +256,13 @@ class TimeSeriesEmbeddingsMultiAug_dask(TimeSeriesEmbeddingsBase):
             for array in list(self.group[group_key]):
                 # ignore timestamps
                 if array != 'timestamps':
-                    masks.append(da.from_zarr(self.group[group_key][array].mask, chunks=(1, 14)))  # append the array
+                    # append the array
+                    masks.append(
+                        da.from_zarr(
+                            self.group[group_key][array].mask,
+                            chunks=(1, 14),
+                        ),
+                    )
         return masks
 
     def get_samples(self):
@@ -228,31 +278,38 @@ class TimeSeriesEmbeddingsMultiAug_dask(TimeSeriesEmbeddingsBase):
         # get 3 dates that are available for
         dates_index_use = np.where(
             np.sum(
-                mask[:, 1:4] == 1, axis=1,
+                mask[:, 1:4] == 1,
+                axis=1,
             ) == 3,
         )[0]
 
         size_crop = 224
-        top_corner_x = np.random.randint(0, 1000-size_crop)
-        top_corner_y = np.random.randint(0, 1000-size_crop)
+        top_corner_x = np.random.randint(0, 1000 - size_crop)
+        top_corner_y = np.random.randint(0, 1000 - size_crop)
 
         # read only random cropped patch
 
         t0 = patch[
-            dates_index_use[0], [4, 3, 2], top_corner_x: top_corner_x +
-            size_crop, top_corner_y: top_corner_y+size_crop
+            dates_index_use[0],
+            [4, 3, 2],
+            top_corner_x: top_corner_x + size_crop,
+            top_corner_y: top_corner_y + size_crop,
         ]
         t0_im = normalize_to_255(t0)
 
         t1 = patch[
-            dates_index_use[1], [4, 3, 2], top_corner_x: top_corner_x +
-            size_crop, top_corner_y: top_corner_y+size_crop
+            dates_index_use[1],
+            [4, 3, 2],
+            top_corner_x: top_corner_x + size_crop,
+            top_corner_y: top_corner_y + size_crop,
         ]
         t1_im = normalize_to_255(t1)
 
         t2 = patch[
-            dates_index_use[2], [4, 3, 2], top_corner_x: top_corner_x +
-            size_crop, top_corner_y: top_corner_y+size_crop
+            dates_index_use[2],
+            [4, 3, 2],
+            top_corner_x: top_corner_x + size_crop,
+            top_corner_y: top_corner_y + size_crop,
         ]
         t2_im = normalize_to_255(t2)
 

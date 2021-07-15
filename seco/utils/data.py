@@ -61,7 +61,11 @@ class InfiniteDataLoader(DataLoader):
 
     def __iter__(self):
         for i in range(len(self)):
-            yield next(self.iterator)
+            try:
+                yield next(self.iterator)
+            except Exception as e:
+                print(f'Error in one patch with {e}')
+                continue
 
 
 def make_lmdb(dataset, lmdb_file, num_workers=8):
