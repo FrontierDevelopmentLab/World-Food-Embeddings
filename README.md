@@ -3,7 +3,12 @@
 ## Development setup
 
 - Setup a python environment and install dependencies:
-`pip install -e ".[dev]"`
+```bash
+mkdir env
+virtualenv --python=python3.8 ./env
+source env/bin/activate
+pip install -e ".[dev]"
+```
 
 This command will install all packages needed and pre-commit.
 

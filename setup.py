@@ -24,13 +24,20 @@ install_requires = [
     'shapely',
     'rasterio',
     'pyproj',
-    'earthengine-api',
     'pygc',
     'aiohttp',
-    'torch==1.7.1+cu110',
-    'torchvision==0.8.2+cu110',
+    'wandb',
+    'zarr',
+    'torch @ https://download.pytorch.org/whl/cu110/torch-1.7.1%2Bcu110-cp38-cp38-linux_x86_64.whl',
+    'torchvision @ https://download.pytorch.org/whl/cu110/torchvision-0.8.2%2Bcu110-cp38-cp38-linux_x86_64.whl',
 ]  # alternatively, read from `requirements.txt`
-extra_requires = []  # optional dependencies
+
+with open('seco/requirements.txt') as fp:
+    seco_requires = fp.readlines()
+
+print(seco_requires)
+
+extra_requires = ['earthengine-api']  # optional dependencies
 test_requires = ['pytest']  # test dependencies
 dev_requires = ['pre-commit']
 
@@ -43,7 +50,8 @@ setup(
     extras_require={
         'test': test_requires,
         'extra': extra_requires,
-        'dev': test_requires + extra_requires + dev_requires,
+        'seco': seco_requires,
+        'dev': test_requires + dev_requires + seco_requires,
     },
     cmdclass={'develop': PostDevelopCommand},
     include_package_data=True,
