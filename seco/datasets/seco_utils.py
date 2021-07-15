@@ -1,10 +1,10 @@
 import argparse
 
 import numpy as np
+from datasets.seco_dataset import RGB_BANDS
+from datasets.seco_dataset import SeasonalContrastBasic
 from torch.utils.data import DataLoader
 from tqdm import trange
-
-from datasets.seco_dataset import SeasonalContrastBasic, RGB_BANDS
 
 
 def compute_quantiles(root, bands, num_samples):
@@ -34,6 +34,6 @@ if __name__ == '__main__':
     quantiles = compute_quantiles(
         root=args.data_dir,
         bands=RGB_BANDS,
-        num_samples=args.num_samples
+        num_samples=args.num_samples,
     )
     print(quantiles)

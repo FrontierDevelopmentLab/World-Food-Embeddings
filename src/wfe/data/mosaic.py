@@ -29,25 +29,6 @@ from . import utils
 logging.basicConfig(level=logging.INFO)
 
 
-def get_utm_zone(lat, lon):
-    """A function to grab the UTM zone number for any lat/lon location"""
-    zone_str = str(int((lon + 180) / 6) + 1)
-
-    if (lat >= 56.0) & (lat < 64.0) & (lon >= 3.0) & (lon < 12.0):
-        zone_str = '32'
-    elif (lat >= 72.0) & (lat < 84.0):
-        if (lon >= 0.0) & (lon < 9.0):
-            zone_str = '31'
-        elif (lon >= 9.0) & (lon < 21.0):
-            zone_str = '33'
-        elif (lon >= 21.0) & (lon < 33.0):
-            zone_str = '35'
-        elif (lon >= 33.0) & (lon < 42.0):
-            zone_str = '37'
-
-    return zone_str
-
-
 def _get_GEE_ids(session, start_date, end_date, aoi_wgs):
     project = 'projects/earthengine-public'
     asset_id = 'COPERNICUS/S2'
@@ -90,7 +71,7 @@ def _get_GEE_arr(session, name, bands, x_off, y_off, patch_size, crs_code):
             'bandIds': bands,
             'grid': {
                 'affineTransform': {
-                    'scaleX': 10,
+                    'scaleX': 10,  # UTM (euclidean m)
                     'scaleY': -10,
                     'translateX': x_off,
                     'translateY': y_off,
@@ -324,11 +305,7 @@ class RESTMosaic:
 
     def _get_proj_and_affine(self, aoi_wgs):
 
-        utm_zone = get_utm_zone(aoi_wgs.centroid.y, aoi_wgs.centroid.x)
-        if aoi_wgs.centroid.y > 0:
-            UTM_EPSG = f'EPSG:{str(326)+str(utm_zone)}'
-        else:
-            UTM_EPSG = f'EPSG:{str(327)+str(utm_zone)}'
+        UTM_EPSG = utils.get_utm_epsg(aoi_wgs.centroid.y, aoi_wgs.centroid.x)
 
         proj_wgs84 = pyproj.CRS('EPSG:4326')
         proj_utm = pyproj.CRS(UTM_EPSG)
@@ -539,7 +516,7 @@ class RESTMosaic:
                         : im_arr.shape[1] - ii_x * self.PATCH_SIZE,
                         :,
                     ][
-                        im_mask, :
+                        im_mask, :,
                     ]
 
         elif self.workers > 1:
@@ -614,7 +591,7 @@ class RESTMosaic:
                     : im_arr.shape[1] - ii_x * self.PATCH_SIZE,
                     :,
                 ][
-                    im_mask, :
+                    im_mask, :,
                 ]
 
         return im_arr

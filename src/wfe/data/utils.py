@@ -3,9 +3,11 @@ This script contains all the utility functions that are not specific to a partic
 These are mainly used for explorations, testing, and demonstrations.
 """
 import json
+import math
 import os
 import pickle
 import subprocess
+import sys
 from dataclasses import dataclass
 from dataclasses import field
 from io import BytesIO
@@ -14,15 +16,20 @@ from typing import Dict
 from typing import List
 from typing import Optional
 from typing import Tuple
+from typing import Union
 
 import geopandas as gpd
 import numpy as np
-from google.cloud import storage
-from shapely.geometry import Polygon, Point
-from shapely.ops import cascaded_union
+import rasterio
+import rioxarray
 import shapely
+import xarray
+from google.cloud import storage
+from joblib import Parallel
+from shapely.geometry import Point
+from shapely.geometry import Polygon
+from shapely.ops import cascaded_union
 
-import math
 
 # HOME = str(Path.home())
 
@@ -33,8 +40,51 @@ CLASS_LAND_COPERNICUSEMSHYDRO = [
 ]
 
 
+class mParallel(Parallel):
+    """
+    Substitutes joblib.Parallel with more verbose progress information.
+    """
+
+    def _print(self, msg, msg_args):
+        if self.verbose > 10:
+            fmsg = f'[{self}]: {msg % msg_args}'
+            sys.stdout.write('\r ' + fmsg)
+            sys.stdout.flush()
+
+
+def get_utm_zone(lat, lon):
+    """A function to grab the UTM zone number for any lat/lon location"""
+    zone_str = str(int((lon + 180) / 6) + 1)
+
+    if (lat >= 56.0) & (lat < 64.0) & (lon >= 3.0) & (lon < 12.0):
+        zone_str = '32'
+    elif (lat >= 72.0) & (lat < 84.0):
+        if (lon >= 0.0) & (lon < 9.0):
+            zone_str = '31'
+        elif (lon >= 9.0) & (lon < 21.0):
+            zone_str = '33'
+        elif (lon >= 21.0) & (lon < 33.0):
+            zone_str = '35'
+        elif (lon >= 33.0) & (lon < 42.0):
+            zone_str = '37'
+
+    return zone_str
+
+
+def get_utm_epsg(lat, lon, utm_zone=None):
+    """A function to combine the UTM zone number and the hemisphere into an EPSG code"""
+
+    if utm_zone is None:
+        utm_zone = get_utm_zone(lat, lon)
+
+    if lat > 0:
+        return f'EPSG:{str(326)+str(utm_zone)}'
+    else:
+        return f'EPSG:{str(327)+str(utm_zone)}'
+
+
 def sample_in_geometry(
-    geom: shapely.geometry, n_samples: int
+    geom: shapely.geometry, n_samples: int,
 ) -> List[Point]:
     """
     samples points within a shapely object
@@ -42,12 +92,12 @@ def sample_in_geometry(
     args:
         geom: the shapely object
         n_samples: the number of samples
-    
+
     returns:
         a list of n_samples shapely Points within geom
     """
     r = []
-    
+
     # extent of the bounding box of the geometry
     rangex = geom.bounds[2] - geom.bounds[0]
     rangey = geom.bounds[3] - geom.bounds[1]
@@ -56,32 +106,36 @@ def sample_in_geometry(
     for _ in range(n_samples):
         # sample a point in the bounding box until it falls within the geometry
         while (True):
-            p = Point(np.r_[p1.coords][0] + np.random.random(size=2)*np.r_[rangex, rangey])
+            p = Point(np.r_[p1.coords][0] + np.random.random(size=2) * np.r_[rangex, rangey])
             if geom.contains(p):
                 break
 
         r.append(p)
-        
+
     return r
-    
+
 
 def latlon2meters(lat, lon):
     # lat, lon to meters
     import math
     r_major = 6378137.000
     x = r_major * math.radians(lon)
-    scale = x/lon
-    y = 180.0/math.pi * math.log(math.tan(math.pi/4.0 + 
-        lat * (math.pi/180.0)/2.0)) * scale
+    scale = x / lon
+    y = 180.0 / math.pi * math.log(
+        math.tan(
+            math.pi / 4.0 + lat * (math.pi / 180.0) / 2.0,
+        ),
+    ) * scale
     return (y, x)
 
+
 def meters2latlon(my, mx):
-    "Converts XY point from Spherical Mercator EPSG:900913 to lat/lon in WGS84 Datum"
+    'Converts XY point from Spherical Mercator EPSG:900913 to lat/lon in WGS84 Datum'
 
-    lon = (mx / (math.pi * 6378137) ) * 180.0
-    lat = (my / (math.pi * 6378137) ) * 180.0
+    lon = (mx / (math.pi * 6378137)) * 180.0
+    lat = (my / (math.pi * 6378137)) * 180.0
 
-    lat = 180 / math.pi * (2 * math.atan( math.exp( lat * math.pi / 180.0)) - math.pi / 2.0)
+    lat = 180 / math.pi * (2 * math.atan(math.exp(lat * math.pi / 180.0)) - math.pi / 2.0)
     return lat, lon
 
 
@@ -106,7 +160,6 @@ class GCPPath:
         )[1:]
         self.file_name = str(Path(full_path).name)
         self.suffix = self.file_name.split('.')[1]
-
 
     def get_files_in_parent_directory(self, **kwargs):
         # initialize client
@@ -923,3 +976,99 @@ def read_json_from_gcp(gs_path: str) -> Dict:
     blob = bucket.blob(filename_full_path)
     json_string = blob.download_as_string()
     return json.loads(json_string)
+
+
+def open_rasterio_multiple(
+    paths: List[str],
+    use_xarray: bool = True,
+    time: bool = False,
+    fill_value_default: Union[int, float] = 0.,
+    chunk_xy: int = 1024 * (2**0),
+) -> xarray.DataArray:
+    '''
+    Open multiple files with xarray.open_rasterio.
+    Args:
+        paths: files to open.
+        use_xarray: (default=True). Return a list of xarray.DataArray objects.
+            Otherwise, a list of DatasetReader objects.
+        time: If use_xarray==True, returns a single (T, C, H, W) load time-cube.
+        chunk_xy: (default=1024*(2**4)).
+            Chunk sizes along x and y dimensions. If chunks is provided,
+            it is used to load each DataArray into a dask array.
+        fill_value_default: value to fill areas out of the raster
+    Returns:
+        list of rasterio.DataReader or xarray.DataArray.
+    '''
+
+    if chunk_xy is None:
+        chunks = None
+    else:
+        chunks = {'x': chunk_xy, 'y': chunk_xy}
+
+    xr_list = []
+    for p in paths:
+        # opening with xarray (xarray.open_rasterio) can't read from different processes
+        # because rasterio.DatasetReader is not process safe.
+        # See https://rasterio.readthedocs.io/en/latest/topics/concurrency.html
+        X_iter = rioxarray.open_rasterio(p, parse_coordinates=True, chunks=chunks, cache=False, lock=False)
+
+        # Set manually the crs as in rasterio otherwise reproject fail for LIR rasters
+        with rasterio.open(p) as src:
+            X_iter.attrs['crs'] = src.crs
+
+        xr_list.append(X_iter)
+
+    if time:
+        dates = xarray.Variable('time', range(len(xr_list)))
+        X = xarray.concat(xr_list, dim=dates)
+        # Bounds attribute - useful for finding overlaps
+    else:
+        X = xarray.concat(xr_list, dim='band')  # concat though band dimension
+
+    X.attrs['bounds'], X.attrs['transform'] = coords_to_bounds_transform(X.coords)
+    X.attrs['resolution'] = getresolution(X)
+    X.attrs['fill_value_default'] = fill_value_default
+
+    return X
+
+
+def getresolution(data: xarray.DataArray) -> Tuple[float, float]:
+    """ Return absolution value of resolution in x and y axes """
+    resx = float(abs(data.coords['x'][1] - data.coords['x'][0]))
+    resy = float(abs(data.coords['y'][1] - data.coords['y'][0]))
+    return resx, resy
+
+
+def coords_to_bounds_transform(
+    coords: xarray.Coordinate,
+) -> Tuple[Tuple[float, float, float, float], rasterio.Affine]:
+    """
+    Compute the bounds and the geotransform from the coordinates of a xarray.DataArray object.
+
+    This function is an inverse of the coordinates computation that is in `xarray.open_rasterio`
+
+    Args:
+        coords: if `data` is an xarray.DataArray object data.coords has its coordinates
+
+    Returns:
+        Bounds and geotransform of the coordinates.
+    """
+
+    resx = float(abs(coords['x'][1] - coords['x'][0]))
+    resy = float(abs(coords['y'][1] - coords['y'][0]))
+    resx2 = resx / 2.
+    resy2 = resy / 2.
+
+    x_min = float(coords['x'][0] - resx2)
+    x_max = float(coords['x'][-1] - resx2 + resx)  # why not + resx2
+    y_max = float(coords['y'][0] + resy2)
+    y_min = float(coords['y'][-1] + resy2 - resy)  # why not - resy2
+
+    # We add in the y coordinate because images are referenced from top coordinate,
+    # see xarray.open_rasterio
+    bounds = (x_min, y_min, x_max, y_max)
+
+    # Compute affine transform for a given bounding box and resolution.
+    transform = rasterio.transform.from_origin(bounds[0], bounds[3], resx, resy)
+
+    return bounds, transform

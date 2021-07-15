@@ -79,7 +79,7 @@ class DoubleConv(nn.Module):
             nn.ReLU(inplace=True),
             nn.Conv2d(mid_channels, out_channels, kernel_size=3, padding=1),
             nn.BatchNorm2d(out_channels),
-            nn.ReLU(inplace=True)
+            nn.ReLU(inplace=True),
         )
 
     def forward(self, x):
@@ -93,7 +93,7 @@ class Down(nn.Module):
         super().__init__()
         self.maxpool_conv = nn.Sequential(
             nn.MaxPool2d(2),
-            DoubleConv(in_channels, out_channels)
+            DoubleConv(in_channels, out_channels),
         )
 
     def forward(self, x):
@@ -120,8 +120,12 @@ class Up(nn.Module):
         diffY = x2.size()[2] - x1.size()[2]
         diffX = x2.size()[3] - x1.size()[3]
 
-        x1 = F.pad(x1, [diffX // 2, diffX - diffX // 2,
-                        diffY // 2, diffY - diffY // 2])
+        x1 = F.pad(
+            x1, [
+                diffX // 2, diffX - diffX // 2,
+                diffY // 2, diffY - diffY // 2,
+            ],
+        )
         # if you have padding issues, see
         # https://github.com/HaiyongJiang/U-Net-Pytorch-Unstructured-Buggy/commit/0e854509c2cea854e247a9c615f175f76fbb2e3a
         # https://github.com/xiaopeng-liao/Pytorch-UNet/commit/8ebac70e633bac59fc22bb5195e513d5832fb3bd
@@ -131,7 +135,7 @@ class Up(nn.Module):
 
 class OutConv(nn.Module):
     def __init__(self, in_channels, out_channels):
-        super(OutConv, self).__init__()
+        super().__init__()
         self.conv = nn.Conv2d(in_channels, out_channels, kernel_size=1)
 
     def forward(self, x):
@@ -171,12 +175,14 @@ class UNet(nn.Module):
             feature_channels (list(int)): Number of channels per input feature
             n_classes (int): output number of classes
             concat_mult (int, optional): The amount of features being fused. Defaults to 2.
-            bilinear (bool, optional): If use bilinear interpolation (I have defaulted to nearest since it has been shown to be better sometimes). Defaults to True.
+            bilinear (bool, optional): If use bilinear interpolation
+                                       (I have defaulted to nearest since it
+                                       has been shown to be better sometimes). Defaults to True.
         """
-        super(UNet, self).__init__()
+        super().__init__()
         self.n_classes = n_classes
         self.bilinear = bilinear
-        factor = 2 if bilinear else 1
+        # factor = 2 if bilinear else 1   TODO: This var is never used. Is it right?
         self.feature_channels = feature_channels
         self.dropout = torch.nn.Dropout2d(dropout_rate)
         for i in range(0, len(feature_channels) - 1):
@@ -184,12 +190,21 @@ class UNet(nn.Module):
                 in_ch = feature_channels[i + 1] * concat_mult
             else:
                 in_ch = feature_channels[i + 1] * concat_mult
-            setattr(self, 'shrink%d' % i,
-                    nn.Conv2d(in_ch, feature_channels[i] * concat_mult, kernel_size=3, stride=1, padding=1))
-            setattr(self, 'shrink2%d' % i,
-                    nn.Conv2d(feature_channels[i] * concat_mult * 2, feature_channels[i] * concat_mult, kernel_size=3, stride=1, padding=1, bias=False))
-            setattr(self, 'batchnorm%d' % i,
-                    nn.BatchNorm2d(feature_channels[i] * concat_mult))
+            setattr(
+                self, 'shrink%d' % i,
+                nn.Conv2d(in_ch, feature_channels[i] * concat_mult, kernel_size=3, stride=1, padding=1),
+            )
+            setattr(
+                self, 'shrink2%d' % i,
+                nn.Conv2d(
+                    feature_channels[i] * concat_mult * 2,
+                    feature_channels[i] * concat_mult, kernel_size=3, stride=1, padding=1, bias=False,
+                ),
+            )
+            setattr(
+                self, 'batchnorm%d' % i,
+                nn.BatchNorm2d(feature_channels[i] * concat_mult),
+            )
         self.outc = OutConv(feature_channels[0] * concat_mult, n_classes)
         self.encoder = encoder
 
@@ -226,18 +241,25 @@ class UNetSmall(nn.Module):
             feature_channels (list(int)): Number of channels per input feature
             n_classes (int): output number of classes
             concat_mult (int, optional): The amount of features being fused. Defaults to 2.
-            bilinear (bool, optional): If use bilinear interpolation (I have defaulted to nearest since it has been shown to be better sometimes). Defaults to True.
+            bilinear (bool, optional): If use bilinear interpolation
+                                       (I have defaulted to nearest since it has been
+                                        shown to be better sometimes). Defaults to True.
         """
-        super(UNetSmall, self).__init__()
+        super().__init__()
         self.n_classes = n_classes
         self.bilinear = bilinear
-        factor = 2 if bilinear else 1
+        # factor = 2 if bilinear else 1  TODO: This var is never used. Is it right?
         self.feature_channels = feature_channels
         for i in range(0, len(feature_channels)):
-            setattr(self, 'shrink%d' % i,
-                    nn.Conv2d(feature_channels[i], feature_channels[0], kernel_size=1, stride=1, padding=0))
-        
-        self.aggregate = nn.Conv2d(len(feature_channels) * feature_channels[0], feature_channels[0], kernel_size=3, stride=1, padding=1, bias=False)
+            setattr(
+                self, 'shrink%d' % i,
+                nn.Conv2d(feature_channels[i], feature_channels[0], kernel_size=1, stride=1, padding=0),
+            )
+
+        self.aggregate = nn.Conv2d(
+            len(feature_channels) * feature_channels[0],
+            feature_channels[0], kernel_size=3, stride=1, padding=1, bias=False,
+        )
         self.bn = nn.BatchNorm2d(feature_channels[0])
         self.outc = OutConv(feature_channels[0], n_classes)
         self.encoder = encoder

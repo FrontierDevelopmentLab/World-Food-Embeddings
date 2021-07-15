@@ -1,10 +1,9 @@
 import torch
-from torch import nn
-from pytorch_lightning import Callback
-from pl_bolts.models.self_supervised.evaluator import SSLEvaluator
-from sklearn.metrics import average_precision_score
-
 from datasets.bigearthnet_datamodule import BigearthnetDataModule
+from pl_bolts.models.self_supervised.evaluator import SSLEvaluator
+from pytorch_lightning import Callback
+from sklearn.metrics import average_precision_score
+from torch import nn
 
 
 class SSLOnlineEvaluator(Callback):
@@ -20,7 +19,7 @@ class SSLOnlineEvaluator(Callback):
             val_frac=0.01,
             lmdb=True,
             batch_size=batch_size,
-            num_workers=num_workers
+            num_workers=num_workers,
         )
         self.datamodule.setup()
 
@@ -31,7 +30,7 @@ class SSLOnlineEvaluator(Callback):
         self.classifier = SSLEvaluator(
             n_input=self.z_dim,
             n_classes=self.datamodule.num_classes,
-            n_hidden=None
+            n_hidden=None,
         ).to(pl_module.device)
 
         self.optimizer = torch.optim.Adam(self.classifier.parameters(), lr=1e-3)

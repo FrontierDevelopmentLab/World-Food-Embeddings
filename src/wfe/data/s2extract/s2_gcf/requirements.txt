@@ -1,0 +1,10 @@
+flask
+numpy
+pandas
+zarr
+shapely
+pyproj
+rasterio
+gcsfs
+google-cloud-storage
+google-cloud-bigquery

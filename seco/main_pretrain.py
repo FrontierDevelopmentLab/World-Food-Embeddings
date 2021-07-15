@@ -28,7 +28,11 @@ if __name__ == '__main__':
     parser = ArgumentParser()
     parser = Trainer.add_argparse_args(parser)
     parser = MocoV2.add_model_specific_args(parser)
-    parser = ArgumentParser(parents=[parser], conflict_handler='resolve', add_help=False)
+    parser = ArgumentParser(
+        parents=[parser],
+        conflict_handler='resolve',
+        add_help=False,
+    )
     parser.add_argument('--gpus', type=int, default=1)
     parser.add_argument('--data_dir', type=str)
     parser.add_argument('--data_mode', type=str, choices=['moco', 'moco_tp', 'seco', 'tsem'], default='seco')

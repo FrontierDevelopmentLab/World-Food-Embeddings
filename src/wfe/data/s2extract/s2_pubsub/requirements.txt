@@ -1,0 +1,12 @@
+flask
+numpy
+xarray[io]
+zarr
+gcsfs
+dask[complete]
+shapely
+pyproj
+rasterio
+google-cloud-storage
+gcsfs
+google-cloud-bigquery

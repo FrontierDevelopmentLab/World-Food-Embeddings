@@ -2,10 +2,11 @@ from argparse import ArgumentParser
 from itertools import chain
 
 import torch
-from torch import nn, optim
-from pytorch_lightning import LightningModule
 from pl_bolts.models.self_supervised import SSLEvaluator
+from pytorch_lightning import LightningModule
 from sklearn.metrics import average_precision_score
+from torch import nn
+from torch import optim
 
 
 class SSLFineTuner(LightningModule):
@@ -19,7 +20,7 @@ class SSLFineTuner(LightningModule):
             n_input=in_features,
             n_classes=num_classes,
             p=0.2,
-            n_hidden=hidden_dim
+            n_hidden=hidden_dim,
         )
         self.criterion = nn.MultiLabelSoftMarginLoss()
 

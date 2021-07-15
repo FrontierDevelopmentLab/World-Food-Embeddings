@@ -1,20 +1,19 @@
-from pathlib import Path
-from copy import deepcopy
-from argparse import ArgumentParser
 import warnings
-warnings.simplefilter('ignore', UserWarning)
+from argparse import ArgumentParser
+from copy import deepcopy
+from pathlib import Path
 
-import torch
-from torch import nn
-from torchvision import models
 import pytorch_lightning as pl
-from pytorch_lightning import Trainer
-from pytorch_lightning.loggers import TensorBoardLogger
-from pytorch_lightning.callbacks import ModelCheckpoint
-
+import torch
 from datasets.bigearthnet_datamodule import BigearthnetDataModule
 from models.moco2_module import MocoV2
 from models.ssl_finetuner import SSLFineTuner
+from pytorch_lightning import Trainer
+from pytorch_lightning.callbacks import ModelCheckpoint
+from pytorch_lightning.loggers import TensorBoardLogger
+from torch import nn
+from torchvision import models
+warnings.simplefilter('ignore', UserWarning)
 
 
 def get_experiment_name(prefix, hparams):
@@ -45,7 +44,7 @@ if __name__ == '__main__':
         lmdb=args.lmdb,
         batch_size=args.batch_size,
         num_workers=args.num_workers,
-        train_frac=args.train_frac
+        train_frac=args.train_frac,
     )
 
     if args.backbone_type == 'random':
@@ -73,7 +72,7 @@ if __name__ == '__main__':
         in_features=emb_dim,
         num_classes=datamodule.num_classes,
         hidden_dim=None,
-        **vars(args)
+        **vars(args),
     )
     model.example_input_array = torch.zeros((1, 3, 128, 128))
 
@@ -90,6 +89,6 @@ if __name__ == '__main__':
         logger=logger,
         checkpoint_callback=checkpoint_callback,
         weights_summary='full',
-        check_val_every_n_epoch=10
+        check_val_every_n_epoch=10,
     )
     trainer.fit(model, datamodule=datamodule)

@@ -1,19 +1,20 @@
-from pathlib import Path
-from copy import deepcopy
 from argparse import ArgumentParser
+from copy import deepcopy
+from pathlib import Path
 
-import torch
-from torch import nn, optim
-from torchvision.models import resnet
 import pytorch_lightning as pl
-from pytorch_lightning import LightningModule, Trainer
-from pytorch_lightning.metrics import Accuracy
-from pytorch_lightning.loggers import TensorBoardLogger
+import torch
 import wandb
-wandb.init(project="seco", sync_tensorboard=True)
-
 from datasets.eurosat_datamodule import EurosatDataModule
 from models.moco2_module import MocoV2
+from pytorch_lightning import LightningModule
+from pytorch_lightning import Trainer
+from pytorch_lightning.loggers import TensorBoardLogger
+from pytorch_lightning.metrics import Accuracy
+from torch import nn
+from torch import optim
+from torchvision.models import resnet
+wandb.init(project='seco', sync_tensorboard=True)
 
 
 class Classifier(LightningModule):
@@ -53,7 +54,7 @@ class Classifier(LightningModule):
     def configure_optimizers(self):
         optimizer = optim.Adam(self.classifier.parameters())
         max_epochs = self.trainer.max_epochs
-        scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[int(0.6*max_epochs), int(0.8*max_epochs)])
+        scheduler = optim.lr_scheduler.MultiStepLR(optimizer, milestones=[int(0.6 * max_epochs), int(0.8 * max_epochs)])
         return [optimizer], [scheduler]
 
 
@@ -86,5 +87,8 @@ if __name__ == '__main__':
 
     experiment_name = args.backbone_type
     logger = TensorBoardLogger(save_dir=str(Path.cwd() / 'logs' / 'eurosat'), name=experiment_name)
-    trainer = Trainer(gpus=args.gpus, logger=logger, checkpoint_callback=False, max_epochs=100, weights_summary='full', accelerator="ddp")
+    trainer = Trainer(
+        gpus=args.gpus, logger=logger, checkpoint_callback=False,
+        max_epochs=100, weights_summary='full', accelerator='ddp',
+    )
     trainer.fit(model, datamodule=datamodule)

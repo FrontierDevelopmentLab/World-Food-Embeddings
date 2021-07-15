@@ -1,10 +1,10 @@
-from pathlib import Path
 from itertools import product
+from pathlib import Path
 
-from torch.utils.data import Dataset
-import rasterio
 import numpy as np
+import rasterio
 from PIL import Image
+from torch.utils.data import Dataset
 
 ALL_BANDS = ['B01', 'B02', 'B03', 'B04', 'B05', 'B06', 'B07', 'B08', 'B8A', 'B09', 'B11', 'B12']
 RGB_BANDS = ['B04', 'B03', 'B02']
@@ -13,13 +13,13 @@ QUANTILES = {
     'min_q': {
         'B02': 885.0,
         'B03': 667.0,
-        'B04': 426.0
+        'B04': 426.0,
     },
     'max_q': {
         'B02': 2620.0,
         'B03': 2969.0,
-        'B04': 3698.0
-    }
+        'B04': 3698.0,
+    },
 }
 
 
@@ -56,8 +56,8 @@ class ChangeDetectionDataset(Dataset):
             fp = next((self.root / name / 'imgs_1').glob(f'*{self.bands[0]}*'))
             img = rasterio.open(fp)
             limits = product(range(0, img.width, patch_size), range(0, img.height, patch_size))
-            for l in limits:
-                self.samples.append((self.root / name, (l[0], l[1], l[0] + patch_size, l[1] + patch_size)))
+            for lim in limits:
+                self.samples.append((self.root / name, (lim[0], lim[1], lim[0] + patch_size, lim[1] + patch_size)))
 
     def __getitem__(self, index):
         path, limits = self.samples[index]

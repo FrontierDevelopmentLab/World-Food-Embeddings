@@ -1,7 +1,9 @@
-from pytorch_lightning import LightningDataModule
+from datasets.seco_dataset import SeasonalContrastBasic
+from datasets.seco_dataset import SeasonalContrastMultiAug
+from datasets.seco_dataset import SeasonalContrastMultiAug_custom
+from datasets.seco_dataset import SeasonalContrastTemporal
 from pl_bolts.models.self_supervised.moco.transforms import Moco2TrainImagenetTransforms
-
-from datasets.seco_dataset import *
+from pytorch_lightning import LightningDataModule
 from utils.data import InfiniteDataLoader
 from utils.transforms import ApplyN
 
@@ -37,7 +39,7 @@ class SeasonalContrastBaseDataModule(LightningDataModule):
             shuffle=True,
             num_workers=self.num_workers,
             pin_memory=True,
-            drop_last=True
+            drop_last=True,
         )
 
 
@@ -77,7 +79,6 @@ class SeasonalContrastMultiAugDataModule(SeasonalContrastBaseDataModule):
     def train_transform():
         return None
 
-    
 
 class SeasonalContrastMultiAugDataModule_custom(SeasonalContrastBaseDataModule):
     num_keys = 3
@@ -90,8 +91,7 @@ class SeasonalContrastMultiAugDataModule_custom(SeasonalContrastBaseDataModule):
     def train_transform():
         return None
 
-    
-    
+
 class TimeSeriesMultiAug_2heads_DataModule_custom(SeasonalContrastBaseDataModule):
     num_keys = 1
 

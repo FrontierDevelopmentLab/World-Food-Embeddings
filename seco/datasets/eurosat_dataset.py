@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from torch.utils.data import Dataset
 from PIL import Image
+from torch.utils.data import Dataset
 
 
 class EurosatDataset(Dataset):
@@ -14,7 +14,7 @@ class EurosatDataset(Dataset):
         with open(self.root / f'{split}.txt') as f:
             filenames = f.read().splitlines()
 
-        self.classes = sorted([d.name for d in self.root.iterdir() if d.is_dir()])
+        self.classes = sorted(d.name for d in self.root.iterdir() if d.is_dir())
         self.class_to_idx = {cls_name: i for i, cls_name in enumerate(self.classes)}
 
         self.samples = []
