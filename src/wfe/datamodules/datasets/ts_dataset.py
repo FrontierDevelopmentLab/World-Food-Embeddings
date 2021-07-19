@@ -7,23 +7,18 @@ import zarr
 from torch.utils.data import Dataset
 
 RGB_BANDS = ['B4', 'B3', 'B2']
-S2_MEAN = np.sqrt(
-    np.array([
-        1677., 1368., 1175., 1016.,
-        1287., 2023., 2325., 2294.,
-        0., 995., 1587., 1010.,
-        0., 0.,
-    ]),
-)
-# TODO: confirm that these are variances
-S2_STD = np.sqrt(
-    np.array([
-        600., 627., 595., 714.,
-        742., 1054., 1256., 1290.,
-        1., 623., 932., 716.,
-        1., 1.,
-    ]),
-)
+S2_MEAN = np.array([
+    1677., 1368., 1175., 1016.,
+    1287., 2023., 2325., 2294.,
+    0., 995., 1587., 1010.,
+    0., 0.,
+])
+S2_STD = np.array([
+    600., 627., 595., 714.,
+    742., 1054., 1256., 1290.,
+    1., 623., 932., 716.,
+    1., 1.,
+])
 
 
 def get_zarr_arrays_by_name(name, zarr_group):
