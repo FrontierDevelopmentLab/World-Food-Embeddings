@@ -1,5 +1,14 @@
+from typing import Dict
+from typing import List
+from typing import Optional
+from typing import Tuple
+from typing import Union
+
+import numpy as np
+import torch
 import zarr
 from gcsfs.mapping import GCSMap
+from torch import Tensor
 from zarr.meta import json_dumps
 from zarr.meta import json_loads
 
@@ -74,3 +83,78 @@ def listdir_consolidate_metadata(gcs, gcs_root_path, json_key=None):
     print('Saving to bucket zmetadata file')
     with gcs.open(f'{gcs_root_path}.zmetadata', 'wb') as f:
         f.write(json_dumps(out))
+
+
+class PadCollate:
+    """
+    A variant of collate_fn that pads according to the longest sequence in a batch of sequences.
+    Based on
+    - https://discuss.pytorch.org/t/dataloader-for-various-length-of-data/6418/8
+    - https://github.com/pytorch/pytorch/blob/master/torch/utils/data/_utils/collate.py
+    """
+
+    def __init__(self, dim: Union[int, Tuple[int, ...]] = 0):
+        """
+        Args:
+            dim (int): the dimension to be padded (dimension of time in sequences).
+        """
+        self.dim = [dim] if isinstance(dim, (int, np.int64, np.int32)) else list(dim)
+
+    def _pad_tensor(
+        self,
+        vec: Tensor,
+        pad: Union[int, List[int]],
+        dim: Union[int, List[int]],
+    ) -> Tensor:
+        """
+        Args:
+            vec (Tensor): tensor to pad.
+            pad (int, list(int)): the size to pad to. Must be the same size as `dim`.
+            dim (int, list(int)): dimensions to pad. Must be the same size as `pad`.
+        Returns:
+            A new tensor padded to `pad` in dimension `dim`.
+        """
+        dim = [dim] if isinstance(dim, (int, np.int64, np.int32)) else list(dim)
+        pad = [pad] if isinstance(pad, (int, np.int64, np.int32)) else list(pad)
+        assert len(dim) == len(pad)
+        for d, p in zip(dim, pad):
+            pad_size = list(vec.shape)
+            pad_size[d] = p - vec.shape[d]
+            vec = torch.cat([vec, torch.zeros(*pad_size)], dim=d)
+        return vec
+
+    def pad_collate(
+        self,
+        batch: List[Tensor],
+        dim: Optional[Union[int, List[int]]] = None,
+    ) -> Tensor:
+        """
+        Args:
+            batch (list): list of tensors.
+            dim (int, list(int)): dimensions to pad. Overrides `self.dim`.
+        Returns:
+            A 5D tensor (B, T, C, H, W), with padded 4D tensors from `batch`.
+        """
+        dim = self.dim if dim is None else dim
+        dim = [dim] if isinstance(dim, (int, np.int64, np.int32)) else list(dim)
+        # Find longest sequence in either dimension.
+        max_len = np.array([x.shape for x in batch], dtype=int).max(axis=0)
+        # Pad according to max_len.
+        batch = [self._pad_tensor(x, pad=max_len[dim], dim=dim) for x in batch]
+        # Stack all.
+        return torch.stack(batch, dim=0)
+
+    def __call__(self, batch: List[Dict]) -> Dict:
+        # NOTE: currently not collating timestamps.
+        # Pad images on time dimension only.
+        images = self.pad_collate([x['patch'] for x in batch], dim=[0])
+        item = {
+            'patch': images,
+            'mask': self.pad_collate([x['mask'] for x in batch], dim=[0]),
+        }
+
+        if 'label' in batch[0]:
+            labels = self.pad_collate([x['labels'] for x in batch], dim=[0])
+            item.update({'labels': labels})
+
+        return item
