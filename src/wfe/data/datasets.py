@@ -1,3 +1,6 @@
+from functools import partial
+from multiprocessing import Pool
+
 import geopandas as gpd
 import numpy as np
 import tqdm
@@ -169,7 +172,13 @@ class WFEZarrDataset:
         returns: an array [nbands, nbins] with the aggregated hisg
 
 
+        For multiprocessing:
+        1) Move your inner loop code to an external function.
+        2) from multiprocessing import Pool
+        3) Remove loop and add pool map
+
         """
+
         if nsamples is None:
             rp = self.region_patches
         else:
@@ -178,54 +187,67 @@ class WFEZarrDataset:
         band_sums = np.zeros((14,))
         band_elem = np.zeros((14,))
 
-        for _, patch_row in tqdm.tqdm(rp.iterrows()):  # ,max_value=len(rp)):
+        with Pool() as p:
+            res = p.map(get_stats_sums, map(self.get_patch, rp['patch_id']))
 
-            patch = self.get_patch(patch_row.patch_id)
+        sum_bands = [res[i][0] for i in range(len(res))]
+        band_sums = np.sum(np.stack(np.array(sum_bands)), axis=0)
 
-            # if patch good
-
-            # select top 10 of each band to compute dataset mean and std per band
-            top10_ids = patch.get_leastN_saturated_timesteps(topn=10)
-            patch_images = patch.get_data()[top10_ids, :, :, :]
-            percentage_zeros = np.array([
-                np.sum(patch_images[i, 0, :, :] == 0)/(1000*1000)
-                for i in range(patch_images.shape[0])
-            ])
-            images_not_cut = percentage_zeros < 0.05
-            patch_valid = patch_images[images_not_cut]
-
-            num_dates = patch_valid.shape[0]
-            band_sums = band_sums + np.sum(patch_valid, axis=(0, 2, 3))
-            band_elem = band_elem + num_dates*1000*1000
+        band_elem = np.sum([res[i][1] for i in range(len(res))])
 
         means = np.divide(band_sums, band_elem)
 
-        band_sums_std = np.zeros((14,))
-        band_elem_std = np.zeros((14,))
-        for _, patch_row in tqdm.tqdm(rp.iterrows()):  # ,max_value=len(rp)):
+        get_stats_std_means = partial(get_stats_std, means=means)
+        with Pool() as p:
+            res = p.map(get_stats_std_means, map(self.get_patch, rp['patch_id']))
 
-            patch = self.get_patch(patch_row.patch_id)
+        sum_bands = [res[i][0] for i in range(len(res))]
+        band_sums_std = np.sum(np.stack(np.array(sum_bands)), axis=0)
 
-            # if patch good
+        band_elem_std = np.sum([res[i][1] for i in range(len(res))])
 
-            # select top 10 of each band to compute dataset mean and std per band
-            top10_ids = patch.get_leastN_saturated_timesteps(topn=10)
-            patch_images = patch.get_data()[top10_ids, :, :, :]
-            percentage_zeros = np.array([
-                np.sum(patch_images[i, 0, :, :] == 0)/(1000*1000)
-                for i in range(patch_images.shape[0])
-            ])
-            images_not_cut = percentage_zeros < 0.05
-            patch_valid = patch_images[images_not_cut]
+        std = np.divide(band_sums_std, band_elem_std)
 
-            num_dates = patch_valid.shape[0]
+        return means, std
 
-            for b in range(14):
-                std_band = np.sum((patch_valid[:, b] - means[b])**2)
-                band_sums_std[b] = band_sums_std[b] + std_band
 
-            band_elem_std = band_elem_std + num_dates*1000*1000
+def get_stats_sums(patch):
+    band_sums = 0
+    band_elem = 0
+    top10_ids = patch.get_leastN_saturated_timesteps(topn=10)
+    patch_images = patch.get_data()[top10_ids, :, :, :]
+    percentage_zeros = np.array([
+        np.sum(patch_images[i, 0, :, :] == 0)/(1000*1000)
+        for i in range(patch_images.shape[0])
+    ])
+    images_not_cut = percentage_zeros < 0.05
+    patch_valid = patch_images[images_not_cut]
 
-        stds = np.divide(band_sums_std, band_elem_std)
+    num_dates = patch_valid.shape[0]
+    band_sums = np.sum(patch_valid, axis=(0, 2, 3))
+    band_elem = num_dates*1000*1000
 
-        return means, stds
+    return band_sums, band_elem
+
+
+def get_stats_std(patch, means):
+    band_sums_std = np.zeros((14,))
+    band_elem_std = 0
+    top10_ids = patch.get_leastN_saturated_timesteps(topn=10)
+    patch_images = patch.get_data()[top10_ids, :, :, :]
+    percentage_zeros = np.array([
+        np.sum(patch_images[i, 0, :, :] == 0)/(1000*1000)
+        for i in range(patch_images.shape[0])
+    ])
+    images_not_cut = percentage_zeros < 0.05
+    patch_valid = patch_images[images_not_cut]
+
+    num_dates = patch_valid.shape[0]
+
+    for b in range(14):
+        std_band = np.sum((patch_valid[:, b] - means[b])**2)
+        band_sums_std[b] = band_sums_std[b] + std_band
+
+    band_elem_std = num_dates*1000*1000
+
+    return band_sums_std, band_elem_std
