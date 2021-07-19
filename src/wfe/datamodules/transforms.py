@@ -1,5 +1,5 @@
-from itertools import compress
-
+import numpy as np
+import torch
 from numpy.random import RandomState
 
 
@@ -54,8 +54,18 @@ class ItemRandomRevisits:
         T = patch.shape[0]
         ix_time = self._random_state.choice(range(T), size=self._size, replace=False)
         # Assuming patch is zarr
-        item['patch'] = patch.oindex[ix_time]
+        item['patch'] = patch[ix_time]
         item['mask'] = item['mask'][ix_time]
-        item['timestamps'] = list(compress(item['timestamps'], ix_time))
+        item['timestamps'] = item['timestamps'][ix_time]
+
+        return item
+
+
+class ItemToTensor:
+    """Compute patch array and convert it to Tensor."""
+
+    def __call__(self, item: dict) -> dict:
+        # Assuming patch is zarr
+        item['patch'] = torch.as_tensor(item['patch'].compute().astype(np.int16))
 
         return item
