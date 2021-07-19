@@ -2,22 +2,28 @@ from datetime import datetime
 from typing import Callable
 
 import numpy as np
+import pandas as pd
 import zarr
 from torch.utils.data import Dataset
 
 RGB_BANDS = ['B4', 'B3', 'B2']
-S2_MEAN = np.array([
-    1569.42617916, 1279.67818195, 1097.82581959, 875.06040827,
-    1070.04301791, 1876.19734811, 2265.56851607, 2164.69878741,
-    0., 525.76344662, 1436.3389411, 800.88451215,
-    0., 0.,
-])
-S2_STD = np.array([
-    820.75678157, 903.4562601, 926.4952618, 1047.31356983,
-    1048.54427461, 1338.30699614, 1576.39512207, 1543.75883541,
-    0., 489.49944435, 1170.42546862, 834.08253005,
-    0., 0.,
-])
+S2_MEAN = np.sqrt(
+    np.array([
+        1677., 1368., 1175., 1016.,
+        1287., 2023., 2325., 2294.,
+        0., 995., 1587., 1010.,
+        0., 0.,
+    ]),
+)
+# TODO: confirm that these are variances
+S2_STD = np.sqrt(
+    np.array([
+        600., 627., 595., 714.,
+        742., 1054., 1256., 1290.,
+        1., 623., 932., 716.,
+        1., 1.,
+    ]),
+)
 
 
 def get_zarr_arrays_by_name(name, zarr_group):
@@ -45,7 +51,7 @@ class SentinelTimeSeriesZarrDataset(Dataset):
 
         # Creates a tile timestamps dict {tile_name: [ time1, time2, ..., timeN]}
         self.timestamps_dict = {
-            get_tile_from_zarr_array(item[1]): convert_timestamps_to_dates(item[1][:])
+            get_tile_from_zarr_array(item[1]): pd.DatetimeIndex(convert_timestamps_to_dates(item[1][:]))
             for item in get_zarr_arrays_by_name('timestamps', self.zarr_root)
         }
 
