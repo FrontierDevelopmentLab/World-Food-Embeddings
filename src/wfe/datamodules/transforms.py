@@ -1,6 +1,15 @@
 import numpy as np
 import torch
 from numpy.random import RandomState
+from torchvision.transforms import Normalize
+
+
+def item_to_int16(item):
+    return {
+        'patch': item['patch'].astype(np.int16),
+        'mask': item['mask'],
+        'timestamps': item['timestamps'],
+    }
 
 
 class ItemRandomChip:
@@ -37,8 +46,8 @@ class ItemRemoveZeroRevisits:
         ix_remove = patch.sum(axis=(1, 2, 3)) == 0
         item['patch'] = patch[~ix_remove]
         item['mask'] = item['mask'][~ix_remove]
-        # item['timestamps'] = list(compr#ess(item['timestamps'], ~ix_remove))
         item['timestamps'] = item['timestamps'][~ix_remove]
+
         return item
 
 
@@ -57,15 +66,25 @@ class ItemRandomRevisits:
         item['patch'] = patch[ix_time]
         item['mask'] = item['mask'][ix_time]
         item['timestamps'] = item['timestamps'][ix_time]
-
         return item
 
 
-class ItemToTensor:
-    """Compute patch array and convert it to Tensor."""
+class ItemNumpyToTensor:
+    """Converts numpy arrays in the item to tensors."""
+
+    def __init__(self, dtype):
+        self.dtype = dtype
 
     def __call__(self, item: dict) -> dict:
-        # Assuming patch is zarr
-        item['patch'] = torch.as_tensor(item['patch'].compute().astype(np.int16))
+        item['patch'] = torch.as_tensor(item['patch'], dtype=self.dtype)
+        item['mask'] = torch.as_tensor(item['mask'], dtype=self.dtype)
+        return item
 
+
+class ItemNormalize:
+    def __init__(self, mean, std):
+        self.normalize = Normalize(mean=mean, std=std)
+
+    def __call__(self, item: dict) -> dict:
+        item['patch'] = self.normalize(item['patch'])
         return item
