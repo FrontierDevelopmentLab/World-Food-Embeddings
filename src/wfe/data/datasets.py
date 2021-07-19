@@ -3,7 +3,6 @@ import numpy as np
 import tqdm
 import zarr
 from gcsfs import GCSMap
-from multiprocessing import Pool
 
 from .. import show
 # import matplotlib.pyplot as plt
@@ -168,16 +167,9 @@ class WFEZarrDataset:
         topn:        only consider the topN least saturated timesteps in each patch in each band
 
         returns: an array [nbands, nbins] with the aggregated hisg
-        
-        
-        For multiprocessing:
-        1) Move your inner loop code to an external function.
-        2) from multiprocessing import Pool
-        3) Remove loop and add pool map
+
 
         """
-        from multiprocessing import Pool
-
         if nsamples is None:
             rp = self.region_patches
         else:
@@ -185,11 +177,7 @@ class WFEZarrDataset:
 
         band_sums = np.zeros((14,))
         band_elem = np.zeros((14,))
-        
-        with Pool() as p:
-            res = p.map(get_stats_sums, rp["patch_id"])
-        band_sums = np.sum(res)
-        
+
         for _, patch_row in tqdm.tqdm(rp.iterrows()):  # ,max_value=len(rp)):
 
             patch = self.get_patch(patch_row.patch_id)
