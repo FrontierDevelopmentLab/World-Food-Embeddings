@@ -2,7 +2,6 @@
 # License: MIT
 # Source: https://gist.github.com/alkalait/1497032fb601997efd9be4b90dddc63b
 from typing import Any
-from typing import Iterable
 from typing import List
 from typing import Optional
 from typing import Union
@@ -14,6 +13,7 @@ import xarray as xr
 from matplotlib.axes._subplots import Subplot
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from torch import Tensor
+# from typing import Iterable
 
 sns.set_style('white')
 
@@ -28,7 +28,8 @@ def show(
     rows: Optional[int] = None,
     columns: Optional[int] = None,
     order: str = 'R',
-    title: Iterable[Optional[str]] = [None],
+    #title: Iterable[Optional[str]] = [None],
+    title: Optional[Union[str, List[str], List[None]]] = None,
     vmin: Optional[float] = None,
     vmax: Optional[float] = None,
     normalize: bool = False,
