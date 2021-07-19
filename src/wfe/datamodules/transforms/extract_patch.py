@@ -7,18 +7,18 @@ class ExtractRandomPatch:
     def __init__(self, patch_size):
         self._patch_size = patch_size
 
-    def __call__(self, sample):
+    def __call__(self, sample: dict) -> dict:
 
         patch = sample['patch']
-        random_point = np.random.randint(
-            patch.shape[-1] // self._patch_size, size=(1, 2),
-        ).squeeze()
+        ps = self._patch_size
+        grid_size = patch.shape[-1] // ps
+        y, x = np.random.randint(grid_size, size=2)
 
         sample['patch'] = patch[
             :,
             :,
-            random_point[0]: random_point[0] + self._patch_size,
-            random_point[1]: random_point[1] + self._patch_size,
+            y * ps: (y + 1) * ps,
+            x * ps: (x + 1) * ps,
         ]
 
         return sample
