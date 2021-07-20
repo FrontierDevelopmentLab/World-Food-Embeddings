@@ -50,10 +50,10 @@ class ItemRemoveZeroRevisits:
         patch = item['patch']  # (T, C, H, W)
         if not self._channels:
             self._channels = list(range(patch.shape[1]))
-        ix_remove = item['patch'][:, self._channels, :, :].any(axis=(2, 3)).all(axis=1)
-        item['patch'] = patch[ix_remove]
-        item['mask'] = item['mask'][ix_remove]
-        item['timestamps'] = item['timestamps'][ix_remove]
+        ix_nonzero = item['patch'][:, self._channels, :, :].any(axis=(2, 3)).all(axis=1)
+        item['patch'] = patch[ix_nonzero]
+        item['mask'] = item['mask'][ix_nonzero]
+        item['timestamps'] = item['timestamps'][ix_nonzero]
 
         return item
 
