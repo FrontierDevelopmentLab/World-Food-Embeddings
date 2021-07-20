@@ -1,15 +1,14 @@
-from datetime import datetime
 from typing import Callable
+from typing import Optional
 
 import dask.array as da
-import gcsfs
 import numpy as np
 import pandas as pd
-import torch
-import zarr
-from gcsfs.mapping import GCSMap
 from torch.utils.data import Dataset
-
+from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
+from wfe.datamodules.datasets.utils import get_tile_from_zarr_array
+from wfe.datamodules.datasets.utils import get_zarr_arrays_by_name
+from wfe.datamodules.datasets.utils import open_zarr_group
 
 RGB_BANDS = ['B4', 'B3', 'B2']
 S2_MEAN = np.array(
@@ -50,34 +49,14 @@ S2_STD = np.array(
 )
 
 
-def get_zarr_arrays_by_name(name, zarr_group):
-    return list(filter(lambda item: item[0] == name, zarr_group.arrays(recurse=True)))
-
-
-def get_tile_from_zarr_array(zarr_array):
-    return zarr_array.name.split('/')[1]
-
-
-def convert_timestamps_to_dates(timestamps: np.ndarray) -> np.ndarray:
-    return np.array(
-        list(map(lambda x: datetime.strptime(x, '%Y-%m-%d %H:%M:%S.%f'), timestamps)),
-    )
-
-
 class SentinelTimeSeriesDataset(Dataset):
     """A dataset that returns a dask time-cube."""
 
-    def __init__(self, root_dir: str, transform: Callable = None, token: str = None):
+    def __init__(self, root_dir: str, transform: Optional[Callable] = None, token: Optional[str] = None):
         super().__init__()
         self.root_dir = root_dir
 
-        if 'gcs://' in self.root_dir:
-            # Need to change spawn method in order to work
-            torch.multiprocessing.set_start_method('spawn', force=True)
-            gcs = gcsfs.GCSFileSystem(token=token, skip_instance_cache=True)
-            self.zarr_root = zarr.open_consolidated(GCSMap(self.root_dir, gcs=gcs))
-        else:
-            self.zarr_root = zarr.open_consolidated(self.root_dir)
+        self.zarr_root = open_zarr_group(self.root_dir, token)
 
         self.patches = get_zarr_arrays_by_name('data', self.zarr_root)
         self.masks = get_zarr_arrays_by_name('mask', self.zarr_root)

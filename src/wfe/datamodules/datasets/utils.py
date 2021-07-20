@@ -1,9 +1,11 @@
+from datetime import datetime
 from typing import Dict
 from typing import List
 from typing import Optional
 from typing import Tuple
 from typing import Union
 
+import gcsfs
 import numpy as np
 import torch
 import zarr
@@ -11,6 +13,32 @@ from gcsfs.mapping import GCSMap
 from torch import Tensor
 from zarr.meta import json_dumps
 from zarr.meta import json_loads
+
+
+def open_zarr_group(root_dir: str, token: Optional[str] = None):
+    if 'gcs://' in root_dir:
+        # Need to change spawn method in order to work with torch
+        torch.multiprocessing.set_start_method('spawn', force=True)
+        gcs = gcsfs.GCSFileSystem(token=token)
+        zarr_group = zarr.open_consolidated(GCSMap(root_dir, gcs=gcs))
+    else:
+        zarr_group = zarr.open_consolidated(root_dir)
+
+    return zarr_group
+
+
+def get_zarr_arrays_by_name(name, zarr_group):
+    return list(filter(lambda item: item[0] == name, zarr_group.arrays(recurse=True)))
+
+
+def get_tile_from_zarr_array(zarr_array):
+    return zarr_array.name.split('/')[1]
+
+
+def convert_timestamps_to_dates(timestamps: np.ndarray) -> np.ndarray:
+    return np.array(
+        list(map(lambda x: datetime.strptime(x, '%Y-%m-%d %H:%M:%S.%f'), timestamps)),
+    )
 
 
 def is_zarr_key(key):
