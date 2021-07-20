@@ -34,7 +34,7 @@ class CSVDatasetBuilder:
         self._patches = itertools.chain(*self._create_patch_gen())
 
     def save_csv(self, output: str) -> pd.DataFrame:
-        df = pd.DataFrame(self._patches, columns=['path', 'slice'])
+        df = pd.DataFrame(self._patches, columns=['path', 'slice_start'])
         df.to_csv(output, index=False)
         return df
 
