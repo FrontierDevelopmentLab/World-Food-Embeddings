@@ -4,6 +4,7 @@ from typing import Iterable
 from typing import List
 from typing import Optional
 
+import pandas as pd
 from wfe.datamodules.datasets.utils import get_zarr_arrays_by_name
 from wfe.datamodules.datasets.utils import open_zarr_group
 
@@ -31,6 +32,11 @@ class CSVDatasetBuilder:
         ]
 
         self._patches = itertools.chain(*self._create_patch_gen())
+
+    def save_csv(self, output: str) -> pd.DataFrame:
+        df = pd.DataFrame(self._patches, columns=['path', 'slice'])
+        df.to_csv(output, index=False)
+        return df
 
     def _create_patch_gen(self) -> Iterable[Iterable]:
         """This methods creates a generator that takes every patch and
