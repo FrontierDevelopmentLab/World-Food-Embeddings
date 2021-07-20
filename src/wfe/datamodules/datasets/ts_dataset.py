@@ -36,13 +36,13 @@ def convert_timestamps_to_dates(timestamps: np.ndarray) -> np.ndarray:
 class SentinelTimeSeriesZarrDataset(Dataset):
     """A dataset that returns a zarr time-cube."""
 
-    def __init__(self, root_dir: str, transform_dict: Callable = None):
+    def __init__(self, root_dir: str, transform: Callable = None):
         super().__init__()
         self.root_dir = root_dir
         self.zarr_root = zarr.open_consolidated(self.root_dir)
         self.patches = get_zarr_arrays_by_name('data', self.zarr_root)
         self.masks = get_zarr_arrays_by_name('mask', self.zarr_root)
-        self.transform_dict = transform_dict
+        self.transform = transform
 
         # Creates a tile timestamps dict {tile_name: [ time1, time2, ..., timeN]}
         self.timestamps_dict = {
@@ -62,8 +62,8 @@ class SentinelTimeSeriesZarrDataset(Dataset):
             'timestamps': timestamps,  # numpy
         }
 
-        if self.transform_dict:
-            sample = self.transform_dict(sample)
+        if self.transform:
+            sample = self.transform(sample)
 
         return sample
 
