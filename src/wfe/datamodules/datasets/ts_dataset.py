@@ -5,24 +5,49 @@ import dask.array as da
 import gcsfs
 import numpy as np
 import pandas as pd
+import torch
 import zarr
 from gcsfs.mapping import GCSMap
 from torch.utils.data import Dataset
 
 
 RGB_BANDS = ['B4', 'B3', 'B2']
-S2_MEAN = np.array([
-    1677., 1368., 1175., 1016.,
-    1287., 2023., 2325., 2294.,
-    0., 995., 1587., 1010.,
-    0., 0.,
-])
-S2_STD = np.array([
-    600., 627., 595., 714.,
-    742., 1054., 1256., 1290.,
-    1., 623., 932., 716.,
-    1., 1.,
-])
+S2_MEAN = np.array(
+    [
+        1677.0,
+        1368.0,
+        1175.0,
+        1016.0,
+        1287.0,
+        2023.0,
+        2325.0,
+        2294.0,
+        0.0,
+        995.0,
+        1587.0,
+        1010.0,
+        0.0,
+        0.0,
+    ],
+)
+S2_STD = np.array(
+    [
+        600.0,
+        627.0,
+        595.0,
+        714.0,
+        742.0,
+        1054.0,
+        1256.0,
+        1290.0,
+        1.0,
+        623.0,
+        932.0,
+        716.0,
+        1.0,
+        1.0,
+    ],
+)
 
 
 def get_zarr_arrays_by_name(name, zarr_group):
@@ -47,8 +72,10 @@ class SentinelTimeSeriesDataset(Dataset):
         self.root_dir = root_dir
 
         if 'gcs://' in self.root_dir:
-            gcsfs.GCSFileSystem(token=token)
-            self.zarr_root = zarr.open_consolidated(GCSMap(self.root_dir))
+            # Need to change spawn method in order to work
+            torch.multiprocessing.set_start_method('spawn', force=True)
+            gcs = gcsfs.GCSFileSystem(token=token, skip_instance_cache=True)
+            self.zarr_root = zarr.open_consolidated(GCSMap(self.root_dir, gcs=gcs))
         else:
             self.zarr_root = zarr.open_consolidated(self.root_dir)
 
@@ -58,7 +85,9 @@ class SentinelTimeSeriesDataset(Dataset):
 
         # Creates a tile timestamps dict {tile_name: [ time1, time2, ..., timeN]}
         self.timestamps_dict = {
-            get_tile_from_zarr_array(item[1]): pd.DatetimeIndex(convert_timestamps_to_dates(item[1][:]))
+            get_tile_from_zarr_array(item[1]): pd.DatetimeIndex(
+                convert_timestamps_to_dates(item[1][:]),
+            )
             for item in get_zarr_arrays_by_name('timestamps', self.zarr_root)
         }
 
