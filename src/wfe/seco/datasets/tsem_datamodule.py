@@ -8,11 +8,11 @@ from wfe.datamodules.datasets.ts_dataset import SentinelTimeSeriesDataset
 from wfe.datamodules.transforms import item_to_int16
 from wfe.datamodules.transforms import ItemBands
 from wfe.datamodules.transforms import ItemRandomChip
-from wfe.datamodules.transforms import ItemRandomRevisits
 from wfe.datamodules.transforms import ItemRemoveZeroRevisits
 from wfe.datamodules.transforms import ItemSecoPrepared
 from wfe.datamodules.transforms import ItemTopNRevisits
 from wfe.datamodules.transforms import ItemToTensor
+# from wfe.datamodules.transforms import ItemRandomRevisits
 # from wfe.datamodules.datasets.utils import PadCollate
 # from pl_bolts.models.self_supervised.moco.transforms import Moco2TrainImagenetTransforms
 # from utils.transforms import ApplyN
@@ -70,8 +70,7 @@ class SentinelTimeSeriesDatamodule(LightningDataModule):
     def get_dataset(root):
         return SentinelTimeSeriesDataset(
             root, transform=Compose([
-                ItemRandomChip(100),
-                ItemRandomRevisits(10),
+                ItemRandomChip(224),
                 ItemBands([3, 2, 1]),
                 item_to_int16,
                 ItemRemoveZeroRevisits(channels=[0, 1, 2]),
