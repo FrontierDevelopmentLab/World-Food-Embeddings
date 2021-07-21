@@ -80,6 +80,7 @@ class SentinelTimeSeriesDataset(Dataset):
             self.zarr_root = zarr.open_consolidated(self.root_dir)
 
         self.patches = get_zarr_arrays_by_name('data', self.zarr_root)
+        self.percentiles = get_zarr_arrays_by_name('percentiles_0to100_5incr', self.zarr_root)
         self.masks = get_zarr_arrays_by_name('mask', self.zarr_root)
         self.transform = transform
 
@@ -94,11 +95,13 @@ class SentinelTimeSeriesDataset(Dataset):
     def __getitem__(self, index: int):
         patch = self.patches[index][1]
         mask = self.masks[index][1]
+        percentile = self.percentiles[index][1]
         tile = get_tile_from_zarr_array(patch)
         timestamps = self.timestamps_dict[tile]
 
         sample = {
             'patch': da.from_zarr(patch),  # dask
+            'perc': percentile[:],
             'mask': mask[:],  # numpy
             'timestamps': timestamps,  # numpy
         }
