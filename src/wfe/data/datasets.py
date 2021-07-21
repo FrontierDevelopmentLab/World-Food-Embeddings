@@ -31,6 +31,15 @@ class WFEZarrPatch:
             
         return r
             
+    def get_timestamps(self):
+        return list(self.__open_zarr__(f'{self.dataset_path}/{self.tile_name}/timestamps'))
+
+    def get_months(self):
+        """
+        returns a list of yyyy-mm months present in this patch observations
+        """
+        list(np.sort(np.unique([i[:7] for i in self.get_timestamps()])))    
+        
     def get_perc(self):
         if self.perc is None:
             self.perc = self.__open_zarr__(self.percpath)[:].copy()
@@ -41,13 +50,20 @@ class WFEZarrPatch:
             self.mask = self.__open_zarr__(self.maskpath)[:].copy()
         return self.mask
 
-    def get_data(self):
+    def get_data(self, yearmonth = None):
+        """
+        yearmonth: return the data cube only fror a yearmonth, i.e. yearmonth="2021-02"        
+        """
         if self.data is None:
             self.data = self.__open_zarr__(self.datapath)[:].copy()
-        return self.data
+            
+        if yearmonth is not None:
+            return self.data[[i.startswith(yearmonth) for i in self.get_timestamps()]]
+        else:
+            return self.data
     
-    def get_rgb(self, clip_value=2000):
-        r = self.get_data()[:,[3,2,1],:,:]
+    def get_rgb(self, clip_value=2000, yearmonth=None):
+        r = self.get_data(yearmonth=yearmonth)[:,[3,2,1],:,:]
         r[r>clip_value] = clip_value
         r = r/clip_value
         return r
@@ -83,13 +99,17 @@ class WFEZarrPatch:
         if timestep_nbs is None:
             timestep_nbs = list(range(self.get_data().shape[0]))
             
-        show.show([img for img in self.get_rgb()[timestep_nbs]], columns=10)
+        show.show([img for img in self.get_rgb()[timestep_nbs]], 
+                   title = [i[:19] for i in self.get_timestamps()],
+                   columns=10)
 
     def plot_band(self, band_nb, timestep_nbs=None):
         if timestep_nbs is None:
             timestep_nbs = list(range(self.get_data().shape[0]))
             
-        show.show([img for img in self.get_data()[timestep_nbs,band_nb,:,:]], columns=10)    
+        show.show([img for img in self.get_data()[timestep_nbs,band_nb,:,:]], 
+                   title = [i[:19] for i in self.get_timestamps()],
+                   columns=10)    
         
 class WFEZarrDataset:
     
