@@ -9,13 +9,18 @@ from torchvision.transforms import Normalize
 
 
 def item_to_int16(item):
-    return {
+    r = {
         'patch': item['patch'].astype(np.int16).compute(),
         'perc': item['perc'],
         'mask': item['mask'],
         'timestamps': item['timestamps'],
     }
+    
+    if 'label' in item.keys():
+        r['label'] = item['label'].astype(np.int16).compute(),
 
+    return r
+        
 
 class ItemRandomChip:
     """Extract a random patch of a zarr array."""
@@ -37,6 +42,13 @@ class ItemRandomChip:
             y * ps: (y + 1) * ps,
             x * ps: (x + 1) * ps,
         ]
+        
+        if 'label' in item.keys():
+            item['label'] = item['label'][
+                y * ps: (y + 1) * ps,
+                x * ps: (x + 1) * ps
+            ]
+        
 
         return item
 
@@ -79,7 +91,13 @@ class ItemRandomRevisits:
         item['perc'] = item['perc'][ix_time]
         return item
 
-
+class SouthEnglandLabelsCropNoCrop:
+    
+    def __call__(self, item: dict) -> dict:
+        item['label'] = (item['label']<70)*1 # as int [0,1]        
+        return item
+        
+        
 class ItemBands:
     """Extract k bands of a dask array."""
 
@@ -104,6 +122,8 @@ class ItemToTensor:
     def __call__(self, item: dict) -> dict:
         item['patch'] = torch.as_tensor(item['patch'], dtype=self.dtype)
         item['mask'] = torch.as_tensor(item['mask'], dtype=self.dtype)
+        if 'label' in item.keys():
+            item['label'] = torch.as_tensor(item['label'], dtype=self.dtype)
         return item
 
 
