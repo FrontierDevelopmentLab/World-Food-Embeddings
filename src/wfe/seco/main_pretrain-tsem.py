@@ -33,7 +33,7 @@ if __name__ == '__main__':
         conflict_handler='resolve',
         add_help=False,
     )
-    parser.add_argument('--gpus', type=int, default=1)
+    parser.add_argument('--gpus', default='0', type=str)
     parser.add_argument('--data_dir', type=str)
     parser.add_argument('--data_mode', type=str, choices=['moco', 'moco_tp', 'seco', 'tsem', 's2ts'], default='seco')
     parser.add_argument('--max_epochs', type=int, default=200)
@@ -80,5 +80,6 @@ if __name__ == '__main__':
         max_epochs=args.max_epochs,
         weights_summary='full',
         plugins=[DDPPlugin(find_unused_parameters=False)],
+        accelerator='ddp',
     )
     trainer.fit(model, datamodule=datamodule)
