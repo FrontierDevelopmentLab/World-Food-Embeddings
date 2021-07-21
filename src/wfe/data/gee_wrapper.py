@@ -20,8 +20,6 @@ from pyproj import Transformer
 
 from . import utils
 
-from . import utils
-
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -140,6 +138,7 @@ class GEEWrapper:
             return arr
         except Exception as e:
             print(f'{image_content} with error {e}')
+            return np.array([])
 
     async def download_urls(self, urls: Iterable[Tuple[str, str]]):
         async with aiohttp.ClientSession() as session:
