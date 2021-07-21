@@ -1,10 +1,10 @@
-import csv
 from typing import Callable
 from typing import Optional
 
 import dask.array as da
 import gcsfs
 import numpy as np
+import pandas as pd
 from gcsfs import GCSMap
 from torch.utils.data import Dataset
 from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
@@ -68,9 +68,9 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         super().__init__()
         self._csv_file = csv_file
         self._patch_size = patch_size
-        with open(self._csv_file, newline='') as csvfile:
-            reader = csv.DictReader(csvfile)
-            self._path_and_slices = list(reader)
+
+        df = pd.read_csv(self._csv_file)
+        self._path_and_slices = df.values
 
         self._gcs = gcsfs.GCSFileSystem(token=token)
 
@@ -79,7 +79,6 @@ class SentinelTimeSeriesCSVDataset(Dataset):
     def read_slice(self, path, slice_start):
         mask_path = 'mask'.join(path.rsplit('data', 1))
         timestamps_path = '/'.join(path.split('/')[:-2]) + '/timestamps'
-        print(timestamps_path)
         if 'gcs://' in path:
             patch = da.from_zarr(GCSMap(path, gcs=self._gcs))
             mask = da.from_zarr(GCSMap(mask_path, gcs=self._gcs))
@@ -103,12 +102,9 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         }
 
     def __getitem__(self, index: int):
-        path_and_slice = self._path_and_slices[index]
+        path, slice_start = self._path_and_slices[index]
 
-        path = path_and_slice['path']
-        slice_start = eval(path_and_slice['slice_start'])
-
-        sample = self.read_slice(path, slice_start)
+        sample = self.read_slice(path, eval(slice_start))
 
         if self.transform:
             sample = self.transform(sample)
