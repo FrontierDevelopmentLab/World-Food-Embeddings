@@ -17,10 +17,11 @@ warnings.simplefilter('ignore', UserWarning)
 # from models.ssl_online import SSLOnlineEvaluator
 
 
-def get_experiment_name(hparams):
-    data_name = os.path.basename(hparams.data_dir)
-    name = f'{hparams.base_encoder}-{data_name}-{hparams.data_mode}-epochs={hparams.max_epochs}'
-    return name
+# def get_experiment_name(hparams):
+#    data_name = os.path.basename(hparams.data_dir)
+#   breakpoint()
+#   name = f'{hparams.base_encoder}-{data_name}-{hparams.data_mode}-epochs={hparams.max_epochs}'
+#    return name
 
 
 if __name__ == '__main__':
@@ -52,12 +53,12 @@ if __name__ == '__main__':
     model = MocoV2(**vars(args), emb_spaces=3)
 
     if args.debug:
-        logger = False
-        checkpoint_callback = False
+        logger = None
+        checkpoint_callback = None
     else:
         logger = TensorBoardLogger(
             save_dir=os.path.join(os.getcwd(), 'logs', 'pretrain'),
-            name=get_experiment_name(args),
+            #  name=get_experiment_name(args),
         )
         checkpoint_callback = ModelCheckpoint(filename='{epoch}')
     scheduler = MocoLRScheduler(initial_lr=args.learning_rate, schedule=args.schedule, max_epochs=args.max_epochs)
