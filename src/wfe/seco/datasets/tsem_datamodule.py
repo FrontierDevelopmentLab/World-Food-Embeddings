@@ -1,5 +1,4 @@
 import torch
-from datasets.tsem_dataset import TimeSeriesEmbeddingsMultiAug
 from pytorch_lightning import LightningDataModule
 from torchvision.transforms import Compose
 from utils.data import InfiniteDataLoader
@@ -54,18 +53,6 @@ class TimeSeriesEmbeddingsBaseDataModule(LightningDataModule):
         )
 
 
-class TimeSeriesEmbeddingsMultiAugDataModule(TimeSeriesEmbeddingsBaseDataModule):
-    num_keys = 3
-
-    @staticmethod
-    def get_dataset(root, bands, transform):
-        return TimeSeriesEmbeddingsMultiAug(root, bands, transform)
-
-    @staticmethod
-    def train_transform():
-        return None
-
-
 class SentinelTimeSeriesDatamodule(LightningDataModule):
 
     def __init__(self, data_dir, bands=None, batch_size=32, num_workers=16, seed=42):
@@ -75,6 +62,9 @@ class SentinelTimeSeriesDatamodule(LightningDataModule):
         self.num_workers = num_workers
         self.seed = seed
         self.train_dataset = None
+
+    def setup(self, stage=None):
+        self.train_dataset = self.get_dataset(root=self.data_dir)
 
     @staticmethod
     def get_dataset(root):
