@@ -113,3 +113,79 @@ class SentinelTimeSeriesCSVDataset(Dataset):
 
     def __len__(self):
         return len(self._path_and_slices)
+
+
+class SentinelTimeSeriesCSVDatasetLabels(Dataset):
+
+    def __init__(
+        self,
+        csv_file: str,
+        chip_size: int,
+        labels_base_path: str,
+        transform: Optional[Callable] = None,
+        token: Optional[str] = None,
+    ):
+
+        super().__init__()
+        self._csv_file = csv_file
+        self._chip_size = chip_size
+
+        df = pd.read_csv(self._csv_file)
+        self._path_and_chips = df.values
+
+        self._gcs = gcsfs.GCSFileSystem(token=token)
+
+        self.transform = transform
+
+        self._labels_base_path = labels_base_path
+
+    def read_chip(self, path, slice_start):
+        mask_path = 'mask'.join(path.rsplit('data', 1))
+        perc_path = 'percentiles_0to100_5incr'.join(path.rsplit('data', 1))
+        timestamps_path = '/'.join(path.split('/')[:-2]) + '/timestamps'
+        path_label = self._labels_base_path + path.split('/')[-2]
+        if 'gcs://' in path:
+            chip = da.from_zarr(GCSMap(path, gcs=self._gcs))
+            mask = da.from_zarr(GCSMap(mask_path, gcs=self._gcs))
+            timestamps = da.from_zarr(GCSMap(timestamps_path, gcs=self._gcs))
+            label = da.from_zarr(GCSMap(path_label))
+            perc = da.from_zarr(GCSMap(perc_path))
+        else:
+            chip = da.from_zarr(path)
+            mask = da.from_zarr(mask_path)
+            timestamps = da.from_zarr(timestamps_path)
+            label = da.from_zarr(path_label)
+            perc = da.from_zarr(perc_path)
+
+        chip = chip[
+            :,
+            :,
+            slice_start[0]: slice_start[0] + self._chip_size,
+            slice_start[1]: slice_start[1] + self._chip_size,
+        ]
+
+        label = label[
+            slice_start[0]: slice_start[0] + self._chip_size,
+            slice_start[1]: slice_start[1] + self._chip_size,
+        ]
+
+        return {
+            'perc': perc,
+            'label': label,
+            'chip': chip,
+            'mask': mask.compute(),
+            'timestamps': convert_timestamps_to_dates(timestamps.compute()),
+        }
+
+    def __getitem__(self, index: int):
+        path, slice_start = self._path_and_chips[index]
+
+        sample = self.read_chip(path, eval(slice_start))
+
+        if self.transform:
+            sample = self.transform(sample)
+
+        return sample
+
+    def __len__(self):
+        return len(self._path_and_chips)
