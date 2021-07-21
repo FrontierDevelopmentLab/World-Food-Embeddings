@@ -115,7 +115,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         return len(self._path_and_slices)
 
 
-class SentinelTimeSeriesCSVDataset_labels(Dataset):
+class SentinelTimeSeriesCSVDatasetLabels(Dataset):
 
     def __init__(
         self,
@@ -145,19 +145,19 @@ class SentinelTimeSeriesCSVDataset_labels(Dataset):
         timestamps_path = '/'.join(path.split('/')[:-2]) + '/timestamps'
         path_label = self._labels_base_path + path.split('/')[-2]
         if 'gcs://' in path:
-            patch = da.from_zarr(GCSMap(path, gcs=self._gcs))
+            chip = da.from_zarr(GCSMap(path, gcs=self._gcs))
             mask = da.from_zarr(GCSMap(mask_path, gcs=self._gcs))
             timestamps = da.from_zarr(GCSMap(timestamps_path, gcs=self._gcs))
             label = da.from_zarr(GCSMap(path_label))
             perc = da.from_zarr(GCSMap(perc_path))
         else:
-            patch = da.from_zarr(path)
+            chip = da.from_zarr(path)
             mask = da.from_zarr(mask_path)
             timestamps = da.from_zarr(timestamps_path)
             label = da.from_zarr(path_label)
             perc = da.from_zarr(perc_path)
 
-        patch = patch[
+        chip = chip[
             :,
             :,
             slice_start[0]: slice_start[0] + self._chip_size,
@@ -172,7 +172,7 @@ class SentinelTimeSeriesCSVDataset_labels(Dataset):
         return {
             'perc': perc,
             'label': label,
-            'patch': patch,
+            'chip': chip,
             'mask': mask.compute(),
             'timestamps': convert_timestamps_to_dates(timestamps.compute()),
         }
