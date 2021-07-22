@@ -8,6 +8,7 @@ from numpy.random import RandomState
 from PIL import Image
 from pl_bolts.models.self_supervised.moco.transforms import GaussianBlur
 from pl_bolts.models.self_supervised.moco.transforms import imagenet_normalization
+from skimage.exposure import rescale_intensity
 from skimage.transform import resize
 from torchvision import transforms
 from torchvision.transforms import Normalize
@@ -17,7 +18,7 @@ from torchvision.transforms import Normalize
 
 def item_to_int16(item):
     r = {
-        'chip': item['chip'].astype(np.int16),
+        'chip': item['chip'].compute().astype(np.int16),
         'perc': item['perc'],
         'mask': item['mask'],
         'timestamps': item['timestamps'],
@@ -41,6 +42,8 @@ class ItemRandomChip:
         ps = self._chip_size
         grid_size = chip.shape[-1] // ps
         y, x = self._random_state.randint(grid_size, size=2)
+        y = 0
+        x = 0
 
         # Works for both numpy as zarr.
         item['chip'] = chip[
@@ -86,12 +89,12 @@ class ItemRemoveEmptyRevisits:
         self._channels = channels
 
     def __call__(self, item: dict) -> dict:
-        patch = item['patch']  # (T, C, H, W)
+        chip = item['chip']  # (T, C, H, W)
         if not self._channels:
-            self._channels = list(range(patch.shape[1]))
+            self._channels = list(range(chip.shape[1]))
 
         ix_nonzero = item['perc'].any(axis=-1).all(axis=1)
-        item['patch'] = patch[ix_nonzero]
+        item['chip'] = chip[ix_nonzero]
         item['mask'] = item['mask'][ix_nonzero]
         item['timestamps'] = item['timestamps'][ix_nonzero]
         item['perc'] = item['perc'][ix_nonzero]
@@ -361,7 +364,9 @@ class ItemSecoPrepared_norm:
 
 
 def normalize_to_255(chip):
-    img = chip/2000
+
+    img = chip/10000
+    img = rescale_intensity(img)
     img = np.clip(img * 255.0, 0, 255).astype(np.uint8).transpose(1, 2, 0)
     img_pil = Image.fromarray(img)
     return img_pil

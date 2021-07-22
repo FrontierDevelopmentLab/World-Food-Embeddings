@@ -46,7 +46,7 @@ if __name__ == '__main__':
 
     datamodule = SentinelTimeSeriesDatamodule(
         data_dir=args.data_dir,
-        batch_size=32,  # args.batch_size,
+        batch_size=4,  # args.batch_size,
         num_workers=16,  # args.num_workers,
     )
 
@@ -77,6 +77,7 @@ if __name__ == '__main__':
     trainer = Trainer.from_argparse_args(
         args,
         logger=logger,
+        limit_train_batches=10,
         checkpoint_callback=checkpoint_callback,
         callbacks=[
             scheduler,

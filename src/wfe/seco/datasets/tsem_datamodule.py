@@ -6,9 +6,10 @@ from wfe.datamodules.datasets.ts_dataset import SentinelTimeSeriesDataset
 from wfe.datamodules.transforms import item_to_int16
 from wfe.datamodules.transforms import ItemBands
 from wfe.datamodules.transforms import ItemRandomChip
-from wfe.datamodules.transforms import ItemRemoveZeroRevisits
+from wfe.datamodules.transforms import ItemRemoveEmptyRevisits
 from wfe.datamodules.transforms import ItemSecoPrepared_norm
 from wfe.datamodules.transforms import ItemTopNRevisitsNoZeros
+# from wfe.datamodules.transforms import ItemRemoveZeroRevisits
 # from wfe.datamodules.datasets.ts_dataset import S2_MEAN
 # from wfe.datamodules.datasets.ts_dataset import S2_STD
 # from wfe.datamodules.transforms import ItemNormalize
@@ -77,8 +78,9 @@ class SentinelTimeSeriesDatamodule(LightningDataModule):
             root, transform=Compose([
                 ItemRandomChip(224),
                 ItemBands([3, 2, 1]),
+                ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
                 item_to_int16,
-                ItemRemoveZeroRevisits(channels=[0, 1, 2]),
+                #ItemRemoveZeroRevisits(channels=[0, 1, 2]),
                 ItemTopNRevisitsNoZeros(3, channels=[0, 1, 2]),
                 # ItemToTensor(dtype=torch.float32),
                 ItemSecoPrepared_norm(),
