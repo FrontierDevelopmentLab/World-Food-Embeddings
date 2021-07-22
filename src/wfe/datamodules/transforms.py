@@ -6,37 +6,37 @@ import numpy as np
 import torch
 from numpy.random import RandomState
 from torchvision.transforms import Normalize
-
+from skimage.transform import resize
 
 def item_to_int16(item):
     r = {
-        'patch': item['patch'].astype(np.int16).compute(),
+        'chip': item['chip'].astype(np.int16),
         'perc': item['perc'],
         'mask': item['mask'],
         'timestamps': item['timestamps'],
     }
     
     if 'label' in item.keys():
-        r['label'] = item['label'].astype(np.int16).compute(),
+        r['label'] = item['label'].astype(np.int16),
 
     return r
         
 
 class ItemRandomChip:
-    """Extract a random patch of a zarr array."""
+    """Extract a random chip of a zarr array."""
 
-    def __init__(self, patch_size, seed: int = 1337):
+    def __init__(self, chip_size, seed: int = 1337):
         self._random_state = RandomState(seed)
-        self._patch_size = patch_size
+        self._chip_size = chip_size
 
     def __call__(self, item: dict) -> dict:
-        patch = item['patch']
-        ps = self._patch_size
-        grid_size = patch.shape[-1] // ps
+        chip = item['chip']
+        ps = self._chip_size
+        grid_size = chip.shape[-1] // ps
         y, x = self._random_state.randint(grid_size, size=2)
 
         # Works for both numpy as zarr.
-        item['patch'] = patch[
+        item['chip'] = chip[
             :,
             :,
             y * ps: (y + 1) * ps,
@@ -49,10 +49,10 @@ class ItemRandomChip:
                 x * ps: (x + 1) * ps
             ]
         
-
+        
         return item
 
-
+    
 # TODO: using zarr mask is not working, mask has all 1s but patch is black
 class ItemRemoveZeroRevisits:
     """Removes zero revistis from a numpy array."""
@@ -61,15 +61,15 @@ class ItemRemoveZeroRevisits:
         self._channels = channels
 
     def __call__(self, item: dict) -> dict:
-        patch = item['patch']  # (T, C, H, W)
+        chip = item['chip']  # (T, C, H, W)
         if not self._channels:
-            self._channels = list(range(patch.shape[1]))
-        ix_nonzero = item['patch'][:, self._channels, :, :].any(axis=(2, 3)).all(axis=1)
-        item['patch'] = patch[ix_nonzero]
+            self._channels = list(range(chip.shape[1]))
+        ix_nonzero = item['chip'][:, self._channels, :, :].any(axis=(2, 3)).all(axis=1)
+        item['chip'] = chip[ix_nonzero]
         item['mask'] = item['mask'][ix_nonzero]
         item['timestamps'] = item['timestamps'][ix_nonzero]
         item['perc'] = item['perc'][ix_nonzero]
-
+        
         return item
 
 
@@ -81,11 +81,11 @@ class ItemRandomRevisits:
         self._size = size
 
     def __call__(self, item: dict) -> dict:
-        patch = item['patch']
-        T = patch.shape[0]
+        chip = item['chip']
+        T = chip.shape[0]
         ix_time = self._random_state.choice(range(T), size=self._size, replace=False)
         # Assuming patch is zarr
-        item['patch'] = patch[ix_time]
+        item['chip'] = chip[ix_time]
         item['mask'] = item['mask'][ix_time]
         item['timestamps'] = item['timestamps'][ix_time]
         item['perc'] = item['perc'][ix_time]
@@ -99,40 +99,91 @@ class SouthEnglandLabelsCropNoCrop:
         
         
 class ItemBands:
-    """Extract k bands of a dask array."""
+    """Extract k bands."""
 
     def __init__(self, bands):
         self._bands = bands  # example [3,2,1]
 
     def __call__(self, item: dict) -> dict:
-        patch = item['patch']
+        chip = item['chip']
+        mask = item['mask']
         perc = item['perc']
         # Assuming patch is zarr
-        item['patch'] = patch[:, self._bands]
+        item['chip'] = chip[:, self._bands]
+        item['mask'] = mask[:, self._bands]
         item['perc'] = perc[:, self._bands]
         return item
 
+class ItemSelectTimeStep:
+    """Extract a single timestemp"""
+    def __init__(self, timestep_nb):
+        self._timestep_nb = timestep_nb
+        
+    def __call__(self, item: dict) -> dict:
+        item['chip'] = item['chip'][self._timestep_nb]
+        item['mask'] = item['mask'][self._timestep_nb]
+        item['perc'] = item['perc'][self._timestep_nb]
+        return item
 
+    
+class ItemResize:
+    """ resize chip and label"""
+    def __init__(self, target_size):
+        self._target_size = target_size
+        
+    def __call__(self, item:dict) -> dict:
+        item['chip'] = resize(np.moveaxis(item['chip'], [0,1,2],[2,0,1]), self._target_size, preserve_range=True) 
+        item['chip'] = np.moveaxis(item['chip'], [0,1,2], [2,1,0])
+        
+        item['label'] = resize(item['label'], self._target_size, preserve_range=True)
+    
+        return item
+    
+class ItemReshapeLabel:
+    """ reshape label to have same dim as input"""
+    def __call__(self, item:dict) -> dict:
+        item['label'] = item['label'].reshape(1,*item['label'].shape)
+        return item
+        
 class ItemToTensor:
-    """Converts numpy arrays in the item to tensors."""
+    """Converts numpy arrays in the item to tensors all with the same type."""
 
     def __init__(self, dtype):
         self.dtype = dtype
 
     def __call__(self, item: dict) -> dict:
-        item['patch'] = torch.as_tensor(item['patch'], dtype=self.dtype)
+        item['chip'] = torch.as_tensor(item['chip'], dtype=self.dtype)
         item['mask'] = torch.as_tensor(item['mask'], dtype=self.dtype)
         if 'label' in item.keys():
             item['label'] = torch.as_tensor(item['label'], dtype=self.dtype)
         return item
 
+class ItemDropKey:
+    """ Drops a key from an item """
+    def __init__(self, key):
+        self.key = key
+        
+    def __call__(self, item: dict) -> dict:
+        return {k:v for k,v in item.items() if k!=self.key}
+    
+class ItemNumpyToTensor:
+    """Converts numpy arrays in the item to tensors."""
+
+    def __call__(self, item: dict) -> dict:
+        
+        item['chip'] = torch.as_tensor(item['chip'], dtype=torch.float32)
+        item['mask'] = torch.as_tensor(item['mask'], dtype=torch.int16)
+        item['perc'] = torch.as_tensor(item['perc'], dtype=torch.float32)
+        if 'label' in item.keys():
+            item['label'] = torch.as_tensor(item['label'], dtype=torch.float32)
+        return item
 
 class ItemNormalize:
     def __init__(self, mean, std):
         self.normalize = Normalize(mean=mean, std=std)
 
     def __call__(self, item: dict) -> dict:
-        item['patch'] = self.normalize(item['patch'])
+        item['chip'] = self.normalize(item['chip'])
         return item
 
 
@@ -144,15 +195,15 @@ class ItemTopNRevisits:
         self._topn = topn
 
     def __call__(self, item: dict) -> dict:
-        patch = item['patch']  # (T, C, H, W)
+        chip = item['chip']  # (T, C, H, W)
         if not self._channels:
-            self._channels = list(range(patch.shape[1]))
+            self._channels = list(range(chip.shape[1]))
         pband = item['perc'][:, self._channels, :]
         pband_avg = np.mean(pband, axis=(1, 2))
         pband_avgsorted_idx = pband_avg.argsort()
         pband_gt0_sorted_idx = pband_avgsorted_idx[pband_avg[pband_avgsorted_idx] > 0]
         pband_gt0_sorted_idx_topn = pband_gt0_sorted_idx[:self._topn]
-        item['patch'] = patch[pband_gt0_sorted_idx_topn]
+        item['chip'] = chip[pband_gt0_sorted_idx_topn]
         item['mask'] = item['mask'][pband_gt0_sorted_idx_topn]
         item['timestamps'] = item['timestamps'][pband_gt0_sorted_idx_topn]
         item['perc'] = item['perc'][pband_gt0_sorted_idx_topn]
@@ -170,11 +221,11 @@ class ItemSecoPrepared:
         self.random_flip = K.RandomHorizontalFlip(p=0.3)
 
     def __call__(self, item):
-        patch = item['patch']
+        chip = item['chip']
         # Assuming patch is zarr
-        t0 = patch[0]
-        t1 = patch[1]
-        t2 = patch[2]
+        t0 = chip[0]
+        t1 = chip[1]
+        t2 = chip[2]
 
         q = t0
         k0 = augment(t1, self.color_jitter, self.grey_scale, self.random_flip)
@@ -186,7 +237,7 @@ class ItemSecoPrepared:
         k1 = self.normalize(k1)
         k2 = self.normalize(k2)
         return q, [k0, k1, k2]
-
+    
 
 def augment(t, cj, gs, rf):
     # need to add some augmentations for seco: the ones for seco are
