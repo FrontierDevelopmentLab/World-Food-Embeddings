@@ -31,6 +31,12 @@ install_requires = [
     'gcsfs',
     'torch @ https://download.pytorch.org/whl/cu110/torch-1.7.1%2Bcu110-cp38-cp38-linux_x86_64.whl',
     'torchvision @ https://download.pytorch.org/whl/cu110/torchvision-0.8.2%2Bcu110-cp38-cp38-linux_x86_64.whl',
+    'google-cloud-bigquery',
+    'rioxarray',
+    'progressbar2',
+    'pyarrow',
+    'google-cloud-pubsub',
+    'kornia',
 ]  # alternatively, read from `requirements.txt`
 
 with open('src/wfe/seco/requirements.txt') as fp:

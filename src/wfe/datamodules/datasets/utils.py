@@ -82,7 +82,12 @@ def load_meta_json(gcs, key):
         return json_loads(f.read())
 
 
-def listdir_consolidate_metadata(gcs, gcs_root_path, json_key=None):
+def remove_root_from_key(key, root):
+    root = root.replace('gcs://', '')
+    return key.replace(root + '/', '')  # remove / first char
+
+
+def listdir_consolidate_metadata(gcs, gcs_root_path):
     """Function to consolidate zarr dataset metadata using listdir.
     It is implemented to be faster than zarr implementation when network
     is slow
@@ -93,23 +98,23 @@ def listdir_consolidate_metadata(gcs, gcs_root_path, json_key=None):
         gcs_root_path ([type]): path in gcp bucket.
                       Ex: bucket/dataset/"
     """
-    print("Create group if it doesn't exist..")
+    print(f"Create group if it doesn't exist for {gcs_root_path}")
     zarr.open(
-        GCSMap(gcs_root_path),
-        storage_options={'token': json_key},
+        GCSMap(gcs_root_path, gcs=gcs),
     )
     print('Getting dirs...')
     all_dirs = list_all_dirs(gcs, gcs_root_path)
 
     print('Loading dirs and arrays metadata jsons...')
+
     out = {
         'zarr_consolidated_format': 1,
         'metadata': {
-            key.replace(gcs_root_path, ''): load_meta_json(gcs, key) for key in all_dirs
+            remove_root_from_key(key, gcs_root_path): load_meta_json(gcs, key) for key in all_dirs
         },
     }
     print('Saving to bucket zmetadata file')
-    with gcs.open(f'{gcs_root_path}.zmetadata', 'wb') as f:
+    with gcs.open(f'{gcs_root_path}/.zmetadata', 'wb') as f:
         f.write(json_dumps(out))
 
 

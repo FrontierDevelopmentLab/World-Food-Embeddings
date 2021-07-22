@@ -78,15 +78,18 @@ class SentinelTimeSeriesCSVDataset(Dataset):
 
     def read_slice(self, path, slice_start):
         mask_path = 'mask'.join(path.rsplit('data', 1))
+        perc_path = 'percentiles_0to100_5incr'.join(path.rsplit('data', 1))
         timestamps_path = '/'.join(path.split('/')[:-2]) + '/timestamps'
         if 'gcs://' in path:
             patch = da.from_zarr(GCSMap(path, gcs=self._gcs))
             mask = da.from_zarr(GCSMap(mask_path, gcs=self._gcs))
             timestamps = da.from_zarr(GCSMap(timestamps_path, gcs=self._gcs))
+            perc = da.from_zarr(GCSMap(perc_path, gcs=self._gcs))
         else:
             patch = da.from_zarr(path)
             mask = da.from_zarr(mask_path)
             timestamps = da.from_zarr(timestamps_path)
+            perc = da.from_zarr(perc_path)
 
         patch = patch[
             :,
@@ -99,6 +102,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
             'patch': patch,
             'mask': mask.compute(),
             'timestamps': convert_timestamps_to_dates(timestamps.compute()),
+            'perc': perc.compute(),
         }
 
     def __getitem__(self, index: int):
