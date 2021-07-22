@@ -143,7 +143,7 @@ class SentinelTimeSeriesCSVDatasetLabels(Dataset):
 
         self._labels_base_path = labels_base_path
 
-    def read_chip(self, path, slice_start):
+    def read_chip(self, path, chip_start):
         mask_path = 'mask'.join(path.rsplit('data', 1))
         perc_path = 'percentiles_0to100_5incr'.join(path.rsplit('data', 1))
         timestamps_path = '/'.join(path.split('/')[:-2]) + '/timestamps'
@@ -164,27 +164,27 @@ class SentinelTimeSeriesCSVDatasetLabels(Dataset):
         chip = chip[
             :,
             :,
-            slice_start[0]: slice_start[0] + self._chip_size,
-            slice_start[1]: slice_start[1] + self._chip_size,
+            chip_start[0]: chip_start[0] + self._chip_size,
+            chip_start[1]: chip_start[1] + self._chip_size,
         ]
 
         label = label[
-            slice_start[0]: slice_start[0] + self._chip_size,
-            slice_start[1]: slice_start[1] + self._chip_size,
+            chip_start[0]: chip_start[0] + self._chip_size,
+            chip_start[1]: chip_start[1] + self._chip_size,
         ]
 
         return {
-            'perc': perc,
-            'label': label,
-            'chip': chip,
-            'mask': mask.compute(),
+            'label': label.compute().astype(np.int32),
+            'chip': chip.compute().astype(np.int32),
+            'mask': mask.compute().astype(np.int32),
+            'perc': perc.compute().astype(np.float32),
             'timestamps': convert_timestamps_to_dates(timestamps.compute()),
         }
 
     def __getitem__(self, index: int):
-        path, slice_start = self._path_and_chips[index]
+        path, chip_start = self._path_and_chips[index]
 
-        sample = self.read_chip(path, eval(slice_start))
+        sample = self.read_chip(path, eval(chip_start))
 
         if self.transform:
             sample = self.transform(sample)

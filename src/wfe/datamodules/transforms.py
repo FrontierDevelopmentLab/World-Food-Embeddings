@@ -5,38 +5,45 @@ import kornia.augmentation as K
 import numpy as np
 import torch
 from numpy.random import RandomState
+from PIL import Image
+from pl_bolts.models.self_supervised.moco.transforms import GaussianBlur
+from pl_bolts.models.self_supervised.moco.transforms import imagenet_normalization
+from skimage.transform import resize
+from torchvision import transforms
 from torchvision.transforms import Normalize
+#
+#
 
 
 def item_to_int16(item):
     r = {
-        'patch': item['patch'].astype(np.int16).compute(),
+        'chip': item['chip'].astype(np.int16),
         'perc': item['perc'],
         'mask': item['mask'],
         'timestamps': item['timestamps'],
     }
 
     if 'label' in item.keys():
-        r['label'] = item['label'].astype(np.int16).compute(),
+        r['label'] = item['label'].astype(np.int16),
 
     return r
 
 
 class ItemRandomChip:
-    """Extract a random patch of a zarr array."""
+    """Extract a random chip of a zarr array."""
 
-    def __init__(self, patch_size, seed: int = 1337):
+    def __init__(self, chip_size, seed: int = 1337):
         self._random_state = RandomState(seed)
-        self._patch_size = patch_size
+        self._chip_size = chip_size
 
     def __call__(self, item: dict) -> dict:
-        patch = item['patch']
-        ps = self._patch_size
-        grid_size = patch.shape[-1] // ps
+        chip = item['chip']
+        ps = self._chip_size
+        grid_size = chip.shape[-1] // ps
         y, x = self._random_state.randint(grid_size, size=2)
 
         # Works for both numpy as zarr.
-        item['patch'] = patch[
+        item['chip'] = chip[
             :,
             :,
             y * ps: (y + 1) * ps,
@@ -60,11 +67,11 @@ class ItemRemoveZeroRevisits:
         self._channels = channels
 
     def __call__(self, item: dict) -> dict:
-        patch = item['patch']  # (T, C, H, W)
+        chip = item['chip']  # (T, C, H, W)
         if not self._channels:
-            self._channels = list(range(patch.shape[1]))
-        ix_nonzero = item['patch'][:, self._channels, :, :].any(axis=(2, 3)).all(axis=1)
-        item['patch'] = patch[ix_nonzero]
+            self._channels = list(range(chip.shape[1]))
+        ix_nonzero = item['chip'][:, self._channels, :, :].any(axis=(2, 3)).all(axis=1)
+        item['chip'] = chip[ix_nonzero]
         item['mask'] = item['mask'][ix_nonzero]
         item['timestamps'] = item['timestamps'][ix_nonzero]
         item['perc'] = item['perc'][ix_nonzero]
@@ -100,11 +107,11 @@ class ItemRandomRevisits:
         self._size = size
 
     def __call__(self, item: dict) -> dict:
-        patch = item['patch']
-        T = patch.shape[0]
+        chip = item['chip']
+        T = chip.shape[0]
         ix_time = self._random_state.choice(range(T), size=self._size, replace=False)
         # Assuming patch is zarr
-        item['patch'] = patch[ix_time]
+        item['chip'] = chip[ix_time]
         item['mask'] = item['mask'][ix_time]
         item['timestamps'] = item['timestamps'][ix_time]
         item['perc'] = item['perc'][ix_time]
@@ -119,31 +126,92 @@ class SouthEnglandLabelsCropNoCrop:
 
 
 class ItemBands:
-    """Extract k bands of a dask array."""
+    """Extract k bands."""
 
     def __init__(self, bands):
         self._bands = bands  # example [3,2,1]
 
     def __call__(self, item: dict) -> dict:
-        patch = item['patch']
+        chip = item['chip']
+        mask = item['mask']
         perc = item['perc']
         # Assuming patch is zarr
-        item['patch'] = patch[:, self._bands]
+        item['chip'] = chip[:, self._bands]
+        item['mask'] = mask[:, self._bands]
         item['perc'] = perc[:, self._bands]
         return item
 
 
+class ItemSelectTimeStep:
+    """Extract a single timestemp"""
+
+    def __init__(self, timestep_nb):
+        self._timestep_nb = timestep_nb
+
+    def __call__(self, item: dict) -> dict:
+        item['chip'] = item['chip'][self._timestep_nb]
+        item['mask'] = item['mask'][self._timestep_nb]
+        item['perc'] = item['perc'][self._timestep_nb]
+        return item
+
+
+class ItemResize:
+    """ resize chip and label"""
+
+    def __init__(self, target_size):
+        self._target_size = target_size
+
+    def __call__(self, item: dict) -> dict:
+        item['chip'] = resize(np.moveaxis(item['chip'], [0, 1, 2], [2, 0, 1]), self._target_size, preserve_range=True)
+        item['chip'] = np.moveaxis(item['chip'], [0, 1, 2], [2, 1, 0])
+
+        item['label'] = resize(item['label'], self._target_size, preserve_range=True)
+
+        return item
+
+
+class ItemReshapeLabel:
+    """ reshape label to have same dim as input"""
+
+    def __call__(self, item: dict) -> dict:
+        item['label'] = item['label'].reshape(1, *item['label'].shape)
+        return item
+
+
 class ItemToTensor:
-    """Converts numpy arrays in the item to tensors."""
+    """Converts numpy arrays in the item to tensors all with the same type."""
 
     def __init__(self, dtype):
         self.dtype = dtype
 
     def __call__(self, item: dict) -> dict:
-        item['patch'] = torch.as_tensor(item['patch'], dtype=self.dtype)
+        item['chip'] = torch.as_tensor(item['chip'], dtype=self.dtype)
         item['mask'] = torch.as_tensor(item['mask'], dtype=self.dtype)
         if 'label' in item.keys():
             item['label'] = torch.as_tensor(item['label'], dtype=self.dtype)
+        return item
+
+
+class ItemDropKey:
+    """ Drops a key from an item """
+
+    def __init__(self, key):
+        self.key = key
+
+    def __call__(self, item: dict) -> dict:
+        return {k: v for k, v in item.items() if k != self.key}
+
+
+class ItemNumpyToTensor:
+    """Converts numpy arrays in the item to tensors."""
+
+    def __call__(self, item: dict) -> dict:
+
+        item['chip'] = torch.as_tensor(item['chip'], dtype=torch.float32)
+        item['mask'] = torch.as_tensor(item['mask'], dtype=torch.int16)
+        item['perc'] = torch.as_tensor(item['perc'], dtype=torch.float32)
+        if 'label' in item.keys():
+            item['label'] = torch.as_tensor(item['label'], dtype=torch.float32)
         return item
 
 
@@ -152,7 +220,7 @@ class ItemNormalize:
         self.normalize = Normalize(mean=mean, std=std)
 
     def __call__(self, item: dict) -> dict:
-        item['patch'] = self.normalize(item['patch'])
+        item['chip'] = self.normalize(item['chip'])
         return item
 
 
@@ -164,15 +232,15 @@ class ItemTopNRevisits:
         self._topn = topn
 
     def __call__(self, item: dict) -> dict:
-        patch = item['patch']  # (T, C, H, W)
+        chip = item['chip']  # (T, C, H, W)
         if not self._channels:
-            self._channels = list(range(patch.shape[1]))
+            self._channels = list(range(chip.shape[1]))
         pband = item['perc'][:, self._channels, :]
         pband_avg = np.mean(pband, axis=(1, 2))
         pband_avgsorted_idx = pband_avg.argsort()
         pband_gt0_sorted_idx = pband_avgsorted_idx[pband_avg[pband_avgsorted_idx] > 0]
         pband_gt0_sorted_idx_topn = pband_gt0_sorted_idx[:self._topn]
-        item['patch'] = patch[pband_gt0_sorted_idx_topn]
+        item['chip'] = chip[pband_gt0_sorted_idx_topn]
         item['mask'] = item['mask'][pband_gt0_sorted_idx_topn]
         item['timestamps'] = item['timestamps'][pband_gt0_sorted_idx_topn]
         item['perc'] = item['perc'][pband_gt0_sorted_idx_topn]
@@ -180,8 +248,38 @@ class ItemTopNRevisits:
         return item
 
 
+class ItemTopNRevisitsNoZeros:
+    """Extract top N less saturated revisits of a dask array considering the channel bands."""
+
+    def __init__(self, topn, channels: Optional[List[int]] = None):
+        self._channels = channels
+        self._topn = topn
+
+    def __call__(self, item: dict) -> dict:
+        chip = item['chip']  # (T, C, H, W)
+        if not self._channels:
+            self._channels = list(range(chip.shape[1]))
+        pband = item['perc'][:, self._channels, :]
+        pband_avg = np.mean(pband, axis=(1, 2))
+        pband_avgsorted_idx = pband_avg.argsort()
+        pband_gt0_sorted_idx = pband_avgsorted_idx[pband_avg[pband_avgsorted_idx] > 0]
+        #pband_gt0_sorted_idx_topn = pband_gt0_sorted_idx[:self._topn]
+
+        topn_band0 = chip[pband_gt0_sorted_idx, 0, :, :]
+        percentage_zeros = np.array([np.sum(topn_band0[i, :, :] == 0)/(1000*1000) for i in range(topn_band0.shape[0])])
+        images_not_cut = percentage_zeros < 0.05
+        pband_gt0_sorted_idx_topn_nozeros = pband_gt0_sorted_idx[images_not_cut]
+
+        item['chip'] = chip[pband_gt0_sorted_idx_topn_nozeros]
+        item['mask'] = item['mask'][pband_gt0_sorted_idx_topn_nozeros]
+        item['timestamps'] = item['timestamps'][pband_gt0_sorted_idx_topn_nozeros]
+        item['perc'] = item['perc'][pband_gt0_sorted_idx_topn_nozeros]
+
+        return item
+
+
 class ItemSecoPrepared:
-    """Extract k bands of a dask array."""
+    """Prepare items for SeCo intake."""
 
     def __init__(self, mean, std):
         self.normalize = Normalize(mean=mean, std=std)
@@ -190,11 +288,11 @@ class ItemSecoPrepared:
         self.random_flip = K.RandomHorizontalFlip(p=0.3)
 
     def __call__(self, item):
-        patch = item['patch']
+        chip = item['chip']
         # Assuming patch is zarr
-        t0 = patch[0]
-        t1 = patch[1]
-        t2 = patch[2]
+        t0 = chip[0]
+        t1 = chip[1]
+        t2 = chip[2]
 
         q = t0
         k0 = augment(t1, self.color_jitter, self.grey_scale, self.random_flip)
@@ -220,3 +318,50 @@ def augment(t, cj, gs, rf):
     t_norm_rf_gs_cj = rf(t_norm_gs_cj)
     t_aug = t_norm_rf_gs_cj*t.max()
     return t_aug[0]
+
+
+class ItemSecoPrepared_norm:
+    augment = transforms.Compose([
+        transforms.RandomApply(
+            [
+                transforms.ColorJitter(0.4, 0.4, 0.4, 0.1),  # not strengthened
+            ], p=0.8,
+        ),
+        transforms.RandomGrayscale(p=0.2),
+        transforms.RandomApply([GaussianBlur([.1, 2.])], p=0.5),
+        transforms.RandomHorizontalFlip(),
+    ])
+    preprocess = transforms.Compose([
+        # transforms.RandomResizedCrop(224, scale=(0.2, 1.)),
+        transforms.ToTensor(),
+        imagenet_normalization(),
+    ])
+
+    def __call__(self, item):
+        chip = item['chip']
+        # Assuming patch is zarr
+        t0 = chip[0]
+        t1 = chip[1]
+        t2 = chip[2]
+        t0_im = normalize_to_255(t0)
+        t1_im = normalize_to_255(t1)
+        t2_im = normalize_to_255(t2)
+
+        q = t0_im
+        k0 = self.augment(t1_im)
+        k1 = t2_im
+        k2 = self.augment(t0_im)
+
+        q = self.preprocess(q)
+        k0 = self.preprocess(k0)
+        k1 = self.preprocess(k1)
+        k2 = self.preprocess(k2)
+
+        return q, [k0, k1, k2]
+
+
+def normalize_to_255(chip):
+    img = chip/2000
+    img = np.clip(img * 255.0, 0, 255).astype(np.uint8).transpose(1, 2, 0)
+    img_pil = Image.fromarray(img)
+    return img_pil

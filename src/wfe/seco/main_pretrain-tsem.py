@@ -46,14 +46,14 @@ if __name__ == '__main__':
 
     datamodule = SentinelTimeSeriesDatamodule(
         data_dir=args.data_dir,
-        batch_size=8,  # args.batch_size,
+        batch_size=32,  # args.batch_size,
         num_workers=16,  # args.num_workers,
     )
 
     model = MocoV2(**vars(args), emb_spaces=3)
 
-    print ("XX", args.debug)
-    
+    print('XX', args.debug)
+
     if args.debug:
         logger = None
         checkpoint_callback = None
@@ -62,11 +62,11 @@ if __name__ == '__main__':
             save_dir=os.path.join(os.getcwd(), 'logs', 'pretrain'),
             #  name=get_experiment_name(args),
         )
-        checkpoint_callback = ModelCheckpoint(dirpath = "./checkpoints", filename='{epoch}')
+        checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints', filename='{epoch}')
     scheduler = MocoLRScheduler(initial_lr=args.learning_rate, schedule=args.schedule, max_epochs=args.max_epochs)
-    
-    print("XX dirpath", checkpoint_callback.dirpath)
-    
+
+    # print('XX dirpath', checkpoint_callback.dirpath)
+
     # online_evaluator = SSLOnlineEvaluator(
     #    data_dir=args.online_data_dir,
     #    z_dim=model.mlp_dim,
