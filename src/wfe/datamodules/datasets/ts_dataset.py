@@ -79,7 +79,7 @@ class SentinelTimeSeriesDataset(Dataset):
         timestamps = self.timestamps_dict[tile]
 
         sample = {
-            'chip': da.from_zarr(patch).compute().astype(np.int32),  # dask
+            'chip': da.from_zarr(patch),  # dask
             'perc': percentile[:],
             'mask': mask[:],  # numpy
             'timestamps': timestamps,  # numpy
