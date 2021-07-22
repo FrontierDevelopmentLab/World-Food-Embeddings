@@ -15,12 +15,12 @@ def item_to_int16(item):
         'mask': item['mask'],
         'timestamps': item['timestamps'],
     }
-    
+
     if 'label' in item.keys():
         r['label'] = item['label'].astype(np.int16).compute(),
 
     return r
-        
+
 
 class ItemRandomChip:
     """Extract a random patch of a zarr array."""
@@ -42,13 +42,12 @@ class ItemRandomChip:
             y * ps: (y + 1) * ps,
             x * ps: (x + 1) * ps,
         ]
-        
+
         if 'label' in item.keys():
             item['label'] = item['label'][
                 y * ps: (y + 1) * ps,
                 x * ps: (x + 1) * ps
             ]
-        
 
         return item
 
@@ -65,6 +64,26 @@ class ItemRemoveZeroRevisits:
         if not self._channels:
             self._channels = list(range(patch.shape[1]))
         ix_nonzero = item['patch'][:, self._channels, :, :].any(axis=(2, 3)).all(axis=1)
+        item['patch'] = patch[ix_nonzero]
+        item['mask'] = item['mask'][ix_nonzero]
+        item['timestamps'] = item['timestamps'][ix_nonzero]
+        item['perc'] = item['perc'][ix_nonzero]
+
+        return item
+
+
+class ItemRemoveEmptyRevisits:
+    """Removes zero revistis from a numpy array."""
+
+    def __init__(self, channels: Optional[List[int]] = None):
+        self._channels = channels
+
+    def __call__(self, item: dict) -> dict:
+        patch = item['patch']  # (T, C, H, W)
+        if not self._channels:
+            self._channels = list(range(patch.shape[1]))
+
+        ix_nonzero = item['perc'].any(axis=-1).all(axis=1)
         item['patch'] = patch[ix_nonzero]
         item['mask'] = item['mask'][ix_nonzero]
         item['timestamps'] = item['timestamps'][ix_nonzero]
@@ -91,13 +110,14 @@ class ItemRandomRevisits:
         item['perc'] = item['perc'][ix_time]
         return item
 
+
 class SouthEnglandLabelsCropNoCrop:
-    
+
     def __call__(self, item: dict) -> dict:
-        item['label'] = (item['label']<70)*1 # as int [0,1]        
+        item['label'] = (item['label'] < 70)*1  # as int [0,1]
         return item
-        
-        
+
+
 class ItemBands:
     """Extract k bands of a dask array."""
 
