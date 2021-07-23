@@ -1,5 +1,6 @@
 from typing import Callable
 from typing import Optional
+from typing import List
 
 import dask.array as da
 import gcsfs
@@ -128,6 +129,7 @@ class SentinelTimeSeriesCSVDatasetLabels(Dataset):
         labels_base_path: str,
         transform: Optional[Callable] = None,
         token: Optional[str] = None,
+        tile_names: List[str] = None
     ):
 
         super().__init__()
@@ -135,6 +137,12 @@ class SentinelTimeSeriesCSVDatasetLabels(Dataset):
         self._chip_size = chip_size
 
         df = pd.read_csv(self._csv_file)
+        
+        if tile_names is not None:
+            df['tile_name'] = [i.split("/")[-3] for i in df["path"].values]
+            df = df[df.tile_name.isin(tile_names)]        
+        
+        
         self._path_and_chips = df.values
 
         self._gcs = gcsfs.GCSFileSystem(token=token)
@@ -174,15 +182,15 @@ class SentinelTimeSeriesCSVDatasetLabels(Dataset):
         ]
 
         return {
-            'label': label.compute().astype(np.int32),
-            'chip': chip.compute().astype(np.int32),
-            'mask': mask.compute().astype(np.int32),
+            'label': label.compute().astype(np.int16),
+            'chip': chip.compute().astype(np.int16),
+            'mask': mask.compute().astype(np.int16),
             'perc': perc.compute().astype(np.float32),
             'timestamps': convert_timestamps_to_dates(timestamps.compute()),
         }
 
     def __getitem__(self, index: int):
-        path, chip_start = self._path_and_chips[index]
+        path, chip_start, _ = self._path_and_chips[index]
 
         sample = self.read_chip(path, eval(chip_start))
 

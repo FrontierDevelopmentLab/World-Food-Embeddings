@@ -165,8 +165,9 @@ class ItemResize:
         self._target_size = target_size
 
     def __call__(self, item: dict) -> dict:
-        item['chip'] = resize(np.moveaxis(item['chip'], [0, 1, 2], [2, 0, 1]), self._target_size, preserve_range=True)
-        item['chip'] = np.moveaxis(item['chip'], [0, 1, 2], [2, 1, 0])
+                
+        item['chip'] = np.r_[[resize(i, self._target_size, preserve_range=True) for i in item['chip'].transpose(0,2,3,1)]]
+        item['chip'] = item['chip'].transpose(0,3,1,2)
 
         item['label'] = resize(item['label'], self._target_size, preserve_range=True)
 
@@ -266,21 +267,20 @@ class ItemTopNRevisitsNoZeros:
         pband_avg = np.mean(pband, axis=(1, 2))
         pband_avgsorted_idx = pband_avg.argsort()
         pband_gt0_sorted_idx = pband_avgsorted_idx[pband_avg[pband_avgsorted_idx] > 0]
-        #pband_gt0_sorted_idx_topn = pband_gt0_sorted_idx[:self._topn]
+        pband_gt0_sorted_idx_topn = pband_gt0_sorted_idx[:self._topn]
 
         topn_band0 = chip[pband_gt0_sorted_idx, 0, :, :]
         percentage_zeros = np.array([np.sum(topn_band0[i, :, :] == 0)/(1000*1000) for i in range(topn_band0.shape[0])])
         images_not_cut = percentage_zeros < 0.05
         pband_gt0_sorted_idx_topn_nozeros = pband_gt0_sorted_idx[images_not_cut]
 
-        item['chip'] = chip[pband_gt0_sorted_idx_topn_nozeros]
-        item['mask'] = item['mask'][pband_gt0_sorted_idx_topn_nozeros]
-        item['timestamps'] = item['timestamps'][pband_gt0_sorted_idx_topn_nozeros]
-        item['perc'] = item['perc'][pband_gt0_sorted_idx_topn_nozeros]
-
+        item['chip'] = chip[pband_gt0_sorted_idx_topn_nozeros][:self._topn]
+        item['mask'] = item['mask'][pband_gt0_sorted_idx_topn_nozeros][:self._topn]
+        item['timestamps'] = item['timestamps'][pband_gt0_sorted_idx_topn_nozeros][:self._topn]
+        item['perc'] = item['perc'][pband_gt0_sorted_idx_topn_nozeros][:self._topn]
         return item
 
-
+    
 class ItemSecoPrepared:
     """Prepare items for SeCo intake."""
 
@@ -292,6 +292,7 @@ class ItemSecoPrepared:
 
     def __call__(self, item):
         chip = item['chip']
+
         # Assuming patch is zarr
         t0 = chip[0]
         t1 = chip[1]
@@ -322,7 +323,27 @@ def augment(t, cj, gs, rf):
     t_aug = t_norm_rf_gs_cj*t.max()
     return t_aug[0]
 
+class ItemNormalizeAndPrepareForSegmentation:
 
+    preprocess = transforms.Compose([
+        # transforms.RandomResizedCrop(224, scale=(0.2, 1.)),
+        imagenet_normalization(),
+    ])    
+
+    imagenet_normalization = imagenet_normalization()
+    
+    def __call__(self, item):
+                
+        img = item['chip']/10000
+        img = rescale_intensity(img)
+        #img = np.clip(img * 255.0, 0, 255).astype(np.float32)
+        img = img.astype(np.float32)
+        item['chip'] = self.imagenet_normalization(torch.from_numpy(img))
+        item['label'] = item['label'].astype(np.float32)
+        item['label'] = item['label'].reshape(1, *item['label'].shape)
+        return item
+        
+        
 class ItemSecoPrepared_norm:
     augment = transforms.Compose([
         transforms.RandomApply(
@@ -346,6 +367,7 @@ class ItemSecoPrepared_norm:
         t0 = chip[0]
         t1 = chip[1]
         t2 = chip[2]
+        
         t0_im = normalize_to_255(t0)
         t1_im = normalize_to_255(t1)
         t2_im = normalize_to_255(t2)
@@ -367,6 +389,7 @@ def normalize_to_255(chip):
 
     img = chip/10000
     img = rescale_intensity(img)
-    img = np.clip(img * 255.0, 0, 255).astype(np.uint8).transpose(1, 2, 0)
+    img = np.clip(img * 255.0, 0, 255).astype(np.uint8)
+    img = img.transpose(1, 2, 0)
     img_pil = Image.fromarray(img)
     return img_pil
