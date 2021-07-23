@@ -35,7 +35,7 @@ class SentinelDataModuleWithLabels(LightningDataModule):
             wfetransforms.SouthEnglandLabelsCropNoCrop(),
             wfetransforms.ComputeDaskToNumpy(np.int16),
             wfetransforms.ItemResize((128, 128)),
-            wfetransforms.ItemTopNRevisitsNoZeros(7, channels=[0, 1, 2]),
+            wfetransforms.ItemTopNRevisitsNoZeros(1, channels=[0, 1, 2]),
             wfetransforms.ItemDropKey(key='timestamps'),
             wfetransforms.ItemNormalizeAndPrepareForSegmentation(),
             wfetransforms.ItemSelectTimeStep(0),

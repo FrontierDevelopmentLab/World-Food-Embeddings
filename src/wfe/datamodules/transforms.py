@@ -332,22 +332,24 @@ def augment(t, cj, gs, rf):
 
 class ItemNormalizeAndPrepareForSegmentation:
 
-    preprocess = transforms.Compose(
-        [
-            # transforms.RandomResizedCrop(224, scale=(0.2, 1.)),
-            imagenet_normalization(),
-        ],
-    )
-
-    imagenet_normalization = imagenet_normalization()
+    def __init__(self):
+        self.imagenet_normalization = imagenet_normalization()
+        self.preprocess = transforms.Compose(
+            [
+                transforms.ToTensor(),
+                imagenet_normalization(),
+            ],
+        )
 
     def __call__(self, item):
 
         img = item['chip'] / 10000
         img = rescale_intensity(img)
-        # img = np.clip(img * 255.0, 0, 255).astype(np.float32)
-        img = img.astype(np.float32)
-        item['chip'] = self.imagenet_normalization(torch.from_numpy(img))
+        img = np.clip(img * 255.0, 0, 255).astype(np.uint8)
+        img = img.squeeze().transpose(1, 2, 0)
+        img_pil = Image.fromarray(img)
+        item['chip'] = self.preprocess(img_pil)
+        item['chip'] = item['chip'].reshape(1, *item['chip'].shape)
         item['label'] = item['label'].astype(np.float32)
         item['label'] = item['label'].reshape(1, *item['label'].shape)
         return item
