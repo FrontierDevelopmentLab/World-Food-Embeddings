@@ -12,22 +12,20 @@ from skimage.exposure import rescale_intensity
 from skimage.transform import resize
 from torchvision import transforms
 from torchvision.transforms import Normalize
+
 #
 #
 
 
-def item_to_int16(item):
-    r = {
-        'chip': item['chip'].compute().astype(np.int16),
-        'perc': item['perc'],
-        'mask': item['mask'],
-        'timestamps': item['timestamps'],
-    }
+class ComputeDaskToNumpy:
+    def __init__(self, dtype: np.dtype):
+        self._dtype = dtype
 
-    if 'label' in item.keys():
-        r['label'] = item['label'].astype(np.int16),
+    def __call__(self, item: dict):
+        item['chip'] = item['chip'].compute().astype(self._dtype)
+        item['mask'] = item['mask'].compute().astype(self._dtype)
 
-    return r
+        return item
 
 
 class ItemRandomChip:
@@ -54,10 +52,7 @@ class ItemRandomChip:
         ]
 
         if 'label' in item.keys():
-            item['label'] = item['label'][
-                y * ps: (y + 1) * ps,
-                x * ps: (x + 1) * ps
-            ]
+            item['label'] = item['label'][y * ps: (y + 1) * ps, x * ps: (x + 1) * ps]
 
         return item
 
@@ -122,9 +117,8 @@ class ItemRandomRevisits:
 
 
 class SouthEnglandLabelsCropNoCrop:
-
     def __call__(self, item: dict) -> dict:
-        item['label'] = (item['label'] < 70)*1  # as int [0,1]
+        item['label'] = (item['label'] < 70) * 1  # as int [0,1]
         return item
 
 
@@ -159,15 +153,20 @@ class ItemSelectTimeStep:
 
 
 class ItemResize:
-    """ resize chip and label"""
+    """resize chip and label"""
 
     def __init__(self, target_size):
         self._target_size = target_size
 
     def __call__(self, item: dict) -> dict:
-                
-        item['chip'] = np.r_[[resize(i, self._target_size, preserve_range=True) for i in item['chip'].transpose(0,2,3,1)]]
-        item['chip'] = item['chip'].transpose(0,3,1,2)
+
+        item['chip'] = np.r_[
+            [
+                resize(i, self._target_size, preserve_range=True)
+                for i in item['chip'].transpose(0, 2, 3, 1)
+            ]
+        ]
+        item['chip'] = item['chip'].transpose(0, 3, 1, 2)
 
         item['label'] = resize(item['label'], self._target_size, preserve_range=True)
 
@@ -175,7 +174,7 @@ class ItemResize:
 
 
 class ItemReshapeLabel:
-    """ reshape label to have same dim as input"""
+    """reshape label to have same dim as input"""
 
     def __call__(self, item: dict) -> dict:
         item['label'] = item['label'].reshape(1, *item['label'].shape)
@@ -197,7 +196,7 @@ class ItemToTensor:
 
 
 class ItemDropKey:
-    """ Drops a key from an item """
+    """Drops a key from an item"""
 
     def __init__(self, key):
         self.key = key
@@ -243,7 +242,7 @@ class ItemTopNRevisits:
         pband_avg = np.mean(pband, axis=(1, 2))
         pband_avgsorted_idx = pband_avg.argsort()
         pband_gt0_sorted_idx = pband_avgsorted_idx[pband_avg[pband_avgsorted_idx] > 0]
-        pband_gt0_sorted_idx_topn = pband_gt0_sorted_idx[:self._topn]
+        pband_gt0_sorted_idx_topn = pband_gt0_sorted_idx[: self._topn]
         item['chip'] = chip[pband_gt0_sorted_idx_topn]
         item['mask'] = item['mask'][pband_gt0_sorted_idx_topn]
         item['timestamps'] = item['timestamps'][pband_gt0_sorted_idx_topn]
@@ -267,20 +266,27 @@ class ItemTopNRevisitsNoZeros:
         pband_avg = np.mean(pband, axis=(1, 2))
         pband_avgsorted_idx = pband_avg.argsort()
         pband_gt0_sorted_idx = pband_avgsorted_idx[pband_avg[pband_avgsorted_idx] > 0]
-        pband_gt0_sorted_idx_topn = pband_gt0_sorted_idx[:self._topn]
+        # pband_gt0_sorted_idx_topn = pband_gt0_sorted_idx[: self._topn] TODO: assigned but not used
 
         topn_band0 = chip[pband_gt0_sorted_idx, 0, :, :]
-        percentage_zeros = np.array([np.sum(topn_band0[i, :, :] == 0)/(1000*1000) for i in range(topn_band0.shape[0])])
+        percentage_zeros = np.array(
+            [
+                np.sum(topn_band0[i, :, :] == 0) / (1000 * 1000)
+                for i in range(topn_band0.shape[0])
+            ],
+        )
         images_not_cut = percentage_zeros < 0.05
         pband_gt0_sorted_idx_topn_nozeros = pband_gt0_sorted_idx[images_not_cut]
 
-        item['chip'] = chip[pband_gt0_sorted_idx_topn_nozeros][:self._topn]
-        item['mask'] = item['mask'][pband_gt0_sorted_idx_topn_nozeros][:self._topn]
-        item['timestamps'] = item['timestamps'][pband_gt0_sorted_idx_topn_nozeros][:self._topn]
-        item['perc'] = item['perc'][pband_gt0_sorted_idx_topn_nozeros][:self._topn]
+        item['chip'] = chip[pband_gt0_sorted_idx_topn_nozeros][: self._topn]
+        item['mask'] = item['mask'][pband_gt0_sorted_idx_topn_nozeros][: self._topn]
+        item['timestamps'] = item['timestamps'][pband_gt0_sorted_idx_topn_nozeros][
+            : self._topn
+        ]
+        item['perc'] = item['perc'][pband_gt0_sorted_idx_topn_nozeros][: self._topn]
         return item
 
-    
+
 class ItemSecoPrepared:
     """Prepare items for SeCo intake."""
 
@@ -316,50 +322,58 @@ def augment(t, cj, gs, rf):
     # transforms.RandomGrayscale(p=0.2),
     # transforms.RandomApply([GaussianBlur([.1, 2.])], p=0.5),
     # transforms.RandomHorizontalFlip(),
-    t_norm = t/t.max()
+    t_norm = t / t.max()
     t_norm_cj = cj(t_norm)
     t_norm_gs_cj = gs(t_norm_cj)
     t_norm_rf_gs_cj = rf(t_norm_gs_cj)
-    t_aug = t_norm_rf_gs_cj*t.max()
+    t_aug = t_norm_rf_gs_cj * t.max()
     return t_aug[0]
+
 
 class ItemNormalizeAndPrepareForSegmentation:
 
-    preprocess = transforms.Compose([
-        # transforms.RandomResizedCrop(224, scale=(0.2, 1.)),
-        imagenet_normalization(),
-    ])    
+    preprocess = transforms.Compose(
+        [
+            # transforms.RandomResizedCrop(224, scale=(0.2, 1.)),
+            imagenet_normalization(),
+        ],
+    )
 
     imagenet_normalization = imagenet_normalization()
-    
+
     def __call__(self, item):
-                
-        img = item['chip']/10000
+
+        img = item['chip'] / 10000
         img = rescale_intensity(img)
-        #img = np.clip(img * 255.0, 0, 255).astype(np.float32)
+        # img = np.clip(img * 255.0, 0, 255).astype(np.float32)
         img = img.astype(np.float32)
         item['chip'] = self.imagenet_normalization(torch.from_numpy(img))
         item['label'] = item['label'].astype(np.float32)
         item['label'] = item['label'].reshape(1, *item['label'].shape)
         return item
-        
-        
+
+
 class ItemSecoPrepared_norm:
-    augment = transforms.Compose([
-        transforms.RandomApply(
-            [
-                transforms.ColorJitter(0.4, 0.4, 0.4, 0.1),  # not strengthened
-            ], p=0.8,
-        ),
-        transforms.RandomGrayscale(p=0.2),
-        transforms.RandomApply([GaussianBlur([.1, 2.])], p=0.5),
-        transforms.RandomHorizontalFlip(),
-    ])
-    preprocess = transforms.Compose([
-        # transforms.RandomResizedCrop(224, scale=(0.2, 1.)),
-        transforms.ToTensor(),
-        imagenet_normalization(),
-    ])
+    augment = transforms.Compose(
+        [
+            transforms.RandomApply(
+                [
+                    transforms.ColorJitter(0.4, 0.4, 0.4, 0.1),  # not strengthened
+                ],
+                p=0.8,
+            ),
+            transforms.RandomGrayscale(p=0.2),
+            transforms.RandomApply([GaussianBlur([0.1, 2.0])], p=0.5),
+            transforms.RandomHorizontalFlip(),
+        ],
+    )
+    preprocess = transforms.Compose(
+        [
+            # transforms.RandomResizedCrop(224, scale=(0.2, 1.)),
+            transforms.ToTensor(),
+            imagenet_normalization(),
+        ],
+    )
 
     def __call__(self, item):
         chip = item['chip']
@@ -367,7 +381,7 @@ class ItemSecoPrepared_norm:
         t0 = chip[0]
         t1 = chip[1]
         t2 = chip[2]
-        
+
         t0_im = normalize_to_255(t0)
         t1_im = normalize_to_255(t1)
         t2_im = normalize_to_255(t2)
@@ -387,7 +401,7 @@ class ItemSecoPrepared_norm:
 
 def normalize_to_255(chip):
 
-    img = chip/10000
+    img = chip / 10000
     img = rescale_intensity(img)
     img = np.clip(img * 255.0, 0, 255).astype(np.uint8)
     img = img.transpose(1, 2, 0)
