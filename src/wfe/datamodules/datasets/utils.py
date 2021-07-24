@@ -4,6 +4,7 @@ from itertools import chain
 from itertools import compress
 from typing import Any
 from typing import Dict
+from typing import Generator
 from typing import List
 from typing import Optional
 from typing import Tuple
@@ -76,8 +77,8 @@ async def look_for_files_in_paths(fs, paths, file_extensions=['.zarray', '.zgrou
 
 
 def inorder_ls(
-    fs: Any, path: str, exclude: Optional[List] = [], maxdepth: Optional[int] = 0, detail: bool = False,
-) -> List:
+    fs: Any, path: str, exclude: List = [], maxdepth: int = 0, detail: bool = False,
+) -> Generator:
     """Traverse in order all files in path using ls.
 
     Args:
@@ -113,15 +114,6 @@ def get_files_in_path(fs, path, include=[], maxdepth=0):
     )
 
 
-def get_zarr_files_in_path(
-    fs,
-    path,
-    include_arrays=['/data', '/mask', '/percentiles_0to100_5incr', '/timestamps'],
-    maxdepth=3,
-):
-    files_gen = chain.from_iterable(inorder_ls(fs, path, maxdepth))
-
-
 def load_meta_json(gcs, key):
     with gcs.open(key, 'rb') as f:
         return json_loads(f.read())
@@ -155,38 +147,6 @@ async def ls_consolidate_metadata(gcs, async_gcs, path, exclude, maxdepth=4):
     }
     print('Saving to bucket zmetadata file')
     with gcs.open(f'{path}/.zmetadata', 'wb') as f:
-        f.write(json_dumps(out))
-
-
-def listdir_consolidate_metadata(gcs, gcs_root_path):
-    """Function to consolidate zarr dataset metadata using listdir.
-    It is implemented to be faster than zarr implementation when network
-    is slow
-
-    Args:
-        gcs ([type]): a gcsFileSystem session.
-                      Ex: gcsfs.GCSFileSystem(token="../../google_auth.json")
-        gcs_root_path ([type]): path in gcp bucket.
-                      Ex: bucket/dataset/"
-    """
-    print(f"Create group if it doesn't exist for {gcs_root_path}")
-    zarr.open(
-        GCSMap(gcs_root_path, gcs=gcs),
-    )
-    print('Getting dirs...')
-    all_dirs = list_all_dirs(gcs, gcs_root_path)
-
-    print('Loading dirs and arrays metadata jsons...')
-
-    out = {
-        'zarr_consolidated_format': 1,
-        'metadata': {
-            remove_root_from_key(key, gcs_root_path): load_meta_json(gcs, key)
-            for key in all_dirs
-        },
-    }
-    print('Saving to bucket zmetadata file')
-    with gcs.open(f'{gcs_root_path}/.zmetadata', 'wb') as f:
         f.write(json_dumps(out))
 
 
