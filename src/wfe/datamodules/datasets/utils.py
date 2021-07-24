@@ -1,4 +1,8 @@
+import asyncio
 from datetime import datetime
+from itertools import chain
+from itertools import compress
+from typing import Any
 from typing import Dict
 from typing import List
 from typing import Optional
@@ -15,14 +19,14 @@ from zarr.meta import json_dumps
 from zarr.meta import json_loads
 
 
-def open_zarr_group(root_dir: str, token: Optional[str] = None):
+def open_zarr_group(root_dir: str, token: Optional[str] = None, mode: str = 'r+'):
     if 'gcs://' in root_dir:
         # Need to change spawn method in order to work with torch
         torch.multiprocessing.set_start_method('spawn', force=True)
         gcs = gcsfs.GCSFileSystem(token=token)
-        zarr_group = zarr.open_consolidated(GCSMap(root_dir, gcs=gcs))
+        zarr_group = zarr.open_consolidated(GCSMap(root_dir, gcs=gcs), mode=mode)
     else:
-        zarr_group = zarr.open_consolidated(root_dir)
+        zarr_group = zarr.open_consolidated(root_dir, mode=mode)
 
     return zarr_group
 
@@ -47,34 +51,75 @@ def is_zarr_key(key):
 
 def is_array(key):
     return (
-        key.endswith('data') or
-        key.endswith('mask') or
-        key.endswith('percentiles_0to100_5incr') or
-        key.endswith('timestamps')
+        key.endswith('data')
+        or key.endswith('mask')
+        or key.endswith('percentiles_0to100_5incr')
+        or key.endswith('timestamps')
     )
 
 
-def list_all_dirs(gcs, gsc_root_dir):
-    res = []
-    # Tile level
-    dirs = gcs.listdir(gsc_root_dir, detail=False)
-    res.extend([key for key in dirs if is_zarr_key(key)])
-    for d in dirs:  # patch level
-        if is_zarr_key(d):
-            res.append(d)
-        patch_dirs = gcs.listdir(d, detail=False)
-        for p_d in patch_dirs:  # data level
-            if is_zarr_key(p_d):
-                res.append(p_d)
-            data_dirs = gcs.listdir(p_d, detail=False)
-            for d_d in data_dirs:
-                if is_zarr_key(d_d):
-                    res.append(d_d)
-                if is_array(d_d):
-                    d_d += '/.zarray'
-                    res.append(d_d)
+async def path_exists(fs, paths):
+    out = await asyncio.gather(
+        *(fs._exists(path) for path in paths),
+    )  # fetches data concurrently
+    return list(compress(paths, out))
 
+
+async def look_for_files_in_paths(fs, paths, file_extensions=['.zarray', '.zgroup', '.zattrs']):
+    res = []
+    extended_paths = []
+    for p in paths:
+        extended_p = map(lambda ext: f'{p}/{ext}', file_extensions)
+        extended_paths.extend(extended_p)
+    res = await path_exists(fs, extended_paths)
     return res
+
+
+def inorder_ls(
+    fs: Any, path: str, exclude: Optional[List] = [], maxdepth: Optional[int] = 0, detail: bool = False,
+) -> List:
+    """Traverse in order all files in path using ls.
+
+    Args:
+        fs (Any): A file system object that supports ls and isdir methods
+        path (str): the gcs:// path in bucket
+        maxdepth (int, optional): Max recursive depth. Defaults to 0.
+
+    Yields:
+        [List]: List of paths in current depth.
+    """
+    depth = maxdepth
+    exclude_dir = any([path.endswith(item) for item in exclude])
+    if not exclude_dir and fs.isdir(path) and depth > 0:
+        depth -= 1
+        path_dirs = fs.ls(path, detail=detail)
+        yield path_dirs
+        yield list(
+            chain.from_iterable(
+                elems
+                for p in path_dirs
+                for elems in inorder_ls(fs, p, exclude, depth)
+                if fs.isdir(p)
+            ),
+        )
+    else:
+        yield []
+
+
+def get_files_in_path(fs, path, include=[], maxdepth=0):
+    files_gen = chain.from_iterable(inorder_ls(fs, path, maxdepth))
+    return list(
+        filter(lambda x: any([x.endswith(item) for item in include]), files_gen),
+    )
+
+
+def get_zarr_files_in_path(
+    fs,
+    path,
+    include_arrays=['/data', '/mask', '/percentiles_0to100_5incr', '/timestamps'],
+    maxdepth=3,
+):
+    files_gen = chain.from_iterable(inorder_ls(fs, path, maxdepth))
 
 
 def load_meta_json(gcs, key):
@@ -85,6 +130,32 @@ def load_meta_json(gcs, key):
 def remove_root_from_key(key, root):
     root = root.replace('gcs://', '')
     return key.replace(root + '/', '')  # remove / first char
+
+
+async def ls_consolidate_metadata(gcs, async_gcs, path, exclude, maxdepth=4):
+    print(f"Create group if it doesn't exist for {path}")
+    zarr.open(
+        GCSMap(path, gcs=gcs),
+    )
+    print(f'Getting dirs excluding recursion on {exclude}')
+    gen = inorder_ls(
+        gcs, path,
+        exclude=exclude, maxdepth=maxdepth, detail=False,
+    )
+    gen = chain.from_iterable(chain([[path]], gen))
+
+    zarr_files = await look_for_files_in_paths(async_gcs, gen, file_extensions=['.zarray', '.zgroup', '.zattrs'])
+    print('Loading dirs and arrays metadata jsons...')
+    out = {
+        'zarr_consolidated_format': 1,
+        'metadata': {
+            remove_root_from_key(key, path): load_meta_json(gcs, key)
+            for key in zarr_files
+        },
+    }
+    print('Saving to bucket zmetadata file')
+    with gcs.open(f'{path}/.zmetadata', 'wb') as f:
+        f.write(json_dumps(out))
 
 
 def listdir_consolidate_metadata(gcs, gcs_root_path):
@@ -110,7 +181,8 @@ def listdir_consolidate_metadata(gcs, gcs_root_path):
     out = {
         'zarr_consolidated_format': 1,
         'metadata': {
-            remove_root_from_key(key, gcs_root_path): load_meta_json(gcs, key) for key in all_dirs
+            remove_root_from_key(key, gcs_root_path): load_meta_json(gcs, key)
+            for key in all_dirs
         },
     }
     print('Saving to bucket zmetadata file')
