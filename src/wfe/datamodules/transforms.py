@@ -307,6 +307,42 @@ class ItemTopNRevisitsNoZeros:
         return item
 
 
+class ItemBestRevisitsPerMonth:
+    """Get the best images per month for a dask array considering the channel bands."""
+
+    def __init__(self, channels: Optional[List[int]] = None):
+        self._channels = channels
+
+    def __call__(self, item: dict) -> dict:
+        timestamps = item['timestamps']
+        best_images_per_month = []
+        for i in range(1, 6):   # get the best images for each month
+            chip = item['chip']
+            time_stamps_jan = obtain_time_stamps_in_month(timestamps, i)
+            pband = item['perc'][time_stamps_jan][:, self._channels]
+            pband_avg = np.mean(pband, axis=(1, 2))
+            pband_avgsorted_idx = pband_avg.argsort()
+            pband_gt0_sorted_idx = pband_avgsorted_idx[pband_avg[pband_avgsorted_idx] > 0]
+            topn_band0 = chip[pband_gt0_sorted_idx, 0, :, :]
+            percentage_zeros = np.array(
+                [
+                    np.sum(topn_band0[i, :, :] == 0) / (1000 * 1000)
+                    for i in range(topn_band0.shape[0])
+                ],
+            )
+            images_not_cut = percentage_zeros < 0.05
+            pband_gt0_sorted_idx_topn_nozeros = pband_gt0_sorted_idx[images_not_cut]
+            indexes_ts_jan = np.where(time_stamps_jan)[0]
+            best_image_month = indexes_ts_jan[pband_gt0_sorted_idx_topn_nozeros][0]
+            best_images_per_month.append(best_image_month)
+
+        item['chip'] = item['chip'][best_images_per_month]
+        item['mask'] = item['mask'][best_images_per_month]
+        item['timestamps'] = item['timestamps'][best_images_per_month]
+        item['perc'] = item['perc'][best_images_per_month]
+        return item
+
+
 class ItemSecoPrepared:
     """Prepare items for SeCo intake."""
 
@@ -357,7 +393,7 @@ class Item0to255NormalizeAndPrepareForSegmentation:
         img = rescale_intensity(img)
         img = np.clip(img * 255.0, 0, 255).astype(np.float32)
         item['chip'] = img
-        item['chip'] = item['chip'].reshape(1, *item['chip'].shape)[:,0,:,:]
+        item['chip'] = item['chip'].reshape(1, *item['chip'].shape)[:, 0, :, :]
         item['label'] = item['label'].astype(np.int32)
         item['label'] = item['label'].reshape(1, *item['label'].shape)
         return item
@@ -450,3 +486,13 @@ def normalize_to_255(chip):
     img = img.transpose(1, 2, 0)
     img_pil = Image.fromarray(img)
     return img_pil
+
+
+def obtain_time_stamps_in_month(timestamps, i):
+    start_date = '2021-0' + str(i) + '-01'
+    end_date = '2021-0' + str(i+1) + '-01'
+    month_i_index_s = start_date < timestamps
+    month_i_index_e = timestamps < end_date
+    month_i_index = month_i_index_s * month_i_index_e
+    month_i_timestamps = month_i_index
+    return month_i_timestamps
