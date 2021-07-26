@@ -478,6 +478,18 @@ class ItemSecoPrepared_norm:
         return q, [k0, k1, k2]
 
 
+class TimeSeriesTransform1:
+
+    def __call__(self, item):
+        chip = item['chip']
+
+        q = chip.permute(1, 0, 2, 3)
+
+        k = q
+
+        return q, k
+
+
 def normalize_to_255(chip):
 
     img = chip / 10000
