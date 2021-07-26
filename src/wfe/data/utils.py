@@ -19,6 +19,8 @@ from typing import Optional
 from typing import Tuple
 from typing import Union
 
+from datetime import datetime
+
 import geopandas as gpd
 import numpy as np
 import pyproj
@@ -54,6 +56,70 @@ class mParallel(Parallel):
             sys.stdout.write('\r ' + fmsg)
             sys.stdout.flush()
 
+
+class LRUCache: 
+    """
+    Least Recently Used (set or get) Cache    
+    
+    keeps a keyd list of objects up to a maximum capacity
+    removing the oldest used ones when reached max capacity
+    """
+
+    def __init__(self, max_capacity=1000):
+
+        self.last_access = {}     # key: timestamp
+        self.last_access_inv = {} # timestamp: key
+        self.data = {}            # key: object
+        
+        self.max_capacity = max_capacity
+
+    def __len__(self):
+        return len(self.data)
+        
+    def __getitem__(self, key):
+        
+        if key in self.data.keys():
+            # remove last access
+            t = self.last_access[key]
+            del(self.last_access_inv[t])
+            del(self.last_access[key])
+        
+            # register access time
+            t = datetime.now()
+            self.last_access[key] = t
+            self.last_access_inv[t] = key
+            
+            # get object
+            return self.data[key]
+        
+        else:
+            return None
+        
+    def __setitem__(self, key, obj):
+        
+        if len(self.data)>=self.max_capacity-1 and not key in self.data.keys():
+            # remove oldest if necessary
+            for i in range(len(self.data)-self.max_capacity+1):
+                last_date = np.min(list(self.last_access_inv.keys()))
+                last_key = self.last_access_inv[last_date]
+                del(self.data[last_key])
+                del(self.last_access[last_key])
+                del(self.last_access_inv[last_date])
+        
+        
+        t = datetime.now()
+        
+        # remove last access for this object
+        if key in self.data.keys():
+            tx = self.last_access[key]
+            del(self.last_access_inv[tx])
+            del(self.last_access[key])
+
+        # store object and access time
+        self.data[key] = obj
+        self.last_access[key] = t
+        self.last_access_inv[t] = key
+        
 
 def get_pixel_xy_coordinate(
     utm_zone: str,

@@ -2,13 +2,14 @@ from typing import Callable
 from typing import List
 from typing import Optional
 
-import dask.array as da
+#import dask.array as da
 import gcsfs
 import numpy as np
 import pandas as pd
 from gcsfs import GCSMap
 from torch.utils.data import Dataset
 from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
+import zarr
 
 RGB_BANDS = ['B4', 'B3', 'B2']
 S2_MEAN = np.array(
@@ -139,6 +140,7 @@ class SentinelTimeSeriesCSVDatasetLabels(Dataset):
 
         if tile_names is not None:
             df['tile_name'] = [i.split('/')[-3] for i in df['path'].values]
+            df['patch_id'] = [i.split('/')[-2] for i in df['path'].values]
             df = df[df.tile_name.isin(tile_names)]
 
         self._path_and_chips = df.values
@@ -147,12 +149,14 @@ class SentinelTimeSeriesCSVDatasetLabels(Dataset):
 
         self.transform = transform
         self._labels_base_path = labels_base_path
+        self.cache = LRUCache(max_capacity=1000)
 
-    def read_chip(self, path, chip_start):
+    def read_chip(self, path, chip_start, patch_id):
         mask_path = 'mask'.join(path.rsplit('data', 1))
         perc_path = 'percentiles_0to100_5incr'.join(path.rsplit('data', 1))
         timestamps_path = '/'.join(path.split('/')[:-2]) + '/timestamps'
         path_label = self._labels_base_path + path.split('/')[-2]
+
         if 'gcs://' in path:
             chip = da.from_zarr(GCSMap(path, gcs=self._gcs))
             mask = da.from_zarr(GCSMap(mask_path, gcs=self._gcs))
@@ -165,7 +169,7 @@ class SentinelTimeSeriesCSVDatasetLabels(Dataset):
             timestamps = da.from_zarr(timestamps_path)
             label = da.from_zarr(path_label)
             perc = da.from_zarr(perc_path)
-
+            
         chip = chip[
             :,
             :,
@@ -184,12 +188,15 @@ class SentinelTimeSeriesCSVDatasetLabels(Dataset):
             'mask': mask,
             'perc': perc.compute().astype(np.float32),
             'timestamps': convert_timestamps_to_dates(timestamps.compute()),
+            'chip_start': f'{chip_start[0]}:{chip_start[1]}',
+            'patch_id': patch_id
         }
 
-    def __getitem__(self, index: int):
-        path, chip_start, _ = self._path_and_chips[index]
 
-        sample = self.read_chip(path, eval(chip_start))
+    def __getitem__(self, index: int):
+        path, chip_start, tile_name, patch_id = self._path_and_chips[index]
+
+        sample = self.read_chip(path, eval(chip_start), patch_id)
 
         if self.transform:
             sample = self.transform(sample)
