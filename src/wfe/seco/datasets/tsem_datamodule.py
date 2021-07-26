@@ -1,7 +1,7 @@
 # import torch
 from pytorch_lightning import LightningDataModule
 from torchvision.transforms import Compose
-from utils.data import InfiniteDataLoader
+from wfe.seco.utils.data import InfiniteDataLoader
 from wfe.datamodules.datasets.ts_dataset import SentinelTimeSeriesDataset
 from wfe.datamodules.transforms import item_to_int16
 from wfe.datamodules.transforms import ItemBands
