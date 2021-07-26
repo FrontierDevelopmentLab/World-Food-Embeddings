@@ -13,31 +13,24 @@ from skimage.transform import resize
 from torchvision import transforms
 from torchvision.transforms import Normalize
 
-#
-#
-
-
-def item_to_int16(item):
-    r = {
-        'chip': item['chip'].compute().astype(np.int16),
-        'perc': item['perc'],
-        'mask': item['mask'],
-        'timestamps': item['timestamps'],
-    }
-
-    if 'label' in item.keys():
-        r['label'] = item['label'].astype(np.int16),
-
-    return r
-
 
 class ComputeDaskToNumpy:
-    def __init__(self, dtype: np.dtype):
+    """Compute dask arrays to numpy"""
+
+    def __init__(self, keys: List[str], dtype: np.dtype):
+        """Init class
+
+
+        Args:
+            keys (List[str]): The keys to compute to numpy
+            dtype (np.dtype): the target numpy dtype
+        """
         self._dtype = dtype
+        self._keys = keys
 
     def __call__(self, item: dict):
-        item['chip'] = item['chip'].compute().astype(self._dtype)
-        item['mask'] = item['mask'].compute().astype(self._dtype)
+        for key in self._keys:
+            item[key] = item[key].compute().astype(self._dtype)
 
         return item
 
@@ -67,26 +60,6 @@ class ItemRandomChip:
 
         if 'label' in item.keys():
             item['label'] = item['label'][y * ps: (y + 1) * ps, x * ps: (x + 1) * ps]
-
-        return item
-
-
-# TODO: using zarr mask is not working, mask has all 1s but patch is black
-class ItemRemoveZeroRevisits:
-    """Removes zero revistis from a numpy array."""
-
-    def __init__(self, channels: Optional[List[int]] = None):
-        self._channels = channels
-
-    def __call__(self, item: dict) -> dict:
-        chip = item['chip']  # (T, C, H, W)
-        if not self._channels:
-            self._channels = list(range(chip.shape[1]))
-        ix_nonzero = item['chip'][:, self._channels, :, :].any(axis=(2, 3)).all(axis=1)
-        item['chip'] = chip[ix_nonzero]
-        item['mask'] = item['mask'][ix_nonzero]
-        item['timestamps'] = item['timestamps'][ix_nonzero]
-        item['perc'] = item['perc'][ix_nonzero]
 
         return item
 
@@ -202,16 +175,16 @@ class ItemReshapeLabel:
 
 
 class ItemToTensor:
-    """Converts numpy arrays in the item to tensors all with the same type."""
+    """Converts numpy arrays to tensors all with the same type."""
 
-    def __init__(self, dtype):
-        self.dtype = dtype
+    def __init__(self, keys, dtype):
+        self._keys = keys
+        self._dtype = dtype
 
-    def __call__(self, item: dict) -> dict:
-        item['chip'] = torch.as_tensor(item['chip'], dtype=self.dtype)
-        item['mask'] = torch.as_tensor(item['mask'], dtype=self.dtype)
-        if 'label' in item.keys():
-            item['label'] = torch.as_tensor(item['label'], dtype=self.dtype)
+    def __call__(self, item: dict):
+        for key in self._keys:
+            item[key] = torch.as_tensor(item[key], dtype=self._dtype)
+
         return item
 
 
@@ -290,14 +263,14 @@ class ItemTopNRevisitsNoZeros:
         # pband_gt0_sorted_idx_topn = pband_gt0_sorted_idx[: self._topn] TODO: assigned but not used
 
         percentile_i_larger_zero = pband[:, 0, self._perc_check] > 100
-        pband_gt0_sorted_idx_topn_nozeros = pband_gt0_sorted_idx[percentile_i_larger_zero]
+        pband_gt0_sorted_idx_topn_nozeros = pband_gt0_sorted_idx[
+            percentile_i_larger_zero
+        ]
 
         item['chip'] = item['chip'][pband_gt0_sorted_idx_topn_nozeros[: self._topn]]
         item['mask'] = item['mask'][pband_gt0_sorted_idx_topn_nozeros[: self._topn]]
         item['timestamps'] = item['timestamps'][
-            pband_gt0_sorted_idx_topn_nozeros[
-                : self._topn
-            ]
+            pband_gt0_sorted_idx_topn_nozeros[: self._topn]
         ]
         item['perc'] = item['perc'][pband_gt0_sorted_idx_topn_nozeros[: self._topn]]
         return item
@@ -313,14 +286,18 @@ class ItemBestRevisitsPerMonth:
     def __call__(self, item: dict) -> dict:
         timestamps = item['timestamps']
         best_images_per_month = []
-        for i in range(1, 6):   # get the best images for each month
+        for i in range(1, 6):  # get the best images for each month
             time_stamps_jan = obtain_time_stamps_in_month(timestamps, i)
             pband = item['perc'][time_stamps_jan][:, self._channels]
             pband_avg = np.mean(pband, axis=(1, 2))
             pband_avgsorted_idx = pband_avg.argsort()
-            pband_gt0_sorted_idx = pband_avgsorted_idx[pband_avg[pband_avgsorted_idx] > 0]
+            pband_gt0_sorted_idx = pband_avgsorted_idx[
+                pband_avg[pband_avgsorted_idx] > 0
+            ]
             percentile_i_larger_zero = pband[:, 0, self._perc_check] > 100
-            pband_gt0_sorted_idx_topn_nozeros = pband_gt0_sorted_idx[percentile_i_larger_zero]
+            pband_gt0_sorted_idx_topn_nozeros = pband_gt0_sorted_idx[
+                percentile_i_larger_zero
+            ]
 
             indexes_ts_jan = np.where(time_stamps_jan)[0]
             best_image_month = indexes_ts_jan[pband_gt0_sorted_idx_topn_nozeros][0]
@@ -377,7 +354,6 @@ def augment(t, cj, gs, rf):
 
 
 class Item0to255NormalizeAndPrepareForSegmentation:
-
     def __call__(self, item):
         img = item['chip'] / 10000
         img = rescale_intensity(img)
@@ -390,7 +366,6 @@ class Item0to255NormalizeAndPrepareForSegmentation:
 
 
 class ItemToCuda:
-
     def __call__(self, item):
         item['chip'] = torch.Tensor(item['chip']).cuda()
         item['label'] = torch.Tensor(item['label']).cuda()
@@ -398,7 +373,6 @@ class ItemToCuda:
 
 
 class ItemImageNetNormalizeAndPrepareForSegmentation:
-
     def __init__(self):
         self.imagenet_normalization = imagenet_normalization()
         self.preprocess = transforms.Compose(
@@ -469,7 +443,6 @@ class ItemSecoPrepared_norm:
 
 
 class TimeSeriesTransform1:
-
     def __call__(self, item):
         chip = item['chip']
 
@@ -492,7 +465,7 @@ def normalize_to_255(chip):
 
 def obtain_time_stamps_in_month(timestamps, i):
     start_date = '2021-0' + str(i) + '-01'
-    end_date = '2021-0' + str(i+1) + '-01'
+    end_date = '2021-0' + str(i + 1) + '-01'
     month_i_index_s = start_date < timestamps
     month_i_index_e = timestamps < end_date
     month_i_index = month_i_index_s * month_i_index_e

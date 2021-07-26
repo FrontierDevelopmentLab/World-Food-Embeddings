@@ -37,6 +37,7 @@ install_requires = [
     'pyarrow',
     'google-cloud-pubsub',
     'kornia',
+    'loguru',
 ]  # alternatively, read from `requirements.txt`
 
 with open('src/wfe/seco/requirements.txt') as fp:
