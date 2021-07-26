@@ -59,6 +59,12 @@ def is_array(key):
     )
 
 
+async def copy_paths(fs, src_dst_paths):
+    await asyncio.gather(
+        *(fs._copy(src, dst) for src, dst in src_dst_paths),
+    )  # fetches data concurrently
+
+
 async def path_exists(fs, paths):
     out = await asyncio.gather(
         *(fs._exists(path) for path in paths),
@@ -66,7 +72,9 @@ async def path_exists(fs, paths):
     return list(compress(paths, out))
 
 
-async def look_for_files_in_paths(fs, paths, file_extensions=['.zarray', '.zgroup', '.zattrs']):
+async def look_for_files_in_paths(
+    fs, paths, file_extensions=['.zarray', '.zgroup', '.zattrs'],
+):
     res = []
     extended_paths = []
     for p in paths:
@@ -77,7 +85,11 @@ async def look_for_files_in_paths(fs, paths, file_extensions=['.zarray', '.zgrou
 
 
 def inorder_ls(
-    fs: Any, path: str, exclude: List = [], maxdepth: int = 0, detail: bool = False,
+    fs: Any,
+    path: str,
+    exclude: List = [],
+    maxdepth: int = 0,
+    detail: bool = False,
 ) -> Generator:
     """Traverse in order all files in path using ls.
 
@@ -131,12 +143,17 @@ async def ls_consolidate_metadata(gcs, async_gcs, path, exclude, maxdepth=4):
     )
     print(f'Getting dirs excluding recursion on {exclude}')
     gen = inorder_ls(
-        gcs, path,
-        exclude=exclude, maxdepth=maxdepth, detail=False,
+        gcs,
+        path,
+        exclude=exclude,
+        maxdepth=maxdepth,
+        detail=False,
     )
     gen = chain.from_iterable(chain([[path]], gen))
 
-    zarr_files = await look_for_files_in_paths(async_gcs, gen, file_extensions=['.zarray', '.zgroup', '.zattrs'])
+    zarr_files = await look_for_files_in_paths(
+        async_gcs, gen, file_extensions=['.zarray', '.zgroup', '.zattrs'],
+    )
     print('Loading dirs and arrays metadata jsons...')
     out = {
         'zarr_consolidated_format': 1,
