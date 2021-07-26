@@ -17,6 +17,20 @@ from torchvision.transforms import Normalize
 #
 
 
+def item_to_int16(item):
+    r = {
+        'chip': item['chip'].compute().astype(np.int16),
+        'perc': item['perc'],
+        'mask': item['mask'],
+        'timestamps': item['timestamps'],
+    }
+
+    if 'label' in item.keys():
+        r['label'] = item['label'].astype(np.int16),
+
+    return r
+
+
 class ComputeDaskToNumpy:
     def __init__(self, dtype: np.dtype):
         self._dtype = dtype
@@ -119,6 +133,12 @@ class ItemRandomRevisits:
 class SouthEnglandLabelsCropNoCrop:
     def __call__(self, item: dict) -> dict:
         item['label'] = (item['label'] < 70) * 1  # as int [0,1]
+        return item
+
+
+class SouthEnglandLabelsDigimapCropNoCrop:
+    def __call__(self, item: dict) -> dict:
+        item['label'] = (item['label'] == 4) * 1  # as int [0,1]
         return item
 
 
@@ -330,7 +350,28 @@ def augment(t, cj, gs, rf):
     return t_aug[0]
 
 
-class ItemNormalizeAndPrepareForSegmentation:
+class Item0to255NormalizeAndPrepareForSegmentation:
+
+    def __call__(self, item):
+        img = item['chip'] / 10000
+        img = rescale_intensity(img)
+        img = np.clip(img * 255.0, 0, 255).astype(np.float32)
+        item['chip'] = img
+        item['chip'] = item['chip'].reshape(1, *item['chip'].shape)[:,0,:,:]
+        item['label'] = item['label'].astype(np.int32)
+        item['label'] = item['label'].reshape(1, *item['label'].shape)
+        return item
+
+
+class ItemToCuda:
+
+    def __call__(self, item):
+        item['chip'] = torch.Tensor(item['chip']).cuda()
+        item['label'] = torch.Tensor(item['label']).cuda()
+        return item
+
+
+class ItemImageNetNormalizeAndPrepareForSegmentation:
 
     def __init__(self):
         self.imagenet_normalization = imagenet_normalization()
