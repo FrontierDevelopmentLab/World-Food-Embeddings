@@ -292,12 +292,14 @@ class ItemTopNRevisitsNoZeros:
         percentile_i_larger_zero = pband[:, 0, self._perc_check] > 100
         pband_gt0_sorted_idx_topn_nozeros = pband_gt0_sorted_idx[percentile_i_larger_zero]
 
-        item['chip'] = item['chip'][pband_gt0_sorted_idx_topn_nozeros][: self._topn]
-        item['mask'] = item['mask'][pband_gt0_sorted_idx_topn_nozeros][: self._topn]
-        item['timestamps'] = item['timestamps'][pband_gt0_sorted_idx_topn_nozeros][
-            : self._topn
+        item['chip'] = item['chip'][pband_gt0_sorted_idx_topn_nozeros[: self._topn]]
+        item['mask'] = item['mask'][pband_gt0_sorted_idx_topn_nozeros[: self._topn]]
+        item['timestamps'] = item['timestamps'][
+            pband_gt0_sorted_idx_topn_nozeros[
+                : self._topn
+            ]
         ]
-        item['perc'] = item['perc'][pband_gt0_sorted_idx_topn_nozeros][: self._topn]
+        item['perc'] = item['perc'][pband_gt0_sorted_idx_topn_nozeros[: self._topn]]
         return item
 
 
