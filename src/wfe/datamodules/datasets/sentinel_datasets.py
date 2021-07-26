@@ -15,6 +15,7 @@ from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
 from wfe.datamodules.datasets.utils import get_tile_from_zarr_array
 from wfe.datamodules.datasets.utils import get_zarr_arrays_by_name
 from wfe.datamodules.datasets.utils import open_zarr_group
+
 # import dask.array as da
 
 
@@ -62,8 +63,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         self,
         csv_file: str,
         chip_size: int,
-        labels_base_path: str,
-        tile_names: List[str] = None,
+        split: str,
         transform: Optional[Callable] = None,
         token: Optional[str] = None,
     ):
@@ -73,7 +73,6 @@ class SentinelTimeSeriesCSVDataset(Dataset):
             csv_file (str): The path to the csv file with columns path | chip_start
             chip_size (int): The size of the chip. Ex: 128
             labels_base_path (str): The base path from where to extract the labels
-            tile_names (List[str], optional): Chips from just these tiles will be extracted. Defaults to None.
             transform (Optional[Callable], optional): List of transformations. Defaults to None.
             token (Optional[str], optional): If using GCP the .json with auths. Defaults to None.
         """
@@ -81,22 +80,21 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         super().__init__()
         self._csv_file = csv_file
         self._chip_size = chip_size
-
-        df = pd.read_csv(self._csv_file)
-
-        if tile_names is not None:
-            df['tile_name'] = [i.split('/')[-3] for i in df['path'].values]
-            df['patch_id'] = [i.split('/')[-2] for i in df['path'].values]
-            df = df[df.tile_name.isin(tile_names)]
-
-        self._path_and_chips = df.values
+        self._df = pd.read_csv(self._csv_file)
+        self._df = self._df[self._df['split'] == split]
 
         self._gcs = gcsfs.GCSFileSystem(token=token)
 
         self.transform = transform
-        self._labels_base_path = labels_base_path
 
-    def read_chip(self, path: str, chip_start: Tuple[int, int]) -> dict:
+    def load_array(self, path: str):
+        if 'gcs://' in path:
+            da_array = da.from_zarr(self._gcs.get_mapper(path))
+        else:
+            da_array = da.from_zarr(path)
+        return da_array
+
+    def read_chip(self, index: int) -> dict:
         """Read a chip (including mask, labels, perc and timestamps)
            from a zarr file at a given position
 
@@ -107,49 +105,40 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         Returns:
             [dict]: A dictionary with chip, labels, timestamps, mask and percs
         """
+        item = {}
+        df_row = self._df.iloc[index]
+        chip_start = eval(df_row['chip_start'])
+        if 'label_path' in self._df.columns:
+            label = self.load_array(df_row['label_path'])
+            item['label'] = label[
+                chip_start[0]: chip_start[0] + self._chip_size,
+                chip_start[1]: chip_start[1] + self._chip_size,
+            ]
 
-        mask_path = 'mask'.join(path.rsplit('data', 1))
-        perc_path = 'percentiles_0to100_5incr'.join(path.rsplit('data', 1))
-        timestamps_path = '/'.join(path.split('/')[:-2]) + '/timestamps'
-        label_path = self._labels_base_path + path.split('/')[-2]
-
-        if 'gcs://' in path:
-            chip = da.from_zarr(self._gcs.get_mapper(path))
-            mask = da.from_zarr(self._gcs.get_mapper(mask_path))
-            timestamps = da.from_zarr(self._gcs.get_mapper(timestamps_path))
-            label = da.from_zarr(self._gcs.get_mapper(label_path))
-            perc = da.from_zarr(self._gcs.get_mapper(perc_path))
-        else:
-            chip = da.from_zarr(path)
-            mask = da.from_zarr(mask_path)
-            timestamps = da.from_zarr(timestamps_path)
-            label = da.from_zarr(label_path)
-            perc = da.from_zarr(perc_path)
-
-        chip = chip[
+        chip = self.load_array(df_row['chip_path'])
+        item['chip'] = chip[
             :,
             :,
             chip_start[0]: chip_start[0] + self._chip_size,
             chip_start[1]: chip_start[1] + self._chip_size,
         ]
 
-        label = label[
-            chip_start[0]: chip_start[0] + self._chip_size,
-            chip_start[1]: chip_start[1] + self._chip_size,
-        ]
+        mask_path = 'mask'.join(df_row['chip_path'].rsplit('data', 1))
+        perc_path = 'percentiles_0to100_5incr'.join(
+            df_row['chip_path'].rsplit('data', 1),
+        )
+        timestamps_path = '/'.join(df_row['chip_path'].split('/')[:-2]) + '/timestamps'
 
-        return {
-            'label': label,
-            'chip': chip,
-            'mask': mask,
-            'perc': perc,
-            'timestamps': convert_timestamps_to_dates(timestamps.compute()),
-        }
+        item['mask'] = self.load_array(mask_path)
+        item['perc'] = self.load_array(perc_path)
+        item['timestamps'] = convert_timestamps_to_dates(
+            self.load_array(timestamps_path).compute(),
+        )
+        return item
 
     def __getitem__(self, index: int):
-        path, chip_start, _, _ = self._path_and_chips[index]
 
-        sample = self.read_chip(path, eval(chip_start))
+        sample = self.read_chip(index)
 
         if self.transform:
             sample = self.transform(sample)
@@ -175,7 +164,8 @@ class SentinelTimeSeriesDataset(Dataset):
 
         self.patches = get_zarr_arrays_by_name('data', self.zarr_root)
         self.percentiles = get_zarr_arrays_by_name(
-            'percentiles_0to100_5incr', self.zarr_root,
+            'percentiles_0to100_5incr',
+            self.zarr_root,
         )
         self.masks = get_zarr_arrays_by_name('mask', self.zarr_root)
         self.transform = transform
@@ -214,30 +204,47 @@ class SentinelTimeSeriesDataset(Dataset):
 class CSVDatasetBuilder:
     def __init__(
         self,
-        dataset_root_dirs: List[str],
-        source_patch_size: int,
-        target_patch_size: int,
+        zarr_root_dirs: List[str],
+        zarr_labels_root_dirs: List[str] = None,
+        zarr_patch_size: int = 1000,
+        chip_size: int = 224,
+        split: Tuple[int, int, int] = (70, 20, 10),
         token: Optional[str] = None,
     ):
-        self._dataset_root_dirs = dataset_root_dirs
-        self._source_patch_size = source_patch_size
-        self._target_patch_size = target_patch_size
-        self._factor = self._source_patch_size // self._target_patch_size
+        self._zarr_root_dirs = zarr_root_dirs
+        self._zarr_patch_size = zarr_patch_size
+        self._chip_size = chip_size
+        self._factor = self._zarr_patch_size // self._chip_size
         self._slice_indexes = list(
             itertools.product(
-                range(0, self._source_patch_size, self._target_patch_size),
-                range(0, self._source_patch_size, self._target_patch_size),
+                range(0, self._zarr_patch_size - self._chip_size, self._chip_size),
+                range(0, self._zarr_patch_size - self._chip_size, self._chip_size),
             ),
         )
-        self._groups = [
-            open_zarr_group(root_dir, token) for root_dir in dataset_root_dirs
-        ]
-
+        self._zarr_labels_root_dirs = zarr_labels_root_dirs
+        self._groups = [open_zarr_group(root_dir, token) for root_dir in zarr_root_dirs]
+        self._split = split
         self._patches = itertools.chain(*self._create_patch_gen())
 
     def save_csv(self, output: str) -> pd.DataFrame:
-        df = pd.DataFrame(self._patches, columns=['path', 'slice_start'])
-        df.to_csv(output, index=False)
+        if self._zarr_labels_root_dirs:
+            cols = ['chip_path', 'label_path', 'chip_start']
+        else:
+            cols = ['chip_path', 'chip_start']
+        df = pd.DataFrame(self._patches, columns=cols)
+
+        train, val, test = np.split(
+            df.sample(frac=1, random_state=42),
+            [
+                int(self._split[0] / 100 * len(df)),
+                int(1 - (self._split[2] / 100) * len(df)),
+            ],
+        )
+        train['split'] = 'train'
+        val['split'] = 'val'
+        test['split'] = 'test'
+
+        pd.concat([train, val, test]).to_csv(output, index=False)
         return df
 
     def _create_patch_gen(self) -> Iterable[Iterable]:
@@ -253,15 +260,41 @@ class CSVDatasetBuilder:
         """
 
         patch_generators = (
-            self._patch_path_slices_gen(item[1], i)
+            self._patch_path_slices_gen(i, item[1].name)
             for i, g in enumerate(self._groups)
             for item in get_zarr_arrays_by_name('data', g)
         )
         return patch_generators
 
-    def _patch_path_slices_gen(self, zarr_array, root_index):
-        return zip_longest(
-            [f'{self._dataset_root_dirs[root_index]}{zarr_array.name}']
-            * self._factor ** 2,
-            self._slice_indexes,
-        )
+    def _patch_path_slices_gen(self, root_index: int, zarr_array_name: str):
+        """Generator of patch slices for each zarr_root and array.
+
+
+        Args:
+            root_index (int): The index of the zarr dataset
+            zarr_array_name (str): the zarr array name. Ex: "data"
+
+        Returns:
+            [type]: a generator with all the slices for the given zarr array
+        """
+
+        patches = [
+            f'{self._zarr_root_dirs[root_index]}{zarr_array_name}',
+        ] * self._factor ** 2
+
+        if self._zarr_labels_root_dirs:
+            labels = [
+                f"{self._zarr_labels_root_dirs[root_index]}/{zarr_array_name.split('/')[2]}",
+            ] * self._factor ** 2
+            chips = zip_longest(
+                patches,
+                labels,
+                self._slice_indexes,
+            )
+        else:
+            chips = zip_longest(
+                patches,
+                self._slice_indexes,
+            )
+
+        return chips
