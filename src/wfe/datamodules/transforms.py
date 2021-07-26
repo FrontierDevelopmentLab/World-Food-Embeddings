@@ -274,31 +274,25 @@ class ItemTopNRevisits:
 class ItemTopNRevisitsNoZeros:
     """Extract top N less saturated revisits of a dask array considering the channel bands."""
 
-    def __init__(self, topn, channels: Optional[List[int]] = None):
+    def __init__(self, topn, perc_check=5, channels: Optional[List[int]] = None):
         self._channels = channels
         self._topn = topn
+        self._perc_check = perc_check
 
     def __call__(self, item: dict) -> dict:
-        chip = item['chip']  # (T, C, H, W)
+        perc = item['perc']
         if not self._channels:
-            self._channels = list(range(chip.shape[1]))
+            self._channels = list(range(perc.shape[1]))
         pband = item['perc'][:, self._channels, :]
         pband_avg = np.mean(pband, axis=(1, 2))
         pband_avgsorted_idx = pband_avg.argsort()
         pband_gt0_sorted_idx = pband_avgsorted_idx[pband_avg[pband_avgsorted_idx] > 0]
         # pband_gt0_sorted_idx_topn = pband_gt0_sorted_idx[: self._topn] TODO: assigned but not used
 
-        topn_band0 = chip[pband_gt0_sorted_idx, 0, :, :]
-        percentage_zeros = np.array(
-            [
-                np.sum(topn_band0[i, :, :] == 0) / (1000 * 1000)
-                for i in range(topn_band0.shape[0])
-            ],
-        )
-        images_not_cut = percentage_zeros < 0.05
-        pband_gt0_sorted_idx_topn_nozeros = pband_gt0_sorted_idx[images_not_cut]
+        percentile_i_larger_zero = pband[:, 0, self._perc_check] > 100
+        pband_gt0_sorted_idx_topn_nozeros = pband_gt0_sorted_idx[percentile_i_larger_zero]
 
-        item['chip'] = chip[pband_gt0_sorted_idx_topn_nozeros][: self._topn]
+        item['chip'] = item['chip'][pband_gt0_sorted_idx_topn_nozeros][: self._topn]
         item['mask'] = item['mask'][pband_gt0_sorted_idx_topn_nozeros][: self._topn]
         item['timestamps'] = item['timestamps'][pband_gt0_sorted_idx_topn_nozeros][
             : self._topn
@@ -310,28 +304,22 @@ class ItemTopNRevisitsNoZeros:
 class ItemBestRevisitsPerMonth:
     """Get the best images per month for a dask array considering the channel bands."""
 
-    def __init__(self, channels: Optional[List[int]] = None):
+    def __init__(self, perc_check=5, channels: Optional[List[int]] = None):
         self._channels = channels
+        self._perc_check = perc_check
 
     def __call__(self, item: dict) -> dict:
         timestamps = item['timestamps']
         best_images_per_month = []
         for i in range(1, 6):   # get the best images for each month
-            chip = item['chip']
             time_stamps_jan = obtain_time_stamps_in_month(timestamps, i)
             pband = item['perc'][time_stamps_jan][:, self._channels]
             pband_avg = np.mean(pband, axis=(1, 2))
             pband_avgsorted_idx = pband_avg.argsort()
             pband_gt0_sorted_idx = pband_avgsorted_idx[pband_avg[pband_avgsorted_idx] > 0]
-            topn_band0 = chip[pband_gt0_sorted_idx, 0, :, :]
-            percentage_zeros = np.array(
-                [
-                    np.sum(topn_band0[i, :, :] == 0) / (1000 * 1000)
-                    for i in range(topn_band0.shape[0])
-                ],
-            )
-            images_not_cut = percentage_zeros < 0.05
-            pband_gt0_sorted_idx_topn_nozeros = pband_gt0_sorted_idx[images_not_cut]
+            percentile_i_larger_zero = pband[:, 0, self._perc_check] > 100
+            pband_gt0_sorted_idx_topn_nozeros = pband_gt0_sorted_idx[percentile_i_larger_zero]
+
             indexes_ts_jan = np.where(time_stamps_jan)[0]
             best_image_month = indexes_ts_jan[pband_gt0_sorted_idx_topn_nozeros][0]
             best_images_per_month.append(best_image_month)
