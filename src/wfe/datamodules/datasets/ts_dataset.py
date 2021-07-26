@@ -4,6 +4,7 @@ from typing import Optional
 import dask.array as da
 import numpy as np
 import pandas as pd
+import zarr
 from torch.utils.data import Dataset
 from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
 from wfe.datamodules.datasets.utils import get_tile_from_zarr_array
@@ -55,8 +56,8 @@ class SentinelTimeSeriesDataset(Dataset):
     def __init__(self, root_dir: str, transform: Optional[Callable] = None, token: Optional[str] = None):
         super().__init__()
         self.root_dir = root_dir
-
-        self.zarr_root = open_zarr_group(self.root_dir, token)
+        self.zarr_root = zarr.open(self.root_dir)
+        # self.zarr_root = open_zarr_group(self.root_dir, token)
 
         self.patches = get_zarr_arrays_by_name('data', self.zarr_root)
         self.percentiles = get_zarr_arrays_by_name('percentiles_0to100_5incr', self.zarr_root)
