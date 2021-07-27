@@ -7,7 +7,8 @@ from pl_bolts.metrics import precision_at_k
 from pytorch_lightning import LightningModule
 from torch import nn
 from torch import optim
-from wfe.seco.models.backbone_timeseries import CNN3D
+from wfe.models.modules.simple_cnn import CNN3D
+# Load our simple CNN3D model
 # import torchvision
 
 
