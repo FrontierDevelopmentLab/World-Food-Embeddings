@@ -1,11 +1,10 @@
-# import torch
+from pytorch_lightning import LightningModule
 from torch import nn
 
 
-class CNN3D(nn.Module):
+class CNN3D(LightningModule):
     def __init__(self, in_channels, relu_type=None, use_batch_norm=False, kernel_size=3, padding=1):
         super().__init__()
-
         self.conv = nn.Sequential(
             # input (B,T,H,W)
             nn.Conv3d(
@@ -50,11 +49,13 @@ class CNN3D(nn.Module):
             nn.Conv2d(
                 in_channels=3, out_channels=1,
                 kernel_size=kernel_size,
-                stride=1,
-            ),  # input (1,3,100,100)  output (1,1,100,100)
-            nn.ReLU(inplace=True),
-            nn.Flatten(),
-            nn.Linear(in_features=48400, out_features=512),
+                padding=2,
+            ),
+            Lambda(lambda x: x.squeeze(1)),
+            # input (1,3,100,100)  output (1,1,100,100)
+            # nn.ReLU(inplace=True),
+            # nn.Flatten(),
+            # nn.Linear(in_features=48400, out_features=224*224),
         )
 
     def forward(self, x):
