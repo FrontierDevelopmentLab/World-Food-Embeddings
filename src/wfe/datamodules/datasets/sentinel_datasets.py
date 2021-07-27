@@ -134,6 +134,8 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         item['timestamps'] = convert_timestamps_to_dates(
             self.load_array(timestamps_path).compute(),
         )
+        item['patch_id'] = df_row['patch_id']
+        item['chip_start'] = df_row['chip_start']
         return item
 
     def __getitem__(self, index: int):
@@ -232,6 +234,7 @@ class CSVDatasetBuilder:
         else:
             cols = ['chip_path', 'chip_start']
         df = pd.DataFrame(self._patches, columns=cols)
+        df['patch_id'] = [i.split("/")[-2] for i in df.chip_path.values]        
 
         train, val, test = np.split(
             df.sample(frac=1, random_state=42),
@@ -244,7 +247,8 @@ class CSVDatasetBuilder:
         val['split'] = 'val'
         test['split'] = 'test'
 
-        pd.concat([train, val, test]).to_csv(output, index=False)
+        df = pd.concat([train, val, test])
+        df.to_csv(output, index=False)
         return df
 
     def _create_patch_gen(self) -> Iterable[Iterable]:
