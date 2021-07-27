@@ -1,6 +1,6 @@
 import logging
 import os
-import pickle
+import warnings
 from datetime import datetime as dt
 from datetime import timedelta
 
@@ -14,13 +14,11 @@ import zarr
 from gcsfs import GCSMap
 from rasterio.features import rasterize
 from skimage.measure import block_reduce
+from tqdm import tqdm
 from wfe.data import utils
+warnings.filterwarnings('ignore')  # ignore truedivide errors in the normalisation
+
 logging.basicConfig(level=logging.INFO)
-
-
-#import dask
-#from dask.distributed import Client
-#client = Client(n_workers=5, threads_per_worker=1, memory_limit='4GB', dashboard_address=':8787')
 
 
 logger = logging.getLogger('WEATHER-DATA')
@@ -110,8 +108,8 @@ def reduce_era5_data(
 
     # get the data slices
     lon_slice = slice(
-        int(np.round((basefloor(geom.bounds[0]+180, 0.1)-180)/0.1)),
-        int(np.round((baseceil(geom.bounds[2]+180, 0.1)-180)/0.1)),
+        int(np.round((basefloor(geom.bounds[0]+180, 0.1))/0.1)),
+        int(np.round((baseceil(geom.bounds[2]+180, 0.1))/0.1)),
     )
     lat_slice = slice(
         int(np.round((180-(baseceil(geom.bounds[3], 0.1)+90))/0.1)),
@@ -139,6 +137,8 @@ def reduce_era5_data(
 
     time_slice = slice(int((min_dt - t_0).total_seconds()//3600), int((max_dt - t_0).total_seconds()//3600))
 
+    basin_mask = basin_mask / basin_mask.sum()
+
     # get the data
     data = {}
     for variable in variables_features_set.keys():
@@ -149,14 +149,21 @@ def reduce_era5_data(
             time_slice,
         ].transpose('latitude', 'longitude', 'time').values
 
-        pickle.dump(data, open('data_test0.pkl', 'wb'))
+        # changed masked data to nan
+        data[variable][data[variable] < 0] = np.nan
 
-        # spatially-reduce (still hourly)
-        data[variable] = np.transpose(
-            np.transpose(data[variable], [2, 0, 1]) * basin_mask,
-            [1, 2, 0],
-        ).sum(axis=0).sum(axis=0)/basin_mask.sum()
-        pickle.dump(data, open('data_test1.pkl', 'wb'))
+        # flatten spatial dimension
+        data[variable] = data[variable].reshape(-1, data[variable].shape[-1])
+
+        nanwhere = np.isnan(data[variable]).all(axis=0)
+
+        longitudinal_mask = (~np.isnan(data[variable]))*basin_mask.reshape(-1, 1)
+
+        longitudinal_mask = longitudinal_mask / longitudinal_mask.sum(axis=0)
+
+        data[variable] = np.nansum(data[variable] * longitudinal_mask, axis=0)
+
+        data[variable][nanwhere] = np.nan
 
     # now extract features
 
@@ -175,7 +182,7 @@ def reduce_era5_data(
                     if feature_type == 'timedeltas':
                         """Gets the value for a given 24-hour period a certain offset from the timestamp"""
                         feature_str = f'timedelta_{step}'
-                        step_timestamp = timestamp_offset - step*24
+                        step_timestamp = timestamp_offset + step*24  # step is -'ve
                         value = feature_params['operation'][variable](
                             data[variable][step_timestamp:(step_timestamp+24)],
                         )
@@ -183,8 +190,14 @@ def reduce_era5_data(
                     elif feature_type == 'lags':
                         """Gets the cumulative value from the min offset to the timestamp"""
                         feature_str = f'lag_{step}'
-                        step_timestamp = timestamp_offset - step*24
-                        value = feature_params['operation'][variable](data[variable][step_timestamp:timestamp_offset])
+                        step_timestamp = timestamp_offset + step*24  # step is -'ve
+                        value = np.mean(
+                            block_reduce(
+                                data[variable][step_timestamp:timestamp_offset], (
+                                    24,
+                                ), feature_params['operation'][variable],
+                            ),
+                        )
 
                     records.append({
                         'patch_id': patch_id,
@@ -210,20 +223,15 @@ def generate_weather_data(
         logger.info(f'Reading patches from {source_patches}')
         source_patches = gpd.read_file(source_patches).set_index('patch_id')
 
-    # filter just for the moment
-    source_patches = source_patches.loc[source_patches['tile_name'] == source_patches['tile_name'].unique()[0], :]
-
     # load the source dataset
     logger.info('initialising source dataset')
     root_ds = GCSMap(source_dataset)
     z_ds = zarr.open(root_ds)
 
-    # data_timesteps = pickle.load(open('demo_timestamps.pkl','rb'))
-
     # load the era5 xarray
     logger.info('initialising era5 xr')
     era5_root = GCSMap(era5_source)
-    xr_era5 = xr.open_zarr(era5_root)
+    xr_era5 = xr.open_zarr(era5_root).roll(longitude=1800, latitude=0, time=0, roll_coords=True)
 
     # get timesteps
     logger.info('fetching tile timestamps')
@@ -232,12 +240,8 @@ def generate_weather_data(
 
         data_timesteps[tile_id] = pd.to_datetime([el[0:19] for el in z_ds[tile_id]['timestamps'][:]])
 
-    #pickle.dump(data_timesteps, open('demo_timestamps.pkl','wb'))
-
     records = []
-    for idx, patch in source_patches.iterrows():
-
-        logger.info(f'reducing patch {idx}, collected {len(records)} records')
+    for idx, patch in tqdm(source_patches.iterrows(), total=len(source_patches)):
 
         records += reduce_era5_data(
             t_0=dt(year=1981, month=1, day=1),
@@ -283,7 +287,7 @@ if __name__ == '__main__':
         source_dataset='fdl2021-wfe-data-dev/datasets/04_L1_South_England__2019-01-01__2021-05-30',
         source_patches='gs://fdl2021-wfe-data-dev/datasets/' +
         '04_L1_South_England__2019-01-01__2021-05-30/region_patches.gpkg',
-        target_destination='gs://fdl2021-wfe-data-dev/test_era5/test.parquet',
+        target_destination='gs://fdl2021-wfe-data-dev/test_era5/04_L1_South_England.parquet',
         era5_source='fdl2021-wfe-era5',
         features=features,
     )
