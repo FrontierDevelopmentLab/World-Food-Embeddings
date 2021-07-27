@@ -18,10 +18,17 @@ class SegmentationModel(LightningModule):
     def training_step(self, batch, batch_idx):
         img_stack = batch[0]
         label = batch[1]
-        output = self(img_stack)
-        pred = torch.sigmoid(output)
+        pred = self(img_stack)
         loss = self.criterion(pred, label)
         self.log('train/loss', loss, prog_bar=True)
+        return loss
+
+    def validation_step(self, batch, batch_idx):
+        img_stack = batch[0]
+        label = batch[1]
+        pred = self(img_stack)
+        loss = self.criterion(pred, label)
+        self.log('val/loss', loss, prog_bar=True)
         return loss
 
     def configure_optimizers(self):

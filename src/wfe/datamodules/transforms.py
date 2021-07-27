@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 from typing import List
 from typing import Optional
 
@@ -18,7 +19,7 @@ from torchvision.transforms import Normalize
 class ComputeDaskToNumpy:
     """Compute dask arrays to numpy"""
 
-    def __init__(self, keys: List[str], dtype: np.dtype):
+    def __init__(self, keys: List[str], dtype: Any):
         """Init class
 
 
