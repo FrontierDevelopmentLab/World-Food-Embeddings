@@ -198,20 +198,6 @@ class ItemDropKey:
     def __call__(self, item: dict) -> dict:
         return {k: v for k, v in item.items() if k not in self.keylist}
 
-
-class ItemNumpyToTensor:
-    """Converts numpy arrays in the item to tensors."""
-
-    def __call__(self, item: dict) -> dict:
-
-        item['chip'] = torch.as_tensor(item['chip'], dtype=torch.float32)
-        item['mask'] = torch.as_tensor(item['mask'], dtype=torch.int16)
-        item['perc'] = torch.as_tensor(item['perc'], dtype=torch.float32)
-        if 'label' in item.keys():
-            item['label'] = torch.as_tensor(item['label'], dtype=torch.float32)
-        return item
-
-
 class ItemNormalize:
     def __init__(self, mean, std):
         self.normalize = Normalize(mean=mean, std=std)
@@ -219,7 +205,6 @@ class ItemNormalize:
     def __call__(self, item: dict) -> dict:
         item['chip'] = self.normalize(item['chip'])
         return item
-
 
 class ItemTopNRevisits:
     """Extract top N less saturated revisits of a dask array considering the channel bands."""
@@ -243,7 +228,6 @@ class ItemTopNRevisits:
         item['perc'] = item['perc'][pband_gt0_sorted_idx_topn]
 
         return item
-
 
 class ItemTopNRevisitsNoZeros:
     """Extract top N less saturated revisits of a dask array considering the channel bands."""
@@ -354,24 +338,13 @@ def augment(t, cj, gs, rf):
     return t_aug[0]
 
 
-class Item0to255NormalizeAndPrepareForSegmentation:
+class ItemNormalize0to255:
     def __call__(self, item):
         img = item['chip'] / 10000
         img = rescale_intensity(img)
         img = np.clip(img * 255.0, 0, 255).astype(np.float32)
         item['chip'] = img
-        item['chip'] = item['chip'].reshape(1, *item['chip'].shape)[:, 0, :, :]
-        item['label'] = item['label'].astype(np.int32)
-        item['label'] = item['label'].reshape(1, *item['label'].shape)
         return item
-
-
-class ItemToCuda:
-    def __call__(self, item):
-        item['chip'] = torch.Tensor(item['chip']).cuda()
-        item['label'] = torch.Tensor(item['label']).cuda()
-        return item
-
 
 class ItemImageNetNormalize:
     def __init__(self):

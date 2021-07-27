@@ -211,6 +211,7 @@ class CSVDatasetBuilder:
         zarr_patch_size: int = 1000,
         chip_size: int = 224,
         split: Tuple[int, int, int] = (70, 20, 10),
+        shuffle: bool = True,
         token: Optional[str] = None,
     ):
         self._zarr_root_dirs = zarr_root_dirs
@@ -219,10 +220,11 @@ class CSVDatasetBuilder:
         self._factor = self._zarr_patch_size // self._chip_size
         self._slice_indexes = list(
             itertools.product(
-                range(0, self._zarr_patch_size - self._chip_size, self._chip_size),
-                range(0, self._zarr_patch_size - self._chip_size, self._chip_size),
+                range(0, self._zarr_patch_size - self._chip_size + 1, self._chip_size),
+                range(0, self._zarr_patch_size - self._chip_size + 1, self._chip_size),
             ),
         )
+        self._shuffle = shuffle
         self._zarr_labels_root_dirs = zarr_labels_root_dirs
         self._groups = [open_zarr_group(root_dir, token) for root_dir in zarr_root_dirs]
         self._split = split
@@ -236,13 +238,17 @@ class CSVDatasetBuilder:
         df = pd.DataFrame(self._patches, columns=cols)
         df['patch_id'] = [i.split("/")[-2] for i in df.chip_path.values]        
 
-        train, val, test = np.split(
-            df.sample(frac=1, random_state=42),
-            [
-                int(self._split[0] / 100 * len(df)),
-                int(1 - (self._split[2] / 100) * len(df)),
-            ],
-        )
+        i1 = int(self._split[0] / 100 * len(df))
+        i2 = int(1 - (self._split[2] / 100) * len(df))
+        if self._shuffle:
+            train, val, test = np.split(
+                df.sample(frac=1, random_state=42),[i1, i2]
+            )
+        else:
+            train = df.iloc[:i1]
+            val   = df.iloc[i1:i2]
+            test  = df.iloc[i2:]
+
         train['split'] = 'train'
         val['split'] = 'val'
         test['split'] = 'test'
