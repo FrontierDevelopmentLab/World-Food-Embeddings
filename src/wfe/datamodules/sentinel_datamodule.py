@@ -1,15 +1,12 @@
 import os
+from typing import Any
 from typing import List
 from typing import Optional
 from typing import Tuple
 
-import numpy as np
-import torch
 from loguru import logger
 from pytorch_lightning import LightningDataModule
 from torch.utils.data import DataLoader
-from torchvision.transforms import Compose
-from wfe.datamodules import transforms as wfetransforms
 from wfe.datamodules.datasets.sentinel_datasets import CSVDatasetBuilder
 from wfe.datamodules.datasets.sentinel_datasets import SentinelTimeSeriesCSVDataset
 
@@ -25,7 +22,9 @@ class SentinelSupervisedDataModule(LightningDataModule):
         overwrite_csv: bool = True,
         rechunk: bool = False,
         split: Tuple[int, int, int] = (70, 20, 10),
+        transforms: Any = None,
         batch_size: int = 32,
+        num_workers: int = 16,
         token: Optional[str] = None,
     ):
         """Init the SentinelSupervisedDataModule
@@ -39,10 +38,10 @@ class SentinelSupervisedDataModule(LightningDataModule):
             labels_base_path (str): labels patch_size
             overwrite_csv (bool, optional): If csv should be overwritten. Defaults to True.
             rechunk (bool, optional): Rechunk dataset to chip sizes. Defaults to False.
+            split (Tuple[int, int, int], optional): Split percentages fro train, val, test
+            transforms (Any): transforms to apply to dataset
             batch_size (int, optional): batch size. Defaults to 32.
-            tile_names (dict, optional): Which tiles to use for each dataset (train,val,test)
-                                        Example: {"train": ["12TVB", "39UV"],
-                                                  "val": ["10OB", "19UV"]}. Defaults to None.
+            num_workers (int, optional): num workers for dataset
             token (Optional[str], optional): GCP auth .json token file. Defaults to None.
         """
         super().__init__()
@@ -52,10 +51,12 @@ class SentinelSupervisedDataModule(LightningDataModule):
         self.chip_size = chip_size
         self.rechunk = rechunk
         self.token = token
+        self.transforms = transforms
         self.batch_size = batch_size
         self.split = split
         self.csv_file = csv_file
         self.overwrite_csv = overwrite_csv
+        self.num_workers = num_workers
 
     def prepare_data(self):
         # this is called only in one GPU
@@ -77,23 +78,11 @@ class SentinelSupervisedDataModule(LightningDataModule):
 
     def setup(self, stage=None):
         # this is called for each GPU
-        transform = Compose(
-            [
-                wfetransforms.ItemBands([3, 2, 1]),
-                wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
-                wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
-                wfetransforms.ItemTopNRevisitsNoZeros(1),
-                wfetransforms.ComputeDaskToNumpy(['label', 'chip', 'mask'], np.int16),
-                wfetransforms.SouthEnglandLabelsCropNoCrop(),
-                wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
-            ],
-        )
-
         self.train_dataset = SentinelTimeSeriesCSVDataset(
             self.csv_file,
             self.chip_size,
             split='train',
-            transform=transform,
+            transform=self.transforms,
             token=self.token,
         )
 
@@ -101,7 +90,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
             self.csv_file,
             self.chip_size,
             split='val',
-            transform=transform,
+            transform=self.transforms,
             token=self.token,
         )
 
@@ -110,7 +99,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
             self.train_dataset,
             batch_size=self.batch_size,
             shuffle=True,
-            num_workers=8,
+            num_workers=self.num_workers,
             drop_last=True,
             pin_memory=True,
         )
@@ -120,7 +109,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
             self.val_dataset,
             batch_size=self.batch_size,
             shuffle=False,
-            num_workers=8,
+            num_workers=self.num_workers,
             drop_last=True,
             pin_memory=True,
         )
@@ -136,7 +125,9 @@ class SentinelDataModule(LightningDataModule):
         overwrite_csv: bool = True,
         rechunk: bool = False,
         split: Tuple[int, int, int] = (70, 20, 10),
+        transforms: Any = None,
         batch_size: int = 32,
+        num_workers: int = 16,
         token: Optional[str] = None,
     ):
         """Init the SentinelSupervisedDataModule
@@ -149,10 +140,10 @@ class SentinelDataModule(LightningDataModule):
             labels_base_path (str): labels patch_size
             overwrite_csv (bool, optional): If csv should be overwritten. Defaults to True.
             rechunk (bool, optional): Rechunk dataset to chip sizes. Defaults to False.
+            split (Tuple[int, int, int], optional): Split percentages fro train, val, test
+            transforms (Any): transforms to apply to dataset
             batch_size (int, optional): batch size. Defaults to 32.
-            tile_names (dict, optional): Which tiles to use for each dataset (train,val,test)
-                                        Example: {"train": ["12TVB", "39UV"],
-                                                  "val": ["10OB", "19UV"]}. Defaults to None.
+            num_workers (int, optional): num workers for dataset
             token (Optional[str], optional): GCP auth .json token file. Defaults to None.
         """
         super().__init__()
@@ -163,8 +154,10 @@ class SentinelDataModule(LightningDataModule):
         self.token = token
         self.batch_size = batch_size
         self.split = split
+        self.transforms = transforms
         self.csv_file = csv_file
         self.overwrite_csv = overwrite_csv
+        self.num_workers = num_workers
 
     def prepare_data(self):
         # this is called only in one GPU
@@ -185,22 +178,11 @@ class SentinelDataModule(LightningDataModule):
 
     def setup(self, stage=None):
         # this is called for each GPU
-        transform = Compose(
-            [
-                wfetransforms.ItemBands([3, 2, 1]),
-                wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
-                wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
-                wfetransforms.ItemTopNRevisitsNoZeros(1),
-                wfetransforms.ComputeDaskToNumpy(['chip', 'mask'], np.int16),
-                wfetransforms.ItemToTensor(['chip'], torch.float32),
-            ],
-        )
-
         self.train_dataset = SentinelTimeSeriesCSVDataset(
             self.csv_file,
             self.chip_size,
             split='train',
-            transform=transform,
+            transform=self.transforms,
             token=self.token,
         )
 
@@ -208,7 +190,7 @@ class SentinelDataModule(LightningDataModule):
             self.csv_file,
             self.chip_size,
             split='val',
-            transform=transform,
+            transform=self.transforms,
             token=self.token,
         )
 
@@ -217,7 +199,7 @@ class SentinelDataModule(LightningDataModule):
             self.train_dataset,
             batch_size=self.batch_size,
             shuffle=True,
-            num_workers=8,
+            num_workers=self.num_workers,
             drop_last=True,
             pin_memory=True,
         )
@@ -227,7 +209,7 @@ class SentinelDataModule(LightningDataModule):
             self.val_dataset,
             batch_size=self.batch_size,
             shuffle=False,
-            num_workers=8,
+            num_workers=self.num_workers,
             drop_last=True,
             pin_memory=True,
         )
