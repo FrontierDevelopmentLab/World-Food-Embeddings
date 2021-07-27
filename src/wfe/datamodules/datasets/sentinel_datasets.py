@@ -146,7 +146,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         return sample
 
     def __len__(self):
-        return len(self._path_and_chips)
+        return len(self._df)
 
 
 class SentinelTimeSeriesDataset(Dataset):
