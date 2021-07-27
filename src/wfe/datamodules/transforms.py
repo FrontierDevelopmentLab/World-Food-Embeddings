@@ -192,11 +192,11 @@ class ItemToTensor:
 class ItemDropKey:
     """Drops a key from an item"""
 
-    def __init__(self, key):
-        self.key = key
+    def __init__(self, keylist):
+        self.keylist = keylist
 
     def __call__(self, item: dict) -> dict:
-        return {k: v for k, v in item.items() if k != self.key}
+        return {k: v for k, v in item.items() if k not in self.keylist}
 
 
 class ItemNumpyToTensor:
@@ -373,7 +373,7 @@ class ItemToCuda:
         return item
 
 
-class ItemImageNetNormalizeAndPrepareForSegmentation:
+class ItemImageNetNormalize:
     def __init__(self):
         self.imagenet_normalization = imagenet_normalization()
         self.preprocess = transforms.Compose(
@@ -386,14 +386,11 @@ class ItemImageNetNormalizeAndPrepareForSegmentation:
     def __call__(self, item):
 
         img = item['chip'] / 10000
-        img = rescale_intensity(img)
+        img = rescale_intensity(img.cpu().detach().numpy())
         img = np.clip(img * 255.0, 0, 255).astype(np.uint8)
         img = img.squeeze().transpose(1, 2, 0)
         img_pil = Image.fromarray(img)
         item['chip'] = self.preprocess(img_pil)
-        item['chip'] = item['chip'].reshape(1, *item['chip'].shape)
-        item['label'] = item['label'].astype(np.float32)
-        item['label'] = item['label'].reshape(1, *item['label'].shape)
         return item
 
 
