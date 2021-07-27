@@ -1,0 +1,62 @@
+import numpy as np
+import torch
+import wfe.datamodules.transforms as wfetransforms
+from pytorch_lightning import Trainer
+from pytorch_lightning.callbacks import ModelCheckpoint
+from torchvision.transforms import Compose
+from wfe.datamodules.datasets.sentinel_datasets import S2_MEAN
+from wfe.datamodules.datasets.sentinel_datasets import S2_STD
+from wfe.datamodules.sentinel_datamodule import SentinelSupervisedDataModule
+from wfe.models.segmentation_model import SegmentationModel
+# Define some transforms
+
+transform = Compose(
+    [
+        wfetransforms.ItemBands([3, 2, 1]),
+        wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
+        wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
+        wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
+        wfetransforms.ComputeDaskToNumpy(['label', 'chip', 'mask'], np.int16),
+        wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),
+        wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
+        wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
+        wfetransforms.SupervisedTraining(),
+    ],
+)
+
+# Instantiate the DataModule
+ssdm = SentinelSupervisedDataModule(
+    zarr_root_dirs=['/raid/wfe/data/03_L1_South_England__2021-01-01__2021-05-30_nofilters'],
+    zarr_labels_root_dirs=['/raid/wfe/data/labels_se_digimap_2019_v2'],
+    csv_file='south_england.csv.gz',
+    zarr_patch_size=1000,
+    chip_size=224,
+    overwrite_csv=True,
+    rechunk=False,
+    transforms=transform,
+    split=(70, 20, 10),  # 70%, 30%, 10% splits
+    batch_size=16,
+    num_workers=7*7,
+)
+
+# Create CSV. This is a lightning standard, this will run only once
+ssdm.prepare_data()
+
+# Prepare the datasets. This is a lightning standard, this will run one time per GPU
+ssdm.setup()
+
+
+model_supervised = SegmentationModel(in_channels=3)
+# train_dataloader = ssdm.train_dataloader()
+# batch = next(iter(train_dataloader))
+# model_supervised.training_step(batch,0)
+
+checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_dolo', filename='{epoch}')
+trainer = Trainer(
+    gpus=[1, 2, 3, 4, 5, 6, 7],
+    accelerator='dp',
+    checkpoint_callback=checkpoint_callback,
+)
+
+
+trainer.fit(model_supervised, datamodule=ssdm)

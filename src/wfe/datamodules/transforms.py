@@ -112,7 +112,7 @@ class SouthEnglandLabelsCropNoCrop:
 
 class SouthEnglandLabelsDigimapCropNoCrop:
     def __call__(self, item: dict) -> dict:
-        item['label'] = ((item['label'] == 4)|(item['label'] == 3)) * 1  # as int [0,1]
+        item['label'] = ((item['label'] == 4) | (item['label'] == 3)) * 1  # as int [0,1]
         return item
 
 
@@ -449,6 +449,11 @@ class TimeSeriesTransform1:
         k = q
 
         return q, k
+
+
+class SupervisedTraining:
+    def __call__(self, item):
+        return item['chip'].permute(1, 0, 2, 3), item['label'].unsqueeze(0)
 
 
 def normalize_to_255(chip):
