@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import List
 from typing import Optional
 
@@ -466,6 +467,10 @@ def normalize_to_255(chip):
 def obtain_time_stamps_in_month(timestamps, i):
     start_date = '2021-0' + str(i) + '-01'
     end_date = '2021-0' + str(i + 1) + '-01'
+
+    start_date = datetime.strptime(start_date, '%Y-%m-%d')
+    end_date = datetime.strptime(end_date, '%Y-%m-%d')
+
     month_i_index_s = start_date < timestamps
     month_i_index_e = timestamps < end_date
     month_i_index = month_i_index_s * month_i_index_e
