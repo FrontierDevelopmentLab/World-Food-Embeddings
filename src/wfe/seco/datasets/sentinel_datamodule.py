@@ -21,7 +21,8 @@ class SentinelDataModuleWithLabels(LightningDataModule):
         token: Optional[str] = None,
         batch_size=32,
         chip_resize_to=128,
-        send_to_cuda=True
+        send_to_cuda=True,
+        num_workers=0
     ):
         assert normalization in ['imagenet', '0to255']
 
@@ -36,6 +37,7 @@ class SentinelDataModuleWithLabels(LightningDataModule):
         self.normalization = normalization
         self.chip_resize_to = chip_resize_to
         self.send_to_cuda = send_to_cuda
+        self.num_workers = num_workers
 
     def setup(self, stage=None):
 
@@ -50,13 +52,15 @@ class SentinelDataModuleWithLabels(LightningDataModule):
 
         transform = Compose([
             wfetransforms.ItemBands([3, 2, 1]),
-            #wfetransforms.ItemRemoveZeroRevisits(channels=[0, 1, 2]),
             wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),
-            #wfetransforms.ComputeDaskToNumpy(np.int16),
             #wfetransforms.ItemResize((self.chip_resize_to, self.chip_resize_to)),
-            #wfetransforms.ItemTopNRevisitsNoZeros(1, channels=[0, 1, 2]),
-            #wfetransforms.ItemDropKey(key='timestamps'),
-            #normalization_transform,
+
+            wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
+            wfetransforms.ItemTopNRevisitsNoZeros(3, channels=[0, 1, 2]),
+
+            wfetransforms.ItemDropKey(key='timestamps'),
+            wfetransforms.ComputeDaskToNumpy(np.int16),
+            normalization_transform,
             wfetransforms.ItemSelectTimeStep(0),
         ] + extra_transforms)
 
@@ -85,7 +89,7 @@ class SentinelDataModuleWithLabels(LightningDataModule):
             self.train_dataset,
             batch_size=self.batch_size,
             shuffle=True,
-            num_workers=8,
+            num_workers=self.num_workers,
             drop_last=True,
             pin_memory=False,
         )
@@ -95,7 +99,7 @@ class SentinelDataModuleWithLabels(LightningDataModule):
             self.val_dataset,
             batch_size=self.batch_size,
             shuffle=True,
-            num_workers=8,
+            num_workers=self.num_workers,
             drop_last=True,
             pin_memory=False,
         )

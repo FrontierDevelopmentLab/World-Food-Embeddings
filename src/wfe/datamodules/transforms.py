@@ -138,7 +138,7 @@ class SouthEnglandLabelsCropNoCrop:
 
 class SouthEnglandLabelsDigimapCropNoCrop:
     def __call__(self, item: dict) -> dict:
-        item['label'] = (item['label'] == 4) * 1  # as int [0,1]
+        item['label'] = ((item['label'] == 4)|(item['label'] == 3)) * 1  # as int [0,1]
         return item
 
 

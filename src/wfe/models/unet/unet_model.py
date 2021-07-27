@@ -9,7 +9,7 @@ import torch
 import os
 from tqdm import tqdm
 from .unet_parts import *
-
+from torch import Tensor
 from .dice_loss import dice_coeff
 from torch.utils.tensorboard import SummaryWriter
 from torch import optim
@@ -20,11 +20,15 @@ class UNet(nn.Module):
                  bilinear=True, 
                  dir_checkpoint = 'unet_checkpoints/',
                  image_key = 'image',
-                 mask_key = 'mask'):
+                 mask_key = 'mask',
+                 lr = 0.0001
+                 ):
 
         super(UNet, self).__init__()
 
         assert n_classes>1, "must have 2 or more classes"
+
+        self.hparams = {'lr': lr}
 
         self.n_channels = n_channels
         self.n_classes = n_classes
@@ -46,6 +50,8 @@ class UNet(nn.Module):
         self.image_key = image_key
         self.mask_key = mask_key
 
+        self.loss = nn.CrossEntropyLoss()
+
     def forward(self, x):
         x1 = self.inc(x)
         x2 = self.down1(x1)
@@ -58,6 +64,41 @@ class UNet(nn.Module):
         x = self.up4(x, x1)
         logits = self.outc(x)
         return nn.Softmax2d()(logits)
+
+    ## legacy ----
+
+    def configure_optimizers(self) -> dict:
+        # self.hparams available because we called self.save_hyperparameters()
+
+        optimizer = optim.RMSprop(self.parameters(), lr=self.hparams['lr'], weight_decay=1e-8, momentum=0.9)
+        scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, 'min' if self.n_classes > 1 else 'max', patience=2)
+
+        return {"optimizer": optimizer, "lr_scheduler": scheduler, "monitor": "val/loss"}
+
+
+
+    def training_step(self, batch: tuple, batch_idx: int) -> Tensor:
+
+        imgs = batch[self.image_key]
+        true_masks = batch[self.mask_key]
+        assert imgs.shape[1] == self.n_channels, \
+            f'Network has been defined with {neselft.n_channels} input channels, ' \
+            f'but loaded images have {self.shape[1]} channels. Please check that ' \
+            'the images are loaded correctly.'
+
+        imgs       = imgs.type(torch.float32)
+        true_masks = true_masks.type(torch.long)
+
+        if len(true_masks.shape)==4:
+            assert true_masks.shape[1] == 1, "4D masks must have only one channel"
+            true_masks = true_masks[:,0,:,:]
+
+        masks_pred = self(imgs)
+        loss = self.loss(masks_pred, true_masks)
+        return {'loss': loss}
+
+    def validation_step(self, batch: tuple, batch_idx: int) -> Tensor:
+        return self.training_step(batch, batch_idx)
 
 
     def train_net(self,
@@ -81,8 +122,10 @@ class UNet(nn.Module):
             Checkpoints:         {save_cp}
         ''')
 
-        optimizer = optim.RMSprop(self.parameters(), lr=lr, weight_decay=1e-8, momentum=0.9)
-        scheduler = optim.lr_scheduler.ReduceLROnPlateau(optimizer, 'min' if self.n_classes > 1 else 'max', patience=2)
+        optimizers = self.configure_optimizers()
+        optimizer = optimizers['optimizer']
+        scheduler = optimizers['lr_scheduler']
+
         loss_fn = nn.CrossEntropyLoss()
         self.loss_hist = []
         for epoch in range(epochs):
@@ -90,23 +133,11 @@ class UNet(nn.Module):
 
             epoch_loss = 0
             with tqdm(total=n_train, desc=f'Epoch {epoch + 1}/{epochs}', unit='img') as pbar:
-                for batch in train_loader:
-                    imgs = batch[self.image_key]
-                    true_masks = batch[self.mask_key]
-                    assert imgs.shape[1] == self.n_channels, \
-                        f'Network has been defined with {neselft.n_channels} input channels, ' \
-                        f'but loaded images have {self.shape[1]} channels. Please check that ' \
-                        'the images are loaded correctly.'
+                for batch_idx, batch in enumerate(train_loader):
 
-                    imgs       = imgs.type(torch.float32)
-                    true_masks = true_masks.type(torch.long)
+                    ts = self.training_step(batch, batch_idx)
+                    loss = ts['loss']
 
-                    if len(true_masks.shape)==4:
-                        assert true_masks.shape[1] == 1, "4D masks must have only one channel"
-                        true_masks = true_masks[:,0,:,:]
-
-                    masks_pred = self(imgs)
-                    loss = loss_fn(masks_pred, true_masks)
                     epoch_loss += loss.item()
                     writer.add_scalar('Loss/train', loss.item(), global_step)
 
@@ -117,7 +148,7 @@ class UNet(nn.Module):
                     nn.utils.clip_grad_value_(self.parameters(), 0.1)
                     optimizer.step()
 
-                    pbar.update(imgs.shape[0])
+                    pbar.update(len(batch[self.image_key]))
                     global_step += 1
 
 

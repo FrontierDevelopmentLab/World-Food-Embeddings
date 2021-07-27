@@ -9,7 +9,8 @@ import pandas as pd
 from gcsfs import GCSMap
 from torch.utils.data import Dataset
 from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
-import zarr
+import dask.array as da
+
 
 RGB_BANDS = ['B4', 'B3', 'B2']
 S2_MEAN = np.array(
@@ -149,7 +150,6 @@ class SentinelTimeSeriesCSVDatasetLabels(Dataset):
 
         self.transform = transform
         self._labels_base_path = labels_base_path
-        self.cache = LRUCache(max_capacity=1000)
 
     def read_chip(self, path, chip_start, patch_id):
         mask_path = 'mask'.join(path.rsplit('data', 1))
