@@ -1,4 +1,5 @@
 import torch
+import torchmetrics
 from pytorch_lightning import LightningModule
 from torch.nn import BCEWithLogitsLoss
 from wfe.models.modules.simple_cnn import CNN3D
@@ -20,7 +21,15 @@ class SegmentationModel(LightningModule):
         label = batch[1]
         pred = self(img_stack)
         loss = self.criterion(pred, label)
+
+        sig_pred = torch.sigmoid(pred)
+
+        acc = torchmetrics.functional.accuracy(sig_pred, label.int())
+        iou = torchmetrics.functional.iou(sig_pred, label.int())
+
         self.log('train/loss', loss, prog_bar=True)
+        self.log('train/acc', acc, prog_bar=True)
+        self.log('train/iou', iou, prog_bar=True)
         return loss
 
     def validation_step(self, batch, batch_idx):
@@ -28,7 +37,15 @@ class SegmentationModel(LightningModule):
         label = batch[1]
         pred = self(img_stack)
         loss = self.criterion(pred, label)
+
+        sig_pred = torch.sigmoid(pred)
+
+        acc = torchmetrics.functional.accuracy(sig_pred, label.int())
+        iou = torchmetrics.functional.iou(sig_pred, label.int())
+
         self.log('val/loss', loss, prog_bar=True)
+        self.log('val/acc', acc, prog_bar=True)
+        self.log('val/iou', iou, prog_bar=True)
         return loss
 
     def configure_optimizers(self):

@@ -38,6 +38,7 @@ install_requires = [
     'google-cloud-pubsub',
     'kornia',
     'loguru',
+    'torchmetrics',
 ]  # alternatively, read from `requirements.txt`
 
 with open('src/wfe/seco/requirements.txt') as fp:
