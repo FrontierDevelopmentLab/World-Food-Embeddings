@@ -14,21 +14,21 @@ from wfe.models.modules.simple_cnn import CNN3D
 
 class MocoV2(LightningModule):
 
-    def __init__(self, base_encoder, emb_dim, num_negatives, emb_spaces=1, *args, **kwargs):
+    def __init__(self, base_encoder, encoder_output_dim, emb_dim, num_negatives, emb_spaces=1, *args, **kwargs):
         super().__init__()
         self.save_hyperparameters()
 
         # create the encoders
 
-        self.encoder_q = CNN3D(3)
-        self.encoder_k = CNN3D(3)
+        self.encoder_q = base_encoder
+        self.encoder_k = base_encoder
 
         for param_q, param_k in zip(self.encoder_q.parameters(), self.encoder_k.parameters()):
             param_k.data.copy_(param_q.data)  # initialize
             param_k.requires_grad = False  # not update by gradient
 
         # create the projection heads
-        self.mlp_dim = 512
+        self.mlp_dim = encoder_output_dim
         self.heads_q = nn.ModuleList([
             nn.Sequential(nn.Linear(self.mlp_dim, self.mlp_dim), nn.ReLU(), nn.Linear(self.mlp_dim, emb_dim))
             for _ in range(emb_spaces)

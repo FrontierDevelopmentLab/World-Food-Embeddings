@@ -76,38 +76,6 @@ class UNet3D(nn.Module):
 
         self.module_shape = 8
 
-    def forward(self, x):
-        if self.pad_input_if_needed:
-            # pad the input if needed so that its rows and cols are divisible by 8
-            shape_tensor = np.array(list(x.shape))[-2:].astype(np.int64)
-            shape_new_tensor = np.ceil(
-                shape_tensor.astype(np.float32) /
-                self.module_shape,
-            ).astype(np.int64) * self.module_shape
-
-            if np.all(shape_tensor == shape_new_tensor):
-                return self.run_forward(x)
-
-            pad_to_add = shape_new_tensor - shape_tensor
-            # padding order: (left, right, top, bottom, front, back)
-            pad = (0, pad_to_add[1], 0, pad_to_add[0], 0, 0)
-            refl_pad_result = nn.functional.pad(x, pad=pad)
-            #refl_pad_layer = torch.nn.ReflectionPad2d(padding=(0, pad_to_add[1], 0, pad_to_add[0]))
-            #refl_pad_result = refl_pad_layer(x)
-
-            pred_padded = self.run_forward(refl_pad_result)
-            slice_ = (
-                slice(None),  # B
-                slice(None),  # C
-                slice(None),  # T
-                slice(0, shape_new_tensor[0] - pad_to_add[0]),  # H
-                slice(0, shape_new_tensor[1] - pad_to_add[1]),
-            )  # W
-
-            return pred_padded[slice_]
-        else:
-            return self.run_forward(x)
-
     def upsample_clamp(self, x, min=0, max=255):
         s = self.upsample.scale_factor
         B, C, T, H, W = x.shape
@@ -117,7 +85,7 @@ class UNet3D(nn.Module):
         x = x.reshape(B, C, T, int(H*s[0]), int(W*s[1]))
         return x.clamp(min=min, max=max)
 
-    def run_forward(self, x):
+    def forward(self, x):
 
         conv1 = self.dconv_down1(x)
         x = self.maxpool(conv1)
