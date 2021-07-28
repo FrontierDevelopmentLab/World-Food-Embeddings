@@ -1,3 +1,4 @@
+import torch
 import wandb
 from pytorch_lightning import Callback
 from pytorch_lightning import Trainer
@@ -50,7 +51,7 @@ class LogImagePredictions(Callback):
             # run the batch through the network
             val_imgs = val_imgs.to(device=pl_module.device)
             logits = pl_module(val_imgs)
-            preds = logits
+            preds = torch.sigmoid(logits)
 
             # log the images as wandb Image
             experiment.log(

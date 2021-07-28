@@ -40,8 +40,8 @@ ssdm = SentinelSupervisedDataModule(
     rechunk=False,
     transforms=transform,
     split=(70, 20, 10),  # 70%, 30%, 10% splits
-    batch_size=16,
-    num_workers=80,
+    batch_size=4,
+    num_workers=40,
 )
 
 # Create CSV. This is a lightning standard, this will run only once
@@ -61,8 +61,8 @@ checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_dolo', filename='{e
 wandb_logger = WandbLogger(name='without_sigmoid', project='wfe')
 
 trainer = Trainer(
-    gpus=[1, 2, 3, 4, 5, 6, 7],
-    accelerator='dp',
+    gpus=1,
+    accelerator='ddp',
     checkpoint_callback=checkpoint_callback,
     callbacks=[LogImagePredictions()],
     logger=wandb_logger,
