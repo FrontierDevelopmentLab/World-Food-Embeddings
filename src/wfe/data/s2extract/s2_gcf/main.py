@@ -29,8 +29,6 @@ BANDS = [
     'B09',
     'B11',
     'B12',
-    'mndwi',
-    'ndwi',
 ]
 
 PROJECT = 'fdl-europe-world-food'
