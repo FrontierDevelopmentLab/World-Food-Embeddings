@@ -435,7 +435,8 @@ def normalize_to_255(chip):
     img = chip / 10000
     img = rescale_intensity(img)
     img = np.clip(img * 255.0, 0, 255).astype(np.uint8)
-    img = img.transpose(1, 2, 0)
+    if len(img.shape)==3:
+        img = img.transpose(1, 2, 0)
     img_pil = Image.fromarray(img)
     return img_pil
 
