@@ -8,28 +8,21 @@ from pytorch_lightning import Trainer
 from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.loggers import TensorBoardLogger
 from pytorch_lightning.plugins import DDPPlugin
+from pytorch_lightning.loggers import WandbLogger
 
 from wfe.datamodules import sentinel_datamodule
-from wfe.seco.models.moco2_module import MocoV2
+from wfe.models.modules.moco2_module import MocoV2
 import wfe.datamodules.transforms as wfetransforms 
 
 from torchvision.transforms import Compose
 warnings.simplefilter('ignore', UserWarning)
 
-# test
-####
-
-# from models.ssl_online import SSLOnlineEvaluator
-
-
-# def get_experiment_name(hparams):
-#    data_name = os.path.basename(hparams.data_dir)
-#   breakpoint()
-#   name = f'{hparams.base_encoder}-{data_name}-{hparams.data_mode}-epochs={hparams.max_epochs}'
-#    return name
+import warnings
+warnings.filterwarnings("ignore")
 
 
 if __name__ == '__main__':
+
     parser = ArgumentParser()
     parser = Trainer.add_argparse_args(parser)
     parser = MocoV2.add_model_specific_args(parser)
@@ -96,10 +89,15 @@ if __name__ == '__main__':
     model.use_ddp=False
     model.use_ddp2=False
 
+    from datetime import datetime
+    datestr = datetime.now().strftime("%Y-%m-%d_%H:%S")
+
+    wandb_logger = WandbLogger(name=f'seco_{datestr}', project='seco')
+
     trainer = Trainer.from_argparse_args(
         args,
         gpus = [2,3,4,5],
-        logger=logger,
+        logger=wandb_logger,
         limit_train_batches=1.,
         checkpoint_callback=checkpoint_callback,
         callbacks=[
