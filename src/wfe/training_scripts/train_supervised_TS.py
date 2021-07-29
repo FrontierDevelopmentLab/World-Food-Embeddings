@@ -62,7 +62,7 @@ checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_dolo', filename='{e
 wandb_logger = WandbLogger(name='Supervised Unet3d', project='UNET3D')
 
 trainer = Trainer(
-    gpus=-1,
+    gpus=[5],
     accelerator='ddp',
     checkpoint_callback=checkpoint_callback,
     callbacks=[LogImagePredictions()],
