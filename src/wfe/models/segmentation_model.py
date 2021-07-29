@@ -67,6 +67,7 @@ def get_model(encoder, in_channels, model_choice='UNet3D'):
     if model_choice == 'UNet3D':
         if encoder is None:
             encoder = UNet3DEncoder(in_channels=3)
+            model = UNet3D(encoder)
         else:
             model = UNet3D(encoder)
     return model
