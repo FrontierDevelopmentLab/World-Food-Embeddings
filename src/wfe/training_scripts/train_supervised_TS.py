@@ -41,8 +41,8 @@ ssdm = SentinelSupervisedDataModule(
     rechunk=False,
     transforms=transform,
     split=(70, 20, 10),  # 70%, 30%, 10% splits
-    batch_size=1,
-    num_workers=10,
+    batch_size=12,
+    num_workers=30,
 )
 
 # Create CSV. This is a lightning standard, this will run only once
@@ -59,15 +59,16 @@ model_supervised = SegmentationModel(in_channels=3)
 
 checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_dolo', filename='{epoch}')
 
-wandb_logger = WandbLogger(name='encoder', project='UNET3D')
+wandb_logger = WandbLogger(name='Supervised Unet3d', project='UNET3D')
 
 trainer = Trainer(
-    gpus=[7],
+    gpus=-1,
+    accelerator='ddp',
     checkpoint_callback=checkpoint_callback,
     callbacks=[LogImagePredictions()],
     logger=wandb_logger,
-    limit_train_batches=0.01,
-    limit_val_batches=0.01,
+    limit_train_batches=1.0,
+    limit_val_batches=1.0,
 )
 
 

@@ -1,5 +1,4 @@
 import torch
-import torch.nn.functional as F
 from torch import nn
 from wfe.models.modules.conv_blocks import double_conv3D
 
@@ -31,35 +30,44 @@ class UNet3D(nn.Module):
         self.dropout = torch.nn.Dropout3d(dropout_rate)
 
         self.dconv_up3 = double_conv3D(
-            in_channels=256+512, out_channels=256,
+            in_channels=256 + 512,
+            out_channels=256,
             kernel_size=kernel_size,
-            relu_type=relu_type, use_batch_norm=use_batch_norm,
+            relu_type=relu_type,
+            use_batch_norm=use_batch_norm,
         )
         self.dconv_up2 = double_conv3D(
-            in_channels=128+256, out_channels=128,
+            in_channels=128 + 256,
+            out_channels=128,
             kernel_size=kernel_size,
-            relu_type=relu_type, use_batch_norm=use_batch_norm,
+            relu_type=relu_type,
+            use_batch_norm=use_batch_norm,
         )
         self.dconv_up1 = double_conv3D(
-            in_channels=64+128, out_channels=64,
+            in_channels=64 + 128,
+            out_channels=64,
             kernel_size=kernel_size,
-            relu_type=relu_type, use_batch_norm=use_batch_norm,
+            relu_type=relu_type,
+            use_batch_norm=use_batch_norm,
         )  # (64,5,224,224)
 
         self.conv_last = nn.Conv3d(
-            64, n_class,
+            64,
+            n_class,
             kernel_size=(time_window, 1, 1),
         )
-        self.upsample = nn.Upsample(scale_factor=(2, 2), mode='bicubic', align_corners=True)
+        self.upsample = nn.Upsample(
+            scale_factor=(2, 2), mode='bicubic', align_corners=True,
+        )
         self.encoder = encoder
 
     def forward(self, x):
         conv_1 = self.encoder.down_conv1(x)
-        x = F.max_pool3d(conv_1, kernel_size=(1, 2, 2), stride=(1, 2, 2))
+        x = self.encoder.max_pool1(conv_1)
         conv_2 = self.encoder.down_conv2(x)
-        x = F.max_pool3d(conv_2, kernel_size=(1, 2, 2), stride=(1, 2, 2))
+        x = self.encoder.max_pool2(conv_2)
         conv_3 = self.encoder.down_conv3(x)
-        x = F.max_pool3d(conv_3, kernel_size=(1, 2, 2), stride=(1, 2, 2))
+        x = self.encoder.max_pool3(conv_3)
         x = self.encoder.down_conv4(x)
 
         x = self.upsample_clamp(x)
