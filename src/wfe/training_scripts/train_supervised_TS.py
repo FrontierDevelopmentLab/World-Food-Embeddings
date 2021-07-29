@@ -72,7 +72,6 @@ if __name__ == '__main__':
         logger=wandb_logger,
         limit_train_batches=1.0,
         limit_val_batches=1.0,
-        precision=16,
     )
 
     trainer.fit(model_supervised, datamodule=ssdm)
