@@ -29,12 +29,14 @@ class MocoV2(LightningModule):
         # create the encoders
         self.encoder_q = base_encoder
 
-        self.encoder_q = nn.Sequential(
-            *list(self.encoder_q.children())[:-1], nn.Flatten(),
-        )
-        self.encoder_k = nn.Sequential(
-            *list(self.encoder_q.children())[:-1], nn.Flatten(),
-        )
+        self.encoder_q = self.encoder_q
+        # nn.Sequential(
+        #   *list(self.encoder_q.children())[:]
+        # )
+        self.encoder_k = self.encoder_q
+        # nn.Sequential(
+        #   *list(self.encoder_q.children())[:]
+        # )
 
         for param_q, param_k in zip(
             self.encoder_q.parameters(), self.encoder_k.parameters(),
@@ -118,7 +120,6 @@ class MocoV2(LightningModule):
         Output:
             logits, targets
         """
-
         # update the key encoder
         self._momentum_update_key_encoder()
 
@@ -190,7 +191,6 @@ class MocoV2(LightningModule):
             img_k = [img_k]
 
         output, target = self(img_q, img_k)
-
         losses = []
         accuracies = []
         for out in output:
@@ -199,6 +199,10 @@ class MocoV2(LightningModule):
         loss = torch.sum(torch.stack(losses))
 
         log = {'train_loss': loss}
+        # mean value of the dot products of the positives  (should be large)
+        log = {'pos_logits': output[0][:, 0].mean()*self.hparams.softmax_temperature}
+        # mean value of the dot products of the negatives   (should be close to zero)
+        log = {'neg_logits': output[0][:, 1:].mean()*self.hparams.softmax_temperature}
         for i, acc in enumerate(accuracies):
             log[f'train_acc/subspace{i}'] = acc
 
