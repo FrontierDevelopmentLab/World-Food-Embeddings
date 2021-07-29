@@ -1,4 +1,3 @@
-import torch
 from torch import nn
 from wfe.models.modules.conv_blocks import double_conv3D
 
@@ -54,7 +53,6 @@ class UNet3DEncoder(nn.Module):
         self.max_pool2 = nn.MaxPool3d(kernel_size=(1, 2, 2), stride=(1, 2, 2))
         self.max_pool3 = nn.MaxPool3d(kernel_size=(1, 2, 2), stride=(1, 2, 2))
         self.adaptive_avg_pool_3d = nn.AdaptiveAvgPool3d(1)
-        self.head = nn.Linear(512, 1)
 
     def forward(self, x):
         x = self.down_conv1(x)
@@ -65,7 +63,5 @@ class UNet3DEncoder(nn.Module):
         x = self.max_pool3(x)
         x = self.down_conv4(x)
         x = self.adaptive_avg_pool_3d(x)
-        x = torch.flatten(x)
-        x = self.head(x)
-
+        x = x.squeeze()  # Nx512
         return x
