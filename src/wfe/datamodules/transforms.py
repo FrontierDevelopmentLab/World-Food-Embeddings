@@ -452,7 +452,7 @@ class TimeSeriesTransform1:
 
         k = q
 
-        return q, k
+        return q, [k]
 
 
 class SupervisedTraining:
