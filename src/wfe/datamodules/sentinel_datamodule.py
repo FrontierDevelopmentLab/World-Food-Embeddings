@@ -4,11 +4,26 @@ from typing import List
 from typing import Optional
 from typing import Tuple
 
+import torch
 from loguru import logger
 from pytorch_lightning import LightningDataModule
 from torch.utils.data import DataLoader
 from wfe.datamodules.datasets.sentinel_datasets import CSVDatasetBuilder
 from wfe.datamodules.datasets.sentinel_datasets import SentinelTimeSeriesCSVDataset
+
+
+def worker_init_fn(worker_id):
+    """Configures each dataset worker process.
+
+    Just has one job!  To call SatelliteDataset.per_worker_init().
+    """
+    # get_worker_info returns information specific to each worker process.
+    worker_info = torch.utils.data.get_worker_info()
+    if worker_info is None:
+        print('worker_info is None!')
+    else:
+        dataset_obj = worker_info.dataset  # The Dataset copy in this worker process.
+        dataset_obj.per_worker_init()
 
 
 class SentinelSupervisedDataModule(LightningDataModule):
@@ -100,6 +115,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
             batch_size=self.batch_size,
             shuffle=True,
             num_workers=self.num_workers,
+            worker_init_fn=worker_init_fn,
             drop_last=True,
             pin_memory=True,
         )
@@ -110,6 +126,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
             batch_size=self.batch_size,
             shuffle=False,
             num_workers=self.num_workers,
+            worker_init_fn=worker_init_fn,
             drop_last=True,
             pin_memory=True,
         )
