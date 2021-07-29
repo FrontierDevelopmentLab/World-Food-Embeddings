@@ -9,6 +9,7 @@ from wfe.callbacks.wandb_callbacks import LogImagePredictions
 from wfe.datamodules.datasets.sentinel_datasets import S2_MEAN
 from wfe.datamodules.datasets.sentinel_datasets import S2_STD
 from wfe.datamodules.sentinel_datamodule import SentinelSupervisedDataModule
+from wfe.models.modules.unet3d_encoder import UNet3DEncoder
 from wfe.models.segmentation_model import SegmentationModel
 
 # Define some transforms
@@ -36,12 +37,12 @@ ssdm = SentinelSupervisedDataModule(
     csv_file='south_england.csv.gz',
     zarr_patch_size=1000,
     chip_size=224,
-    overwrite_csv=True,
+    overwrite_csv=False,
     rechunk=False,
     transforms=transform,
     split=(70, 20, 10),  # 70%, 30%, 10% splits
-    batch_size=4,
-    num_workers=40,
+    batch_size=1,
+    num_workers=10,
 )
 
 # Create CSV. This is a lightning standard, this will run only once
@@ -50,7 +51,7 @@ ssdm.prepare_data()
 # Prepare the datasets. This is a lightning standard, this will run one time per GPU
 ssdm.setup()
 
-
+encoder = UNet3DEncoder(in_channels=3)
 model_supervised = SegmentationModel(in_channels=3)
 # train_dataloader = ssdm.train_dataloader()
 # batch = next(iter(train_dataloader))
@@ -58,16 +59,15 @@ model_supervised = SegmentationModel(in_channels=3)
 
 checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_dolo', filename='{epoch}')
 
-wandb_logger = WandbLogger(name='without_sigmoid', project='wfe')
+wandb_logger = WandbLogger(name='encoder', project='UNET3D')
 
 trainer = Trainer(
-    gpus=1,
-    accelerator='ddp',
+    gpus=[7],
     checkpoint_callback=checkpoint_callback,
     callbacks=[LogImagePredictions()],
     logger=wandb_logger,
-    limit_train_batches=1.0,
-    limit_val_batches=1.0,
+    limit_train_batches=0.01,
+    limit_val_batches=0.01,
 )
 
 

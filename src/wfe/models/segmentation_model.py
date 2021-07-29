@@ -4,6 +4,7 @@ from pytorch_lightning import LightningModule
 from torch.nn import BCEWithLogitsLoss
 from wfe.models.modules.simple_cnn import CNN3D
 from wfe.models.modules.unet3d import UNet3D
+from wfe.models.modules.unet3d_encoder import UNet3DEncoder
 
 
 class SegmentationModel(LightningModule):
@@ -59,5 +60,6 @@ def get_model(in_channels, model_choice='UNet3D'):
         model = CNN3D(in_channels)
 
     if model_choice == 'UNet3D':
-        model = UNet3D(in_channels)
+        encoder = UNet3DEncoder(in_channels=3)
+        model = UNet3D(encoder)
     return model

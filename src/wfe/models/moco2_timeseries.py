@@ -7,38 +7,67 @@ from pl_bolts.metrics import precision_at_k
 from pytorch_lightning import LightningModule
 from torch import nn
 from torch import optim
-from wfe.models.modules.simple_cnn import CNN3D
+
 # Load our simple CNN3D model
 # import torchvision
 
 
 class MocoV2(LightningModule):
-
-    def __init__(self, base_encoder, encoder_output_dim, emb_dim, num_negatives, emb_spaces=1, *args, **kwargs):
+    def __init__(
+        self,
+        base_encoder,
+        encoder_output_dim,
+        emb_dim,
+        num_negatives,
+        emb_spaces=1,
+        *args,
+        **kwargs,
+    ):
         super().__init__()
         self.save_hyperparameters()
 
         # create the encoders
-
         self.encoder_q = base_encoder
-        self.encoder_k = base_encoder
 
-        for param_q, param_k in zip(self.encoder_q.parameters(), self.encoder_k.parameters()):
+        self.encoder_q = nn.Sequential(
+            *list(self.encoder_q.children())[:-1], nn.Flatten(),
+        )
+        self.encoder_k = nn.Sequential(
+            *list(self.encoder_q.children())[:-1], nn.Flatten(),
+        )
+
+        for param_q, param_k in zip(
+            self.encoder_q.parameters(), self.encoder_k.parameters(),
+        ):
             param_k.data.copy_(param_q.data)  # initialize
             param_k.requires_grad = False  # not update by gradient
 
         # create the projection heads
         self.mlp_dim = encoder_output_dim
-        self.heads_q = nn.ModuleList([
-            nn.Sequential(nn.Linear(self.mlp_dim, self.mlp_dim), nn.ReLU(), nn.Linear(self.mlp_dim, emb_dim))
-            for _ in range(emb_spaces)
-        ])
-        self.heads_k = nn.ModuleList([
-            nn.Sequential(nn.Linear(self.mlp_dim, self.mlp_dim), nn.ReLU(), nn.Linear(self.mlp_dim, emb_dim))
-            for _ in range(emb_spaces)
-        ])
+        self.heads_q = nn.ModuleList(
+            [
+                nn.Sequential(
+                    nn.Linear(self.mlp_dim, self.mlp_dim),
+                    nn.ReLU(),
+                    nn.Linear(self.mlp_dim, emb_dim),
+                )
+                for _ in range(emb_spaces)
+            ],
+        )
+        self.heads_k = nn.ModuleList(
+            [
+                nn.Sequential(
+                    nn.Linear(self.mlp_dim, self.mlp_dim),
+                    nn.ReLU(),
+                    nn.Linear(self.mlp_dim, emb_dim),
+                )
+                for _ in range(emb_spaces)
+            ],
+        )
 
-        for param_q, param_k in zip(self.heads_q.parameters(), self.heads_k.parameters()):
+        for param_q, param_k in zip(
+            self.heads_q.parameters(), self.heads_k.parameters(),
+        ):
             param_k.data.copy_(param_q.data)  # initialize
             param_k.requires_grad = False  # not update by gradient
 
@@ -53,12 +82,16 @@ class MocoV2(LightningModule):
         """
         Momentum update of the key encoder
         """
-        for param_q, param_k in zip(self.encoder_q.parameters(), self.encoder_k.parameters()):
+        for param_q, param_k in zip(
+            self.encoder_q.parameters(), self.encoder_k.parameters(),
+        ):
             em = self.hparams.encoder_momentum
-            param_k.data = param_k.data * em + param_q.data * (1. - em)
-        for param_q, param_k in zip(self.heads_q.parameters(), self.heads_k.parameters()):
+            param_k.data = param_k.data * em + param_q.data * (1.0 - em)
+        for param_q, param_k in zip(
+            self.heads_q.parameters(), self.heads_k.parameters(),
+        ):
             em = self.hparams.encoder_momentum
-            param_k.data = param_k.data * em + param_q.data * (1. - em)
+            param_k.data = param_k.data * em + param_q.data * (1.0 - em)
 
     @torch.no_grad()
     def _dequeue_and_enqueue(self, keys, queue_idx):
@@ -72,7 +105,7 @@ class MocoV2(LightningModule):
         assert self.hparams.num_negatives % batch_size == 0  # for simplicity
 
         # replace the keys at ptr (dequeue and enqueue)
-        self.queue[queue_idx, :, ptr:ptr + batch_size] = keys.T
+        self.queue[queue_idx, :, ptr: ptr + batch_size] = keys.T
         ptr = (ptr + batch_size) % self.hparams.num_negatives  # move pointer
 
         self.queue_ptr[queue_idx] = ptr
@@ -123,11 +156,19 @@ class MocoV2(LightningModule):
             z_pos = z_k[i]
             z_neg = self.queue[i].clone().detach()
             if i > 0:  # embedding space 0 is invariant to all augmentations
-                z_neg = torch.cat([z_neg, *(z_k[j].T for j in range(self.hparams.emb_spaces) if j != i)], dim=1)
+                z_neg = torch.cat(
+                    [
+                        z_neg,
+                        *(z_k[j].T for j in range(self.hparams.emb_spaces) if j != i),
+                    ],
+                    dim=1,
+                )
 
             # compute logits
             # Einstein sum is more intuitive
-            l_pos = torch.einsum('nc,nc->n', z_q, z_pos).unsqueeze(-1)  # positive logits: Nx1
+            l_pos = torch.einsum('nc,nc->n', z_q, z_pos).unsqueeze(
+                -1,
+            )  # positive logits: Nx1
             l_neg = torch.einsum('nc,ck->nk', z_q, z_neg)  # negative logits: NxK
 
             l = torch.cat([l_pos, l_neg], dim=1)  # logits: Nx(1+K)
@@ -167,7 +208,8 @@ class MocoV2(LightningModule):
     def configure_optimizers(self):
         params = chain(self.encoder_q.parameters(), self.heads_q.parameters())
         optimizer = optim.SGD(
-            params, self.hparams.learning_rate,
+            params,
+            self.hparams.learning_rate,
             momentum=self.hparams.momentum,
             weight_decay=self.hparams.weight_decay,
         )
@@ -197,8 +239,7 @@ def concat_all_gather(tensor):
     *** Warning ***: torch.distributed.all_gather has no gradient.
     """
     tensors_gather = [
-        torch.ones_like(tensor)
-        for _ in range(torch.distributed.get_world_size())
+        torch.ones_like(tensor) for _ in range(torch.distributed.get_world_size())
     ]
     torch.distributed.all_gather(tensors_gather, tensor, async_op=False)
 
