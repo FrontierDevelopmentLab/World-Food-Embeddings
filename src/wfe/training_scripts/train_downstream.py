@@ -1,0 +1,80 @@
+from copy import deepcopy
+
+import numpy as np
+import torch
+import wfe.datamodules.transforms as wfetransforms
+from pytorch_lightning import Trainer
+from pytorch_lightning.callbacks import ModelCheckpoint
+from torchvision.transforms import Compose
+from wfe.datamodules.datasets.sentinel_datasets import S2_MEAN
+from wfe.datamodules.datasets.sentinel_datasets import S2_STD
+from wfe.datamodules.sentinel_datamodule import SentinelSupervisedDataModule
+from wfe.models.moco2_timeseries import MocoV2
+from wfe.models.segmentation_model import SegmentationModel
+
+# GET THE BACKBONE
+# load encoder and fine tune the unet!
+ckpt_path = './checkpoints_unsupervised_3DUnet/epoch=1.ckpt'
+model_pretrained = MocoV2.load_from_checkpoint(ckpt_path)
+backbone = deepcopy(model_pretrained.encoder_q)
+# load 3d unet with pretrained backbone
+model_pretrained_backbone = SegmentationModel(in_channels=3, encoder=backbone)
+
+# ADD IT TO THE FULL UNET
+
+checkpoint_callback = ModelCheckpoint(
+    dirpath='./checkpoints_downstream',
+    filename='{epoch}',
+)  # train supervised model with froozen unet
+
+trainer_downstream = Trainer(
+    gpus=[4],
+    accelerator='ddp',
+    checkpoint_callback=checkpoint_callback,
+    limit_train_batches=1.0,
+    limit_val_batches=1.0,
+    max_epochs=2,
+)
+
+# DATASET FOR DOWNSTREAM
+
+transform_supervised = Compose(
+    [
+        wfetransforms.ItemBands([3, 2, 1]),
+        wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
+        wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
+        wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
+        wfetransforms.ComputeDaskToNumpy(['label', 'chip', 'mask'], np.int16),
+        wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),
+        wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
+        wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
+        wfetransforms.SupervisedTraining(),
+    ],
+)
+
+# Instantiate the DataModule
+ssdm = SentinelSupervisedDataModule(
+    zarr_root_dirs=[
+        '/raid/wfe/data/03_L1_South_England__2021-01-01__2021-05-30_nofilters',
+    ],
+    zarr_labels_root_dirs=['/raid/wfe/data/labels_se_digimap_2019_v2'],
+    csv_file='south_england.csv.gz',
+    zarr_patch_size=1000,
+    chip_size=224,
+    overwrite_csv=False,
+    rechunk=False,
+    transforms=transform_supervised,
+    split=(70, 20, 10),  # 70%, 30%, 10% splits
+    batch_size=8,
+    num_workers=0,
+)
+
+# Create CSV. This is a lightning standard, this will run only once
+ssdm.prepare_data()
+# Prepare the datasets. This is a lightning standard, this will run one time per GPU
+ssdm.setup()
+
+
+# TRAIN DOWNSTREAM
+
+trainer_downstream.fit(model_pretrained_backbone, datamodule=ssdm)
