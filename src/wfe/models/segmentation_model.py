@@ -8,10 +8,11 @@ from wfe.models.modules.unet3d_encoder import UNet3DEncoder
 
 
 class SegmentationModel(LightningModule):
-    def __init__(self, in_channels):
+    def __init__(self, in_channels, encoder=None):
         super().__init__()
         self.criterion = BCEWithLogitsLoss()
-        self.model = get_model(in_channels)
+        self.encoder = encoder
+        self.model = get_model(self.encoder, in_channels)
 
     def forward(self, x):
         res = self.model(x)
@@ -50,16 +51,22 @@ class SegmentationModel(LightningModule):
         return loss
 
     def configure_optimizers(self):
-        params = set(self.model.parameters())
+        if self.encoder is None:
+            params = set(self.model.parameters())
+        else:
+            params = set(self.model.parameters()).difference(self.model.encoder.parameters())
         optimizer = torch.optim.Adam(params, lr=1e-3, weight_decay=1e-4)
-        return optimizer
+        scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, 0.95)
+        return [optimizer], [scheduler]
 
 
-def get_model(in_channels, model_choice='UNet3D'):
+def get_model(encoder, in_channels, model_choice='UNet3D'):
     if model_choice == 'CNN3D':
         model = CNN3D(in_channels)
 
     if model_choice == 'UNet3D':
-        encoder = UNet3DEncoder(in_channels=3)
-        model = UNet3D(encoder)
+        if encoder is None:
+            encoder = UNet3DEncoder(in_channels=3)
+        else:
+            model = UNet3D(encoder)
     return model
