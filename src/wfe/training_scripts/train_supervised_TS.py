@@ -41,7 +41,7 @@ ssdm = SentinelSupervisedDataModule(
     rechunk=False,
     transforms=transform,
     split=(70, 20, 10),  # 70%, 30%, 10% splits
-    batch_size=12,
+    batch_size=8,
     num_workers=30,
 )
 
