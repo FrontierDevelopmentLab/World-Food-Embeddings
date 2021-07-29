@@ -415,8 +415,7 @@ class RESTMosaic:
             np.ones(
                 (self.Dy, self.Dx, len(self.BANDS)),
                 dtype=np.int16,
-            )
-            * -1
+            ) * -1
         )
         for ii_x in range(self.Dx // self.PATCH_SIZE + 1):
             for ii_y in range(self.Dy // self.PATCH_SIZE + 1):
@@ -503,8 +502,7 @@ class RESTMosaic:
                             ii_y * self.PATCH_SIZE: (ii_y + 1) * self.PATCH_SIZE,
                             ii_x * self.PATCH_SIZE: (ii_x + 1) * self.PATCH_SIZE,
                             ii,
-                        ]
-                        > 0
+                        ] > 0
                     )
 
                     im_arr[

@@ -1,6 +1,7 @@
 # Author: Freddie Kalaitzis
 # License: MIT
 # Source: https://gist.github.com/alkalait/1497032fb601997efd9be4b90dddc63b
+from typing import Any
 from typing import List
 from typing import Optional
 from typing import Union
@@ -12,6 +13,8 @@ import xarray as xr
 from matplotlib.axes._subplots import Subplot
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 from torch import Tensor
+# from typing import Iterable
+
 sns.set_style('white')
 
 
@@ -25,6 +28,7 @@ def show(
     rows: Optional[int] = None,
     columns: Optional[int] = None,
     order: str = 'R',
+    #title: Iterable[Optional[str]] = [None],
     title: Optional[Union[str, List[str], List[None]]] = None,
     vmin: Optional[float] = None,
     vmax: Optional[float] = None,
@@ -35,9 +39,9 @@ def show(
     axis: bool = True,
     **figure_kwargs,
 ) -> None:
-    '''
+    """
     Does a bunch of `plt.imshow`s with commonly used arguments.
-    '''
+    """
 
     if order not in ['C', 'R']:
         raise ValueError(f"Values expected for `order`: ['C'|'R']. Got '{order}'.")
@@ -60,6 +64,7 @@ def show(
     G = []
     dates = []
 
+    g: Any
     for g in x:  # List of 2D / 3D / 4D / 5D arrays
 
         if isinstance(g, (list, type(None))):
@@ -104,7 +109,9 @@ def show(
     figure_kwargs['figsize'] = (columns * s, rows * s)
 
     if ax is None:
-        _, ax = plt.subplots(rows, columns, tight_layout=True, squeeze=False, **figure_kwargs)
+        _, ax = plt.subplots(
+            rows, columns, tight_layout=True, squeeze=False, **figure_kwargs,
+        )
         ax = np.array(ax)
         if order == 'C':
             ax = ax.T
@@ -141,7 +148,9 @@ def show(
                 _vmin, _vmax = 0, 1
             else:
                 _vmin, _vmax = g.min(), g.max()
-            im = ax_.imshow(g, interpolation='nearest', cmap=cmap, vmin=_vmin, vmax=_vmax)
+            im = ax_.imshow(
+                g, interpolation='nearest', cmap=cmap, vmin=_vmin, vmax=_vmax,
+            )
             ax_.axis(axis)
 
         t = t or date
@@ -152,11 +161,16 @@ def show(
             cax = divider.append_axes('right', size='5%', pad=0.05)
             im.set_cmap(cmap)
             if len(unique_vals) <= 20:
-                cbar = plt.colorbar(im, cax=cax, orientation='vertical', ticks=np.unique(g))
-                ticklabels = [f'{x:.0f}' if x % 1 == 0 else f'{x:.3f}' for x in unique_vals]
+                cbar = plt.colorbar(
+                    im, cax=cax, orientation='vertical', ticks=np.unique(g),
+                )
+                ticklabels = [
+                    f'{x:.0f}' if x % 1 == 0 else f'{x:.3f}' for x in unique_vals
+                ]
                 cbar.ax.set_yticklabels(ticklabels)
             else:
                 cbar = plt.colorbar(im, cax=cax, orientation='vertical')
+
 
 #         for ax_ in ax:
 

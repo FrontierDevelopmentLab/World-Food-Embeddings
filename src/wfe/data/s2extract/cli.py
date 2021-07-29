@@ -2,8 +2,6 @@ import asyncio
 import hashlib
 import json
 from datetime import datetime
-from functools import partial
-from typing import List
 
 import aiohttp
 import geopandas as gpd
@@ -12,13 +10,10 @@ import google.oauth2.id_token
 import numpy as np
 import pandas as pd
 import pkg_resources
-import pyproj
-import shapely
 from google.cloud import bigquery
 from shapely.geometry import Point
-from shapely.geometry import Polygon
-from shapely.ops import transform
-from wfe.data import tiler, utils
+from wfe.data import tiler
+from wfe.data import utils
 
 
 def get_s2tiles(s2_path=None):
@@ -30,7 +25,6 @@ def get_s2tiles(s2_path=None):
 
 
 class S2Tiles:
-
     def __init__(self, s2tiles=None):
         """
         tile: a record from S2tiles.gpkg
@@ -47,22 +41,20 @@ class S2Tiles:
             self.s2tiles = self.__class__.s2tiles
 
     def get_tiles(self, xlat, xlon):
-        r = self.s2tiles[[i.contains(Point([xlon, xlat])) for i in self.s2tiles.geometry.values]]
+        r = self.s2tiles[
+            [i.contains(Point([xlon, xlat])) for i in self.s2tiles.geometry.values]
+        ]
         return r
-
-
-
 
 
 def divide_chunks(l, n):
 
     # looping till length l
     for i in range(0, len(l), n):
-        yield l[i:i + n]
+        yield l[i: i + n]
 
 
 class PixelFilter:
-
     def __init__(self, op, threshold, pct):
         assert op in ['>', '<']
         assert pct > 0 and pct < 1
@@ -124,11 +116,16 @@ class S2CloudExtractorTask:
     def log_insert(self, table_name, msg_type, msg_payload):
 
         msg_types = [
-            'PARAMS', 'STATUS',
-                      'ELAPSED_TIME_READING', 'ELAPSED_TIME_WRITING', 'ELAPSED_TIME_EXTRACTING',
+            'PARAMS',
+            'STATUS',
+            'ELAPSED_TIME_READING',
+            'ELAPSED_TIME_WRITING',
+            'ELAPSED_TIME_EXTRACTING',
         ]
 
-        assert msg_type in msg_types, f"msg_type '{msg_type}' not allowed. msg_type must be in '{msg_types}' "
+        assert (
+            msg_type in msg_types
+        ), f"msg_type '{msg_type}' not allowed. msg_type must be in '{msg_types}' "
 
         if 'bqclient' not in dir(self):
             self.bqclient = bigquery.Client()
@@ -163,20 +160,19 @@ class S2CloudExtractorTask:
 
 
 class S2CloudExtractorClient:
-
     def __init__(
-            self,
-            storage_gs_path,
-            region_to_patch,
-            start_date,
-            end_date,
-            patch_size_m,
-            bands,
-            filters=[],
-            chunk_size_m = None,
-            product = 'L1'
+        self,
+        storage_gs_path,
+        region_to_patch,
+        start_date,
+        end_date,
+        patch_size_m,
+        bands,
+        filters=[],
+        chunk_size_m=None,
+        product='L1',
     ):
-        
+
         assert product in ['L1', 'L2'], 'wrong product name'
 
         self.region_to_patch = region_to_patch
@@ -188,70 +184,77 @@ class S2CloudExtractorClient:
         self.storage_gs_path = storage_gs_path
 
         self.tile_index_table = 'fdl-europe-world-food.SENTINEL_2.L2_INDEX'
-        self.task_tracking_table = 'fdl-europe-world-food.SENTINEL_2.cloud_extractor_task_tracking'
+        self.task_tracking_table = (
+            'fdl-europe-world-food.SENTINEL_2.cloud_extractor_task_tracking'
+        )
 
-        if product=='L1':
-            self.tile_index_table = 'bigquery-public-data.cloud_storage_geo_index.sentinel_2_index'
-        
+        if product == 'L1':
+            self.tile_index_table = (
+                'bigquery-public-data.cloud_storage_geo_index.sentinel_2_index'
+            )
+
         if chunk_size_m is None:
-            print ("setting chunk_size_m equal to patch_size_m")
+            print('setting chunk_size_m equal to patch_size_m')
             self.chunk_size_m = patch_size_m
         else:
-            self.chunk_size_m = chunk_size_m        
-        
-        
-        if self.patch_size_m%self.chunk_size_m != 0:
-            raise ValueError(f"patch_size_m must be a multiple of chunk_size_m")
-        
-        self.job_id = hashlib.sha224((str(datetime.today()) + self.storage_gs_path).encode()).hexdigest()[:10]
+            self.chunk_size_m = chunk_size_m
+
+        if self.patch_size_m % self.chunk_size_m != 0:
+            raise ValueError(
+                f'{self.patch_size_m} must be a multiple of {self.chunk_size_m}',
+            )
+
+        self.job_id = hashlib.sha224(
+            (str(datetime.today()) + self.storage_gs_path).encode(),
+        ).hexdigest()[:10]
         self.filters = filters
-        
-        
+
     def save_config(self):
-        config = {'storage_gs_path': self.storage_gs_path,
-                  'start_date': self.start_date, 
-                  'end_date': self.end_date,
-                  'patch_size_m': self.patch_size_m,
-                  'chunk_size_m': self.chunk_size_m,
-                  'bands': self.bands,
-                  'tile_index_table': self.tile_index_table,
-                  'task_tracking_table': self.task_tracking_table,
-                  'filters': self.filters
-                   }
-        
+        config = {
+            'storage_gs_path': self.storage_gs_path,
+            'start_date': self.start_date,
+            'end_date': self.end_date,
+            'patch_size_m': self.patch_size_m,
+            'chunk_size_m': self.chunk_size_m,
+            'bands': self.bands,
+            'tile_index_table': self.tile_index_table,
+            'task_tracking_table': self.task_tracking_table,
+            'filters': self.filters,
+        }
+
         fname = 'job_config.json'
-        with open(fname, "w") as f:
+        with open(fname, 'w') as f:
             json.dump(config, f)
-            
+
         print(f'saving to {self.storage_gs_path}/{fname}')
-        utils.save_file_to_bucket(f'{self.storage_gs_path}/{fname}', fname)            
+        utils.save_file_to_bucket(f'{self.storage_gs_path}/{fname}', fname)
 
     def get_observations(self, tiles):
         # observations in those tiles in that time range
 
         # tiles: a dataframe with columns 'mgrs_tile' and 'geometry'
-        tile_list = '(' + ', '.join([f"'{i}'" for i in np.unique(tiles.mgrs_tile.values)]) + ')'
-        q = (
-            f"""SELECT * FROM `{self.tile_index_table}`
+        tile_list = (
+            '(' + ', '.join([f"'{i}'" for i in np.unique(tiles.mgrs_tile.values)]) + ')'
+        )
+        q = f"""SELECT * FROM `{self.tile_index_table}`
                 WHERE mgrs_tile IN {tile_list}
                 AND sensing_time>='{self.start_date}'
                 AND sensing_time<='{self.end_date}'
                 """
-        )
         query_job = self.bigq_client.query(q)  # API request
         obs = query_job.result().to_dataframe()  # Waits for query to finish
-        obs = obs[['mgrs_tile', 'base_url', 'sensing_time']].merge(tiles, on='mgrs_tile')
+        obs = obs[['mgrs_tile', 'base_url', 'sensing_time']].merge(
+            tiles, on='mgrs_tile',
+        )
         return obs
 
     def job_status(self, what):
         assert what in ['create', 'extract']
-        job_id = self.job_id + ('.E' if what=='extract' else '.C')
-        q = (
-            f"""SELECT * FROM `{self.task_tracking_table}`
+        job_id = self.job_id + ('.E' if what == 'extract' else '.C')
+        q = f"""SELECT * FROM `{self.task_tracking_table}`
                 WHERE job_id = '{job_id}'
                 """
-        )
-        query_job = self.bigq_client.query(q)        # API request
+        query_job = self.bigq_client.query(q)  # API request
         status = query_job.result().to_dataframe()  # Waits for query to finish
         return status
 
@@ -264,15 +267,15 @@ class S2CloudExtractorClient:
         self.region_patches['patch_id'] = self.region_patches.index
         self.region_patches.index = range(len(self.region_patches.index))
         print(f'there are {len(self.region_patches)} patches in the selected region  ')
-        
+
         fname = 'region_patches.gpkg'
         print(f'saving to {self.storage_gs_path}/{fname}')
-        self.region_patches.to_file(fname, driver='GPKG')  
+        self.region_patches.to_file(fname, driver='GPKG')
         utils.save_file_to_bucket(f'{self.storage_gs_path}/{fname}', fname)
-        
+
         # save also the job config at this point
         self.save_config()
-        
+
     def create_patch_specs(self):
 
         print(f'generating patches from {self.start_date} to {self.end_date}')
@@ -281,7 +284,9 @@ class S2CloudExtractorClient:
         print('getting the corners of each patch', flush=True)
         tiles_with_coords = pd.merge(
             self.region_patches,
-            S2Tiles.s2tiles[['Name', 'geometry']].rename(columns={'geometry': 'mgrs_tile_geometry'}),
+            S2Tiles.s2tiles[['Name', 'geometry']].rename(
+                columns={'geometry': 'mgrs_tile_geometry'},
+            ),
             how='left',
             left_on='tile_name',
             right_on='Name',
@@ -291,28 +296,48 @@ class S2CloudExtractorClient:
         tiles_with_coords['lat'] = [i['coordinates'][1] for i in tiles_with_coords.nwp]
 
         # mgrs_tile_geometry -> latlon
-        tiles_with_coords = tiles_with_coords[['patch_id', 'mgrs_tile', 'mgrs_tile_geometry', 'lon', 'lat', 'pixel_offset_x', 'pixel_offset_y']]
+        tiles_with_coords = tiles_with_coords[
+            [
+                'patch_id',
+                'mgrs_tile',
+                'mgrs_tile_geometry',
+                'lon',
+                'lat',
+                'pixel_offset_x',
+                'pixel_offset_y',
+            ]
+        ]
 
         # get the observations
-        print('s2 tiles for extraction', list(np.unique(tiles_with_coords.mgrs_tile)), flush=True)
+        print(
+            's2 tiles for extraction',
+            list(np.unique(tiles_with_coords.mgrs_tile)),
+            flush=True,
+        )
         obs = self.get_observations(tiles_with_coords)
 
         base_urls = np.unique(obs.base_url)
-        print(f'will extract {len(obs)*len(self.bands)} observations in {len(base_urls)} patches x dates x bands', flush=True)
+        print(
+            f'will extract {len(obs)*len(self.bands)} observations in {len(base_urls)} patches x dates x bands',
+            flush=True,
+        )
 
         self.observed_patches = obs
         # make sure dates are treated as strings with ms accuracy for easy comparison later on
-        self.observed_patches['sensing_time'] = self.observed_patches['sensing_time'].astype(str).str[:23] 
-        
+        self.observed_patches['sensing_time'] = (
+            self.observed_patches['sensing_time'].astype(str).str[:23]
+        )
+
         # store observations in dataset
-        dobs = self.region_patches.merge(self.observed_patches[['patch_id', 'sensing_time', 'base_url']], on='patch_id')        
+        dobs = self.region_patches.merge(
+            self.observed_patches[['patch_id', 'sensing_time', 'base_url']],
+            on='patch_id',
+        )
         fname = 'patches_observed.gpkg'
         print(f'saving to {self.storage_gs_path}/{fname}')
-        dobs.to_file(fname, driver='GPKG')  
+        dobs.to_file(fname, driver='GPKG')
         utils.save_file_to_bucket(f'{self.storage_gs_path}/{fname}', fname)
-        
-        
-        
+
     def create_patch_tasks(self, max_patches_per_task=None):
         """
         creates one task per geographical patch, including several dates per patch
@@ -322,26 +347,36 @@ class S2CloudExtractorClient:
         task_id = 1
         for mgrs_tile, patches in self.observed_patches.groupby(['mgrs_tile']):
 
-            mgrs_tile_geometry = list(patches.mgrs_tile_geometry.values[0].boundary.coords)
-            
+            mgrs_tile_geometry = list(
+                patches.mgrs_tile_geometry.values[0].boundary.coords,
+            )
+
             patch_ids = np.unique(patches.patch_id.values)
-            max_patches_in_this_baseurl = len(patches_coords) if max_patches_per_task is None else max_patches_per_task
-            for patch_ids_chunk in divide_chunks(patch_ids, max_patches_in_this_baseurl):
+            max_patches_in_this_baseurl = (
+                len(patch_ids)
+                if max_patches_per_task is None
+                else max_patches_per_task
+            )
+            for patch_ids_chunk in divide_chunks(
+                patch_ids, max_patches_in_this_baseurl,
+            ):
 
                 self.init_tasks.append(
                     S2CloudExtractorTask(
                         task_type='create',
                         storage_gs_path=self.storage_gs_path,
                         mgrs_tile=mgrs_tile,
-                        sensing_times=sorted(list(np.unique(patches.sensing_time.values))),
+                        sensing_times=sorted(
+                            list(np.unique(patches.sensing_time.values)),
+                        ),
                         patch_ids=list(patch_ids_chunk),
                         mgrs_tile_geometry=mgrs_tile_geometry,
                         patch_size_m=self.patch_size_m,
                         task_tracking_table=self.task_tracking_table,
-                        job_id=self.job_id+".C",
+                        job_id=self.job_id + '.C',
                         filters=[i.to_json() for i in self.filters],
                         bands_len=len(self.bands),
-                        chunk_size_m = self.chunk_size_m
+                        chunk_size_m=self.chunk_size_m,
                     ),
                 )
 
@@ -357,22 +392,39 @@ class S2CloudExtractorClient:
         """
         self.extraction_tasks = []
         print('creating patch observations tasks', flush=True)
-        
+
         # get the available sensing times per mgrs_tile
         sensing_times_per_mgrs_tile = {
             mgrs_tile: sorted(list(np.unique(patches.sensing_time.values)))
             for mgrs_tile, patches in self.observed_patches.groupby(['mgrs_tile'])
         }
 
-        for (mgrs_tile, sensing_time), patches in self.observed_patches.groupby(['mgrs_tile', 'sensing_time']):
+        for (mgrs_tile, sensing_time), patches in self.observed_patches.groupby(
+            ['mgrs_tile', 'sensing_time'],
+        ):
 
-            assert len(np.unique(patches.mgrs_tile)) == 1, 'a base_url must cover only one tile'
+            assert (
+                len(np.unique(patches.mgrs_tile)) == 1
+            ), 'a base_url must cover only one tile'
 
             base_url = patches.base_url.values[0]
-            mgrs_tile_geometry = list(patches.mgrs_tile_geometry.values[0].boundary.coords)
-            patches_xy_offsets = [ [i.patch_id, [i.pixel_offset_x, i.pixel_offset_y]] for _,i in patches.iterrows()]
-            max_patches_in_this_baseurl = len(patches_xy_offsets) if max_patches_per_task is None else max_patches_per_task
-            for patches_xy_offsets_chunk in divide_chunks(patches_xy_offsets, max_patches_in_this_baseurl):
+            mgrs_tile_geometry = list(
+                patches.mgrs_tile_geometry.values[0].boundary.coords,
+            )
+            patches_xy_offsets = [
+                [i.patch_id, [i.pixel_offset_x, i.pixel_offset_y]]
+                for _, i in patches.iterrows()
+            ]
+            max_patches_in_this_baseurl = (
+                len(
+                    patches_xy_offsets,
+                )
+                if max_patches_per_task is None
+                else max_patches_per_task
+            )
+            for patches_xy_offsets_chunk in divide_chunks(
+                patches_xy_offsets, max_patches_in_this_baseurl,
+            ):
                 for band in self.bands:
                     self.extraction_tasks.append(
                         S2CloudExtractorTask(
@@ -382,19 +434,22 @@ class S2CloudExtractorClient:
                             mgrs_tile=mgrs_tile,
                             mgrs_tile_geometry=mgrs_tile_geometry,
                             sensing_time=sensing_time,
-                            sensing_times_len=len(sensing_times_per_mgrs_tile[mgrs_tile]),
+                            sensing_times_len=len(
+                                sensing_times_per_mgrs_tile[mgrs_tile],
+                            ),
                             sensing_time_idx=int(
                                 np.argwhere(
-                                    np.r_[sensing_times_per_mgrs_tile[mgrs_tile]] == sensing_time,
+                                    np.r_[sensing_times_per_mgrs_tile[mgrs_tile]]
+                                    == sensing_time,
                                 )[0, 0],
                             ),
-                            patches_xy_offsets = patches_xy_offsets_chunk,
+                            patches_xy_offsets=patches_xy_offsets_chunk,
                             band=band,
                             bands_len=len(self.bands),
                             band_idx=int(np.argwhere(np.r_[self.bands] == band)[0, 0]),
                             patch_size_m=self.patch_size_m,
                             task_tracking_table=self.task_tracking_table,
-                            job_id=self.job_id+'.E',
+                            job_id=self.job_id + '.E',
                             filters=[i.to_json() for i in self.filters],
                         ),
                     )
@@ -404,7 +459,6 @@ class S2CloudExtractorClient:
 
         print(f'created {len(self.extraction_tasks)} patch extraction tasks')
 
-
     def check_task_numbers(self):
         """
         there is an init task per patch, each patch contains dates and bands
@@ -413,13 +467,19 @@ class S2CloudExtractorClient:
         the total number of patches computed from the init tasks must be equal to the total
         number of patches computed from the get tasks
         """
-        npatches_extracttasks = np.sum([len(i['patches_coords']) for i in self.extraction_tasks])
-        npatches_inittasks = np.sum([
-            len(i['sensing_times']) * len(i['patches_coords'])
-            for i in self.init_tasks
-        ]) * len(self.bands)
+        npatches_extracttasks = np.sum(
+            [len(i['patches_coords']) for i in self.extraction_tasks],
+        )
+        npatches_inittasks = np.sum(
+            [
+                len(i['sensing_times']) * len(i['patches_coords'])
+                for i in self.init_tasks
+            ],
+        ) * len(self.bands)
         print('number of extractions', npatches_inittasks, npatches_extracttasks)
-        assert npatches_extracttasks == npatches_inittasks, 'number of patches in init and get tasks do not match'
+        assert (
+            npatches_extracttasks == npatches_inittasks
+        ), 'number of patches in init and get tasks do not match'
         return True
 
     def check_task_tracking_table(self):
@@ -434,6 +494,7 @@ class S2CloudExtractorClient:
     def bigquery_table_exists(self, full_table_name):
 
         from google.api_core.exceptions import NotFound
+
         try:
             self.bigq_client.get_table(full_table_name)
             return True
@@ -461,10 +522,12 @@ class S2CloudExtractorClient:
 
 async def post(
     session: aiohttp.ClientSession,
-    service_url: str, json_data,
+    service_url: str,
+    json_data,
     headers,
-) -> dict:
+) -> str:
     from time import sleep
+
     sleep(0.1)
     print(f'Posting to {service_url}')
     resp = await session.post(service_url, json=json_data, headers=headers, timeout=600)
@@ -479,7 +542,10 @@ async def run_cloud_functions(service_url, params_dict):
     auth_req = google.auth.transport.requests.Request()
     id_token = google.oauth2.id_token.fetch_id_token(auth_req, service_url)
 
-    headers = {'Authorization': f'Bearer {id_token}', 'Content-Type': 'application/json'}
+    headers = {
+        'Authorization': f'Bearer {id_token}',
+        'Content-Type': 'application/json',
+    }
 
     async with aiohttp.ClientSession() as session:
         tasks = []
@@ -489,7 +555,8 @@ async def run_cloud_functions(service_url, params_dict):
                 post(
                     session=session,
                     service_url=service_url,
-                    json_data=json.dumps(params), headers=headers,
+                    json_data=json.dumps(params),
+                    headers=headers,
                 ),
             )
         # asyncio.gather() will wait on the entire task set to be

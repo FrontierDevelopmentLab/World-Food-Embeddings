@@ -94,14 +94,12 @@ class WFEZarrPatch:
         pixels = np.r_[[self.get_data()[i, band_nb,:, :].flatten() for i in timestep_nbs]].flatten()
         hpixels, _ = np.histogram(pixels, bins=np.linspace(0,maxval,nbins+1))
         return hpixels
-            
-    def plot_rgb(self, timestep_nbs=None):
+
+    def plot_rgb(self, timestep_nbs=None, columns=10):
         if timestep_nbs is None:
             timestep_nbs = list(range(self.get_data().shape[0]))
-            
-        show.show([img for img in self.get_rgb()[timestep_nbs]], 
-                   title = [i[:19] for i in self.get_timestamps()],
-                   columns=10)
+
+        show.show([img for img in self.get_rgb()[timestep_nbs]], columns=columns)
 
     def plot_band(self, band_nb, timestep_nbs=None):
         if timestep_nbs is None:
