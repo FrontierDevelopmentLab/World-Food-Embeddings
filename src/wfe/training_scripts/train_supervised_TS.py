@@ -1,7 +1,10 @@
+import os
+
 import numpy as np
 import torch
 import wfe.datamodules.transforms as wfetransforms
 from pytorch_lightning import Trainer
+from pytorch_lightning.callbacks import LearningRateMonitor
 from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
 from torchvision.transforms import Compose
@@ -11,6 +14,8 @@ from wfe.datamodules.datasets.sentinel_datasets import S2_STD
 from wfe.datamodules.sentinel_datamodule import SentinelSupervisedDataModule
 from wfe.models.modules.unet3d_encoder import UNet3DEncoder
 from wfe.models.segmentation_model import SegmentationModel
+
+os.environ['CUDA_VISIBLE_DEVICES'] = '4,5,6,7'
 
 # Define some transforms
 
@@ -42,7 +47,7 @@ ssdm = SentinelSupervisedDataModule(
     transforms=transform,
     split=(70, 20, 10),  # 70%, 30%, 10% splits
     batch_size=8,
-    num_workers=30,
+    num_workers=4*7,
 )
 
 # Create CSV. This is a lightning standard, this will run only once
@@ -57,18 +62,19 @@ model_supervised = SegmentationModel(in_channels=3)
 # batch = next(iter(train_dataloader))
 # model_supervised.training_step(batch,0)
 
-checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_dolo', filename='{epoch}')
+checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_dolo1', filename='{epoch}')
 
-wandb_logger = WandbLogger(name='Supervised Unet3d', project='UNET3D')
+wandb_logger = WandbLogger(name='Supervised Unet3d scheduler', project='UNET3D', entity='wfe')
 
 trainer = Trainer(
-    gpus=[5],
+    gpus=4,
     accelerator='ddp',
     checkpoint_callback=checkpoint_callback,
-    callbacks=[LogImagePredictions()],
+    callbacks=[LogImagePredictions(), LearningRateMonitor(logging_interval='step')],
     logger=wandb_logger,
     limit_train_batches=1.0,
     limit_val_batches=1.0,
+
 )
 
 
