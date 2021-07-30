@@ -15,7 +15,9 @@ import numpy as np
 import torch
 import zarr
 from gcsfs.mapping import GCSMap
+from loguru import logger
 from torch import Tensor
+from tqdm import tqdm
 from zarr.meta import json_dumps
 from zarr.meta import json_loads
 
@@ -46,7 +48,11 @@ def convert_timestamps_to_dates(timestamps: np.ndarray) -> np.ndarray:
 
 
 def try_parsing_date(text):
-    for fmt in ('%Y-%m-%d %H:%M:%S.%f', '%Y-%m-%d %H:%M:%S+%f', '%Y-%m-%d %H:%M:%S+%f:'):
+    for fmt in (
+        '%Y-%m-%d %H:%M:%S.%f',
+        '%Y-%m-%d %H:%M:%S+%f',
+        '%Y-%m-%d %H:%M:%S+%f:',
+    ):
         try:
             return datetime.strptime(text, fmt)
         except ValueError:
@@ -136,22 +142,18 @@ def get_files_in_path(fs, path, include=[], maxdepth=0):
     )
 
 
-def load_meta_json(gcs, key):
-    with gcs.open(key, 'rb') as f:
-        return json_loads(f.read())
-
-
 def remove_root_from_key(key, root):
     root = root.replace('gcs://', '')
     return key.replace(root + '/', '')  # remove / first char
 
 
-async def ls_consolidate_metadata(gcs, async_gcs, path, exclude, maxdepth=4):
-    print(f"Create group if it doesn't exist for {path}")
+async def get_zarr_files(path, exclude, maxdepth=4, token=None):
+    gcs = gcsfs.GCSFileSystem(token=token)
+    logger.info(f"Create group if it doesn't exist for {path}")
     zarr.open(
         GCSMap(path, gcs=gcs),
     )
-    print(f'Getting dirs excluding recursion on {exclude}')
+    logger.info(f'Getting dirs excluding recursion on {exclude}')
     gen = inorder_ls(
         gcs,
         path,
@@ -161,22 +163,52 @@ async def ls_consolidate_metadata(gcs, async_gcs, path, exclude, maxdepth=4):
     )
     gen = chain.from_iterable(chain([[path]], gen))
 
+    async_gcs = gcsfs.GCSFileSystem(token=token, asynchronous=True)
     zarr_files = await look_for_files_in_paths(
         async_gcs,
         gen,
         file_extensions=['.zarray', '.zgroup', '.zattrs'],
     )
-    print('Loading dirs and arrays metadata jsons...')
+    return zarr_files
+
+
+def get_zarr_jsons(path, zarr_files, token=None):
+
+    fs = gcsfs.GCSFileSystem(token=token)
+    logger.info('Loading dirs and arrays metadata jsons...')
+    jsons = []
+    for zarr_file in tqdm(zarr_files):
+        with fs.open(zarr_file, 'rb') as f:
+            json = json_loads(f.read())
+            jsons.append(json)
     out = {
         'zarr_consolidated_format': 1,
         'metadata': {
-            remove_root_from_key(key, path): load_meta_json(gcs, key)
-            for key in zarr_files
+            remove_root_from_key(key, path): jsons[i]
+            for i, key in enumerate(zarr_files)
         },
     }
-    print('Saving to bucket zmetadata file')
+    return out
+
+
+def consolidate_zarr_metadata_from_json(path, zarr_json, token=None):
+    gcs = gcsfs.GCSFileSystem(token=token)
+    logger.info('Saving to bucket zmetadata file')
     with gcs.open(f'{path}/.zmetadata', 'wb') as f:
-        f.write(json_dumps(out))
+        f.write(json_dumps(zarr_json))
+
+
+async def ls_consolidate_metadata(paths, exclude, maxdepth=4, token=None):
+    for path in paths:
+        logger.info(f'Consolidating data for {path}')
+        zarr_files = await get_zarr_files(
+            path,
+            exclude,
+            maxdepth=maxdepth,
+            token=token,
+        )
+        zarr_json = get_zarr_jsons(path, zarr_files, token)
+        consolidate_zarr_metadata_from_json(path, zarr_json, token)
 
 
 class PadCollate:
