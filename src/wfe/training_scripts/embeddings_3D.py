@@ -52,19 +52,19 @@ if __name__ == '__main__':
         encoder_output_dim=512,
         emb_dim=128,
         num_workers=30,
-        num_negatives=32,
+        num_negatives=48,
         encoder_momentum=0.999,
         softmax_temperature=0.07,
         learning_rate=0.03,
         momentum=0.9,
         weight_decay=1e-4,
-        batch_size=256,
+        batch_size=8,
         emb_spaces=1,
     )
 
     checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_unsupervised_3DUnet', filename='{epoch}')
     trainer = Trainer(
-        gpus=-1,
+        gpus=[1, 2, 3, 4, 5, 6],
         accelerator='ddp',
         checkpoint_callback=checkpoint_callback,
         limit_train_batches=1.0,
