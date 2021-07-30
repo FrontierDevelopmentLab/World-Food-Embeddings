@@ -21,22 +21,29 @@ class MocoV2(LightningModule):
         self.encoder_q = template_model(num_classes=self.hparams.emb_dim)
         self.encoder_k = template_model(num_classes=self.hparams.emb_dim)
 
-        # remove fc layer
-        self.encoder_q = nn.Sequential(*list(self.encoder_q.children())[:-1], nn.Flatten())
-        self.encoder_k = nn.Sequential(*list(self.encoder_k.children())[:-1], nn.Flatten())
+        # remove fc layer )
+        # WFE FIX: dont to this to have the desired embedding size
+        #self.encoder_q = nn.Sequential(*list(self.encoder_q.children())[:-1], nn.Flatten())
+        #self.encoder_k = nn.Sequential(*list(self.encoder_k.children())[:-1], nn.Flatten())
+        #self.encoder_q = nn.Sequential(*list(self.encoder_q.children())[:-1], nn.Flatten(), nn.Linear(512, self.hparams.emb_dim))
+        #self.encoder_k = nn.Sequential(*list(self.encoder_k.children())[:-1], nn.Flatten(), nn.Linear(512, self.hparams.emb_dim))
 
         for param_q, param_k in zip(self.encoder_q.parameters(), self.encoder_k.parameters()):
             param_k.data.copy_(param_q.data)  # initialize
             param_k.requires_grad = False  # not update by gradient
 
         # create the projection heads
-        self.mlp_dim = 512 * (1 if base_encoder in ['resnet18', 'resnet34'] else 4)
+        # WFE FIX: input and output dims for headings is the same: emb_dim
+        # self.mlp_dim = 512 * (1 if base_encoder in ['resnet18', 'resnet34'] else 4)
+        self.mlp_dim = self.hparams.emb_dim * 2
         self.heads_q = nn.ModuleList([
-            nn.Sequential(nn.Linear(self.mlp_dim, self.mlp_dim), nn.ReLU(), nn.Linear(self.mlp_dim, emb_dim))
+            nn.Sequential(nn.Linear(self.hparams.emb_dim, self.mlp_dim), nn.ReLU(), 
+                          nn.Linear(self.mlp_dim, self.hparams.emb_dim))
             for _ in range(emb_spaces)
         ])
         self.heads_k = nn.ModuleList([
-            nn.Sequential(nn.Linear(self.mlp_dim, self.mlp_dim), nn.ReLU(), nn.Linear(self.mlp_dim, emb_dim))
+            nn.Sequential(nn.Linear(self.hparams.emb_dim, self.mlp_dim), nn.ReLU(), 
+                          nn.Linear(self.mlp_dim, self.hparams.emb_dim))
             for _ in range(emb_spaces)
         ])
 
@@ -112,6 +119,8 @@ class MocoV2(LightningModule):
 
                 
         logits = []
+
+        posneg_diffs = {}
         for i in range(self.hparams.emb_spaces):
             # compute query projections
             z_q = self.heads_q[i](v_q)  # queries: NxC
@@ -136,7 +145,7 @@ class MocoV2(LightningModule):
             l_neg = torch.einsum('nc,ck->nk', z_q, z_neg)  # negative logits: NxK
 
             posneg_diff = l_pos.mean().detach().cpu().numpy() - l_neg.mean().detach().cpu().numpy()
-            self.log(f"train/posneg_diff_subspace_{i}", posneg_diff)
+            posneg_diffs[i] = posneg_diff
 
             l = torch.cat([l_pos, l_neg], dim=1)  # logits: Nx(1+K)
             l /= self.hparams.softmax_temperature  # apply temperature
@@ -148,14 +157,21 @@ class MocoV2(LightningModule):
         # targets: positive key indicators
         targets = torch.zeros(logits[0].shape[0], dtype=torch.long)
         targets = targets.type_as(logits[0])
-        return logits, targets
+        return logits, targets, posneg_diffs
 
     def training_step(self, batch, batch_idx):
+        return self.step(batch, batch_idx, log_prefix="train")
+
+    #def validation_step(self, batch, batch_idx):
+    #    return self.step(batch, batch_idx, log_prefix="val")
+
+    def step(self, batch, batch_idx, log_prefix):
+        assert log_prefix in ['train', 'val']
         img_q, img_k = batch
         if self.hparams.emb_spaces == 1 and isinstance(img_k, torch.Tensor):
             img_k = [img_k]
 
-        output, target = self(img_q, img_k)
+        output, target, posneg_diffs = self(img_q, img_k)
 
         losses = []
         accuracies = []
@@ -164,11 +180,15 @@ class MocoV2(LightningModule):
             accuracies.append(precision_at_k(out, target, top_k=(1,))[0])
         loss = torch.sum(torch.stack(losses))
 
-        log = {'train_loss': loss}
+        log = {f'{log_prefix}_loss': loss}
         for i, acc in enumerate(accuracies):
-            log[f'train_acc/subspace{i}'] = acc
+            log[f'{log_prefix}_acc/subspace{i}'] = acc
+            log[f"{log_prefix}_posneg_diff/subspace{i}"] = posneg_diffs[i]
 
-        self.log_dict(log, on_step=True, on_epoch=False, prog_bar=True)
+        if log_prefix == 'train':
+            self.log_dict(log, on_step=True, on_epoch=False, prog_bar=False)
+        else:
+            self.log_dict(log, on_step=False, on_epoch=True, prog_bar=False)
         return loss
 
     def configure_optimizers(self):

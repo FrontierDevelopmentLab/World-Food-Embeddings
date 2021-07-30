@@ -12,6 +12,7 @@ from pytorch_lightning.loggers import WandbLogger
 
 from wfe.datamodules import sentinel_datamodule
 from wfe.models.modules.moco2_module import MocoV2
+#from wfe.seco.models.moco2_module import MocoV2
 import wfe.datamodules.transforms as wfetransforms 
 
 from torchvision.transforms import Compose
@@ -52,6 +53,10 @@ if __name__ == '__main__':
             wfetransforms.ItemSecoPrepared_norm() 
         ])
 
+    # recommended call
+    #  python -W ignore src/wfe/training_scripts/train_seco.py --data_dir '/raid/wfe/data/03_L1_South_England__2021-01-01__2021-05-30_nofilters'
+    #          --base_encoder resnet18 --num_negatives=32 --replace_sampler_ddp True --batch_size=16 --num_workers=120
+
     dm = sentinel_datamodule.SentinelDataModule (
                 zarr_root_dirs = ['/raid/wfe/data/03_L1_South_England__2021-01-01__2021-05-30_nofilters'],
                 csv_file="south_england.csv.gz",
@@ -60,32 +65,24 @@ if __name__ == '__main__':
                 overwrite_csv=True,
                 rechunk=False,
                 transforms=transform,
-                split=(70,30,10), #70%, 30%, 10% splits
-                batch_size=16,
-                num_workers=120
+                split=(100,0,0), #70%, 30%, 10% splits
+                batch_size= args.batch_size,
+                num_workers= args.num_workers
     )
 
     model = MocoV2(**vars(args), emb_spaces=3)
 
+    #print ("XX", model.encoder_q)
+    #alkdsjkl
     if args.debug:
-        logger = None
         checkpoint_callback = None
     else:
-        logger = TensorBoardLogger(
-            save_dir=os.path.join(os.getcwd(), 'logs', 'pretrain'),
-            #  name=get_experiment_name(args),
-        )
-        checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints', filename='{epoch}')
+        checkpoint_callback = ModelCheckpoint(dirpath='./seco_checkpoints', filename='{epoch}')
+
     scheduler = MocoLRScheduler(initial_lr=args.learning_rate, schedule=args.schedule, max_epochs=args.max_epochs)
 
-    # print('XX dirpath', checkpoint_callback.dirpath)
+    print('XX checkpoint dirpath', checkpoint_callback.dirpath)
 
-    # online_evaluator = SSLOnlineEvaluator(
-    #    data_dir=args.online_data_dir,
-    #    z_dim=model.mlp_dim,
-    #    max_epochs=args.online_max_epochs,
-    #    check_val_every_n_epoch=args.online_val_every_n_epoch
-    # )
     model.use_ddp=False
     model.use_ddp2=False
 
@@ -96,17 +93,15 @@ if __name__ == '__main__':
 
     trainer = Trainer.from_argparse_args(
         args,
-        gpus = [2,3,4,5],
+        gpus = [2,3],
         logger=wandb_logger,
         limit_train_batches=1.,
-        checkpoint_callback=checkpoint_callback,
         callbacks=[
             scheduler,
-            # online_evaluator
+            checkpoint_callback
         ],
         max_epochs=args.max_epochs,
         weights_summary='full',
         accelerator = 'ddp'
-#        plugins=[DDPPlugin(find_unused_parameters=False)],
     )
     trainer.fit(model, datamodule=dm)
