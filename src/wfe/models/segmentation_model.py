@@ -59,6 +59,9 @@ class SegmentationModel(LightningModule):
         scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, 0.95)
         return [optimizer], [scheduler]
 
+    def optimizer_zero_grad(self, epoch, batch_idx, optimizer, optimizer_idx):
+        optimizer.zero_grad(set_to_none=True)
+
 
 def get_model(encoder, in_channels, model_choice='UNet3D'):
     if model_choice == 'CNN3D':
