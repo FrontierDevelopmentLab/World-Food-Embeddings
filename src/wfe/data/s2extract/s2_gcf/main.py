@@ -188,7 +188,7 @@ def get_patch(img_path: str, dy: int, dx: int, patch_size: int, band=None) -> np
         'B02': 1, 'B03': 1, 'B04': 1,
         'B05': 2, 'B06': 2, 'B07': 2,
         'B08': 1,
-        'B08a': 2,
+        'B8A': 2,
         'B09': 6, 'B10': 6,
         'B11': 2, 'B12': 2,
     }
