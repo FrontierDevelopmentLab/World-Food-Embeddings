@@ -360,7 +360,7 @@ class ItemImageNetNormalize:
     def __call__(self, item):
 
         img = item['chip'] / 10000
-        img = rescale_intensity(img.cpu().detach().numpy())
+        img = rescale_intensity(img)
         img = np.clip(img * 255.0, 0, 255).astype(np.uint8)
         img = img.squeeze().transpose(1, 2, 0)
         img_pil = Image.fromarray(img)
