@@ -30,7 +30,7 @@ if __name__ == '__main__':
     # Instantiate it (we are using here the Embeddings data module, without labels)
     sdm = SentinelDataModule(
         zarr_root_dirs=[
-            'gcs://wfe-main-eu-west4/data/south_england/s2_data/03_L1_South_England__2021-01-01__2021-05-30_nofilters',
+            'gcs://fdl2021-wfe-data-dev/datasets/04_L1_South_England__2019-01-01__2021-05-30',
         ],
         csv_file='south_england_embs.csv.gz',  # csv generate to store path|chip_slices
         zarr_patch_size=1000,  # original zarr dataset patch size
