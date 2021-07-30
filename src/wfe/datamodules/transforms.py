@@ -287,24 +287,34 @@ class ItemBestRevisitsPerMonth:
 
     def __call__(self, item: dict) -> dict:
         timestamps = item['timestamps']
+
+        #years = np.unique([date.year for date in timestamps])
+        years = np.array([2019, 2020])
+        latest = max(timestamps)
+
         best_images_per_month = []
-        for i in range(1, 6):  # get the best images for each month
-            time_stamps_jan = obtain_time_stamps_in_month(timestamps, i)
-            pband = item['perc'][time_stamps_jan][:, self._channels]
-            pband_avg = np.mean(pband, axis=(1, 2))
-            pband_avgsorted_idx = pband_avg.argsort()
-            pband_gt0_sorted_idx = pband_avgsorted_idx[
-                pband_avg[pband_avgsorted_idx] > 0
-            ]
-            percentile_i_larger_zero = pband[:, 0, self._perc_check] > 100
-            pband_gt0_sorted_idx_topn_nozeros = pband_gt0_sorted_idx[
-                percentile_i_larger_zero
-            ]
+        for y in range(len(years)):
+            year = years[y]
+            total_months = 13
+            if latest.year == year:
+                total_months = latest.month+1
 
-            indexes_ts_jan = np.where(time_stamps_jan)[0]
-            best_image_month = indexes_ts_jan[pband_gt0_sorted_idx_topn_nozeros][0]
-            best_images_per_month.append(best_image_month)
+            for i in range(1, total_months):  # get the best images for each month
+                time_stamps_jan = obtain_time_stamps_in_month(year, timestamps, i)
+                pband = item['perc'][time_stamps_jan][:, self._channels]
+                pband_avg = np.mean(pband, axis=(1, 2))
+                pband_avgsorted_idx = pband_avg.argsort()
+                pband_gt0_sorted_idx = pband_avgsorted_idx[
+                    pband_avg[pband_avgsorted_idx] > 0
+                ]
+                percentile_i_larger_zero = pband[:, 0, self._perc_check] > 100
+                pband_gt0_sorted_idx_topn_nozeros = pband_gt0_sorted_idx[
+                    percentile_i_larger_zero
+                ]
 
+                indexes_ts_jan = np.where(time_stamps_jan)[0]
+                best_image_month = indexes_ts_jan[pband_gt0_sorted_idx_topn_nozeros][0]
+                best_images_per_month.append(best_image_month)
         item['chip'] = item['chip'][best_images_per_month]
         item['mask'] = item['mask'][best_images_per_month]
         item['timestamps'] = item['timestamps'][best_images_per_month]
@@ -448,9 +458,9 @@ class TimeSeriesTransform1:
     def __call__(self, item):
         chip = item['chip']
 
-        q = chip.permute(1, 0, 2, 3)
+        q = chip[0:12].permute(1, 0, 2, 3)
 
-        k = q
+        k = chip[12:].permute(1, 0, 2, 3)
 
         return q, [k]
 
@@ -470,9 +480,18 @@ def normalize_to_255(chip):
     return img_pil
 
 
-def obtain_time_stamps_in_month(timestamps, i):
-    start_date = '2021-0' + str(i) + '-01'
-    end_date = '2021-0' + str(i + 1) + '-01'
+def obtain_time_stamps_in_month(year, timestamps, i):
+    if i < 10:
+        start_date = str(year) + '-0' + str(i) + '-01'
+    else:
+        start_date = str(year) + '-' + str(i) + '-01'
+
+    if i+1 < 10:
+        end_date = str(year) + '-0' + str(i + 1) + '-01'
+    else:
+        end_date = str(year) + '-' + str(i + 1) + '-01'
+    if i == 12:
+        end_date = str(year+1) + '-' + '01' + '-01'
 
     start_date = datetime.strptime(start_date, '%Y-%m-%d')
     end_date = datetime.strptime(end_date, '%Y-%m-%d')
