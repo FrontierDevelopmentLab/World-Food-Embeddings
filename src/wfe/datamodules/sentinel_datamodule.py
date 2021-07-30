@@ -201,6 +201,7 @@ class SentinelDataModule(LightningDataModule):
             split='train',
             transform=self.transforms,
             token=self.token,
+
         )
 
         self.val_dataset = SentinelTimeSeriesCSVDataset(
@@ -219,6 +220,7 @@ class SentinelDataModule(LightningDataModule):
             num_workers=self.num_workers,
             drop_last=True,
             pin_memory=True,
+            worker_init_fn=worker_init_fn,
         )
 
     def val_dataloader(self):
@@ -229,4 +231,5 @@ class SentinelDataModule(LightningDataModule):
             num_workers=self.num_workers,
             drop_last=True,
             pin_memory=True,
+            worker_init_fn=worker_init_fn,
         )
