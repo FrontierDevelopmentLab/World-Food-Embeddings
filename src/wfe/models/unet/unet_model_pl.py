@@ -19,7 +19,6 @@ class UNetLightning(LightningModule):
         super().__init__()
         #self.save_hyperparameters()  # in self.hparams
         self.backbone = backbone
-        print("XX device", self.device)
         
     def forward(self, x: Tensor) -> Tensor:
         ''' Inference/predictions. '''
@@ -57,21 +56,9 @@ class UNetLightning(LightningModule):
     def validation_epoch_end(self, validation_step_output: dict) -> None:
         """ Runs at the end of a validation epoch. """
         instance_loss = [i['val/loss'].to("cpu") for i in validation_step_output]
-#         self.logger.experiment.log({"val/loss_hist": wandb.Histogram(instance_loss),
-#                                     "global_step": self.global_step,})
-
 
     def test_step(self, batch: tuple, batch_idx: int) -> Tensor:
         return self.training_step(batch, batch_idx)
-
-
-#     def test_epoch_end(self, test_step_outputs: dict) -> None:
-#         """ Runs at the end of a test epoch. """
-#         instance_loss = torch.cat(test_step_outputs).to("cpu")
-#         self.logger.experiment.log({"test/loss_hist": wandb.Histogram(instance_loss),
-#                                     "global_step": self.global_step,})
-
-
 
     @staticmethod
     def add_model_specific_args(parent_parser: ArgumentParser) -> ArgumentParser:
