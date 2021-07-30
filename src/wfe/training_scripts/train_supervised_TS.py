@@ -43,7 +43,7 @@ if __name__ == '__main__':
     parser.add_argument('--gpus', type=str, default="0")
     parser.add_argument('--max_epochs', type=int, default=200)
     parser.add_argument('--name', type=str, default='')
-    parser.add_argument('--num_workers', default=30, type=int)
+    parser.add_argument('--num_workers', default=8, type=int)
     parser.add_argument('--batch_size', default=16, type=int)
     args = parser.parse_args()
     print(args)
@@ -82,7 +82,7 @@ if __name__ == '__main__':
         overwrite_csv=True,
         rechunk=False,
         transforms=transform,
-        split=(70, 20, 10),  # train, val, test split
+        split=(80, 10, 10),  # train, val, test split
         batch_size=args.batch_size,
         num_workers=args.num_workers,
     )
@@ -91,7 +91,6 @@ if __name__ == '__main__':
     ssdm.prepare_data()
     # Prepare the datasets. This is a lightning standard, this will run one time per GPU
     ssdm.setup()
-    print(ssdm.batch_size)
 
     ## Model ##################################################
 
@@ -106,7 +105,6 @@ if __name__ == '__main__':
 
     trainer = pl.Trainer.from_argparse_args(
         args,
-        #gpus=[1,2],
         #checkpoint_callback=checkpoint_callback,
         callbacks=[
             #scheduler,
@@ -116,8 +114,7 @@ if __name__ == '__main__':
         #logger=wandb_logger,
         #limit_train_batches=1.0,
         #limit_val_batches=1.0,
-        #max_epochs=args.max_epochs,
-        weights_summary='full',
+        #weights_summary='full',
         plugins=[DDPPlugin(find_unused_parameters=False)],
     )
 
