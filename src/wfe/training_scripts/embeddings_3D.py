@@ -10,11 +10,11 @@ from wfe.datamodules.sentinel_datamodule import SentinelDataModule
 from wfe.models.moco2_timeseries import MocoV2
 from wfe.models.modules.unet3d_encoder import UNet3DEncoder
 
-os.environ['CUDA_VISIBLE_DEVICES'] = '1,2,3,4,5,6,7'
 
 # Define some transforms
 
 if __name__ == '__main__':
+    os.environ['CUDA_VISIBLE_DEVICES'] = '1,2,3,4,5,6'
     transform = Compose([
         wfetransforms.ItemBands([3, 2, 1]),
         wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
@@ -64,7 +64,7 @@ if __name__ == '__main__':
 
     checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_unsupervised_3DUnet', filename='{epoch}')
     trainer = Trainer(
-        gpus=[1, 2, 3, 4, 5, 6],
+        gpus=[0, 1, 2, 3, 4, 5],
         accelerator='ddp',
         checkpoint_callback=checkpoint_callback,
         limit_train_batches=1.0,
