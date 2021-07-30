@@ -11,6 +11,7 @@ from pytorch_lightning import Trainer
 from pytorch_lightning.callbacks import LearningRateMonitor
 from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
+from pytorch_lightning.plugins.ddp_plugin import DDPPlugin
 
 import wfe.datamodules.transforms as wfetransforms
 from wfe.datamodules.sentinel_datamodule import SentinelDataModule
