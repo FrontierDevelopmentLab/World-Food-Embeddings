@@ -102,11 +102,11 @@ if __name__ == '__main__':
 
     trainer = pl.Trainer.from_argparse_args(
         args,
-        checkpoint_callback=checkpoint_callback,
         #limit_train_batches=1.0,
         #limit_val_batches=1.0,
-        logger=wandb_logger,
+        #logger=wandb_logger,
         callbacks=[
+            checkpoint_callback,
             #LogImagePredictions(),
             LearningRateMonitor(logging_interval='step'),
         ],
