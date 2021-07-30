@@ -70,6 +70,7 @@ if __name__ == '__main__':
         accelerator='ddp',
         checkpoint_callback=checkpoint_callback,
         limit_train_batches=1.0,
+        logger=wandb_logger,
         max_epochs=200,
     )
 
