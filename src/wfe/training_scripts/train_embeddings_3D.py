@@ -104,7 +104,7 @@ if __name__ == '__main__':
         args,
         #limit_train_batches=1.0,
         #limit_val_batches=1.0,
-        #logger=wandb_logger,
+        logger=wandb_logger,
         callbacks=[
             checkpoint_callback,
             #LogImagePredictions(),
