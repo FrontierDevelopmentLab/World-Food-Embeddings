@@ -198,15 +198,39 @@ class MocoV2(LightningModule):
             accuracies.append(precision_at_k(out, target, top_k=(1,))[0])
         loss = torch.sum(torch.stack(losses))
 
-        log = {'train_loss': loss}
+        log = {'train/loss': loss}
         # mean value of the dot products of the positives  (should be large)
-        log = {'pos_logits': output[0][:, 0].mean()*self.hparams.softmax_temperature}
+        log = {'train/pos_logits': output[0][:, 0].mean()*self.hparams.softmax_temperature}
         # mean value of the dot products of the negatives   (should be close to zero)
-        log = {'neg_logits': output[0][:, 1:].mean()*self.hparams.softmax_temperature}
+        log = {'train/neg_logits': output[0][:, 1:].mean()*self.hparams.softmax_temperature}
         for i, acc in enumerate(accuracies):
-            log[f'train_acc/subspace{i}'] = acc
+            log[f'train/acc/subspace{i}'] = acc
 
         self.log_dict(log, on_step=True, on_epoch=False, prog_bar=True)
+        return loss
+
+    def validation_step(self, batch, batch_idx):
+        img_q, img_k = batch
+        if self.hparams.emb_spaces == 1 and isinstance(img_k, torch.Tensor):
+            img_k = [img_k]
+
+        output, target = self(img_q, img_k)
+        losses = []
+        accuracies = []
+        for out in output:
+            losses.append(F.cross_entropy(out.float(), target.long()))
+            accuracies.append(precision_at_k(out, target, top_k=(1,))[0])
+        loss = torch.sum(torch.stack(losses))
+
+        log = {'val/loss': loss}
+        # mean value of the dot products of the positives  (should be large)
+        log = {'val/pos_logits': output[0][:, 0].mean()*self.hparams.softmax_temperature}
+        # mean value of the dot products of the negatives   (should be close to zero)
+        log = {'val/neg_logits': output[0][:, 1:].mean()*self.hparams.softmax_temperature}
+        for i, acc in enumerate(accuracies):
+            log[f'val/acc/subspace{i}'] = acc
+
+        self.log_dict(log, prog_bar=True)
         return loss
 
     def configure_optimizers(self):
@@ -217,7 +241,8 @@ class MocoV2(LightningModule):
             momentum=self.hparams.momentum,
             weight_decay=self.hparams.weight_decay,
         )
-        return optimizer
+        scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, 0.95)
+        return [optimizer], [scheduler]
 
     @staticmethod
     def add_model_specific_args(parent_parser):
