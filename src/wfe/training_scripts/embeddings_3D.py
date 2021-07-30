@@ -5,6 +5,7 @@ import torch
 import wfe.datamodules.transforms as wfetransforms
 from pytorch_lightning import Trainer
 from pytorch_lightning.callbacks import ModelCheckpoint
+from pytorch_lightning.loggers import WandbLogger
 from torchvision.transforms import Compose
 from wfe.datamodules.sentinel_datamodule import SentinelDataModule
 from wfe.models.moco2_timeseries import MocoV2
@@ -62,6 +63,7 @@ if __name__ == '__main__':
         emb_spaces=1,
     )
 
+    wandb_logger = WandbLogger(name='Unsupervised Unet3d embeddings', project='UNET3D', entity='wfe')
     checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_unsupervised_3DUnet', filename='{epoch}')
     trainer = Trainer(
         gpus=[0, 1, 2, 3, 4, 5],
