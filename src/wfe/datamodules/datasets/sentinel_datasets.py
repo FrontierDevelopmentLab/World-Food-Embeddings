@@ -87,7 +87,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         fsspec.asyn.loop[0] = None
         """Called by worker_init_fn on each copy of SentinelTimeSeriesCSVDataset
         after the worker process has been spawned."""
-        self._gcs = gcsfs.GCSFileSystem(access='read_only')
+        self._gcs = gcsfs.GCSFileSystem(access='read_only', token=self._token)
 
     def load_array(self, path: str):
         if 'gcs://' in path:
