@@ -304,14 +304,10 @@ class ItemBestRevisitsPerMonth:
                 pband = item['perc'][time_stamps_jan][:, self._channels]
                 pband_avg = np.mean(pband, axis=(1, 2))
                 pband_avgsorted_idx = pband_avg.argsort()
-                pband_gt0_sorted_idx = pband_avgsorted_idx[
-                    pband_avg[pband_avgsorted_idx] > 0
-                ]
                 percentile_i_larger_zero = pband[:, 0, self._perc_check] > 100
-                pband_gt0_sorted_idx_topn_nozeros = pband_gt0_sorted_idx[
+                pband_gt0_sorted_idx_topn_nozeros = pband_avgsorted_idx[
                     percentile_i_larger_zero
                 ]
-
                 indexes_ts_jan = np.where(time_stamps_jan)[0]
                 best_image_month = indexes_ts_jan[pband_gt0_sorted_idx_topn_nozeros][0]
                 best_images_per_month.append(best_image_month)
