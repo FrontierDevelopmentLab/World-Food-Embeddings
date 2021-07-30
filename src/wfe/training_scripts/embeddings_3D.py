@@ -38,7 +38,7 @@ if __name__ == '__main__':
         rechunk=False,  # Not working right now, but it'll rechunk the dataset
         transforms=transform,
         split=(70, 20, 10),  # 70%, 30%, 10% splits
-        batch_size=16, num_workers=30,
+        batch_size=8, num_workers=30,  # this is the batch size that counts.
     )
 
     # Create CSV. This is a lightning standard, this will run only once
