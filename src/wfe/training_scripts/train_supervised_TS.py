@@ -1,5 +1,5 @@
 import os
-os.environ['CUDA_VISIBLE_DEVICES'] = '4,5,6,7'
+# os.environ['CUDA_VISIBLE_DEVICES'] = '4,5,6,7'
 
 from argparse import ArgumentParser
 
@@ -42,7 +42,7 @@ if __name__ == '__main__':
     parser.add_argument('--accelerator', type=str, default='ddp')
     parser.add_argument('--gpus', type=str, default="0")
     parser.add_argument('--max_epochs', type=int, default=200)
-    #parser.add_argument('--name', type=str)
+    parser.add_argument('--name', type=str, default='')
     parser.add_argument('--num_workers', default=30, type=int)
     parser.add_argument('--batch_size', default=16, type=int)
     args = parser.parse_args()
@@ -82,7 +82,7 @@ if __name__ == '__main__':
         overwrite_csv=True,
         rechunk=False,
         transforms=transform,
-        split=(70, 20, 10),  # 70%, 30%, 10% split
+        split=(70, 20, 10),  # train, val, test split
         batch_size=args.batch_size,
         num_workers=args.num_workers,
     )
