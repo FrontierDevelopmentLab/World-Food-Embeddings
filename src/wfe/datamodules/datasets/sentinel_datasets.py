@@ -7,6 +7,7 @@ from typing import Optional
 from typing import Tuple
 
 import dask.array as da
+import fsspec
 import gcsfs
 import numpy as np
 import pandas as pd
@@ -15,10 +16,6 @@ from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
 from wfe.datamodules.datasets.utils import get_tile_from_zarr_array
 from wfe.datamodules.datasets.utils import get_zarr_arrays_by_name
 from wfe.datamodules.datasets.utils import open_zarr_group
-
-# import dask.array as da
-
-
 RGB_BANDS = ['B4', 'B3', 'B2']
 S2_MEAN = np.array(
     [
@@ -82,10 +79,15 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         self._chip_size = chip_size
         self._df = pd.read_csv(self._csv_file)
         self._df = self._df[self._df['split'] == split]
-
-        self._gcs = gcsfs.GCSFileSystem(token=token)
-
+        self._token = token
         self.transform = transform
+
+    def per_worker_init(self) -> None:
+        fsspec.asyn.iothread[0] = None
+        fsspec.asyn.loop[0] = None
+        """Called by worker_init_fn on each copy of SentinelTimeSeriesCSVDataset
+        after the worker process has been spawned."""
+        self._gcs = gcsfs.GCSFileSystem(access='read_only')
 
     def load_array(self, path: str):
         if 'gcs://' in path:

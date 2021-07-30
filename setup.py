@@ -39,6 +39,8 @@ install_requires = [
     'kornia',
     'loguru',
     'torchmetrics',
+    'dask',
+    'distributed',
 ]  # alternatively, read from `requirements.txt`
 
 with open('src/wfe/seco/requirements.txt') as fp:

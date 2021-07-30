@@ -1,3 +1,6 @@
+import os
+os.environ['CUDA_VISIBLE_DEVICES'] = '4,5,6,7'
+
 from argparse import ArgumentParser
 
 import numpy as np
@@ -6,6 +9,7 @@ import pandas as pd
 
 import pytorch_lightning as pl
 from pytorch_lightning import Trainer
+from pytorch_lightning.callbacks import LearningRateMonitor
 from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
 from pytorch_lightning.plugins.ddp_plugin import DDPPlugin
@@ -21,7 +25,7 @@ from wfe.models.segmentation_model import SegmentationModel
 
 
 
-def main():
+if __name__ == '__main__':
 
     pl.seed_everything(1337)
 
@@ -39,8 +43,8 @@ def main():
     parser.add_argument('--gpus', type=str, default="0")
     parser.add_argument('--max_epochs', type=int, default=200)
     #parser.add_argument('--name', type=str)
-    parser.add_argument('--num_workers', default=0, type=int)
-    parser.add_argument('--batch_size', default=40, type=int)
+    parser.add_argument('--num_workers', default=30, type=int)
+    parser.add_argument('--batch_size', default=16, type=int)
     args = parser.parse_args()
     print(args)
 
@@ -78,16 +82,16 @@ def main():
         overwrite_csv=True,
         rechunk=False,
         transforms=transform,
-        split=(70, 20, 10),  # 70%, 30%, 10% splits
-        batch_size=args.batch_size,  # 8,
-        num_workers=args.num_workers,  # 40,
+        split=(70, 20, 10),  # 70%, 30%, 10% split
+        batch_size=args.batch_size,
+        num_workers=args.num_workers,
     )
 
     # Create CSV. This is a lightning standard, this will run only once
     ssdm.prepare_data()
     # Prepare the datasets. This is a lightning standard, this will run one time per GPU
     ssdm.setup()
-
+    print(ssdm.batch_size)
 
     ## Model ##################################################
 
@@ -95,10 +99,10 @@ def main():
     model_supervised = SegmentationModel(in_channels=3)
 
 
-    ## Train###################################################
+    ## Train ##################################################
 
-    #checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_dolo', filename='{epoch}')
-    #wandb_logger = WandbLogger(name='Supervised Unet3d', project='UNET3D')
+    checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_dolo', filename='{epoch}')
+    wandb_logger = WandbLogger(name='Supervised Unet3d scheduler', project='UNET3D', entity='wfe')
 
     trainer = pl.Trainer.from_argparse_args(
         args,
@@ -107,6 +111,7 @@ def main():
         callbacks=[
             #scheduler,
             #LogImagePredictions(),
+            LearningRateMonitor(logging_interval='step'),
         ],
         #logger=wandb_logger,
         #limit_train_batches=1.0,
@@ -117,8 +122,3 @@ def main():
     )
 
     trainer.fit(model_supervised, datamodule=ssdm)
-
-
-
-if __name__ == "__main__":
-    main()

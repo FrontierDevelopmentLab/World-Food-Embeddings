@@ -22,8 +22,6 @@ from zarr.meta import json_loads
 
 def open_zarr_group(root_dir: str, token: Optional[str] = None, mode: str = 'r+'):
     if 'gcs://' in root_dir:
-        # Need to change spawn method in order to work with torch
-        torch.multiprocessing.set_start_method('spawn', force=True)
         gcs = gcsfs.GCSFileSystem(token=token)
         zarr_group = zarr.open_consolidated(GCSMap(root_dir, gcs=gcs), mode=mode)
     else:
@@ -73,7 +71,9 @@ async def path_exists(fs, paths):
 
 
 async def look_for_files_in_paths(
-    fs, paths, file_extensions=['.zarray', '.zgroup', '.zattrs'],
+    fs,
+    paths,
+    file_extensions=['.zarray', '.zgroup', '.zattrs'],
 ):
     res = []
     extended_paths = []
@@ -152,7 +152,9 @@ async def ls_consolidate_metadata(gcs, async_gcs, path, exclude, maxdepth=4):
     gen = chain.from_iterable(chain([[path]], gen))
 
     zarr_files = await look_for_files_in_paths(
-        async_gcs, gen, file_extensions=['.zarray', '.zgroup', '.zattrs'],
+        async_gcs,
+        gen,
+        file_extensions=['.zarray', '.zgroup', '.zattrs'],
     )
     print('Loading dirs and arrays metadata jsons...')
     out = {
