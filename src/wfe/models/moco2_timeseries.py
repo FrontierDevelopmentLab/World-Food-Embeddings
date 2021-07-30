@@ -1,5 +1,6 @@
 from argparse import ArgumentParser
 from itertools import chain
+from copy import deepcopy
 
 import torch
 import torch.nn.functional as F
@@ -28,12 +29,11 @@ class MocoV2(LightningModule):
 
         # create the encoders
         self.encoder_q = base_encoder
-
-        self.encoder_q = self.encoder_q
         # nn.Sequential(
         #   *list(self.encoder_q.children())[:]
         # )
-        self.encoder_k = self.encoder_q
+
+        self.encoder_k = deepcopy(self.encoder_q)
         # nn.Sequential(
         #   *list(self.encoder_q.children())[:]
         # )

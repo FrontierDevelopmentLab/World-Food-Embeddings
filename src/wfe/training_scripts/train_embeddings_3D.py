@@ -1,21 +1,51 @@
 import os
+# os.environ['CUDA_VISIBLE_DEVICES'] = '1,2,3,4,5,6'
+from argparse import ArgumentParser
 
 import numpy as np
 import torch
-import wfe.datamodules.transforms as wfetransforms
+from torchvision.transforms import Compose
+
+import pytorch_lightning as pl
 from pytorch_lightning import Trainer
+from pytorch_lightning.callbacks import LearningRateMonitor
 from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
-from torchvision.transforms import Compose
+from pytorch_lightning.plugins.ddp_plugin import DDPPlugin
+
+import wfe.datamodules.transforms as wfetransforms
 from wfe.datamodules.sentinel_datamodule import SentinelDataModule
 from wfe.models.moco2_timeseries import MocoV2
 from wfe.models.modules.unet3d_encoder import UNet3DEncoder
 
 
-# Define some transforms
 
 if __name__ == '__main__':
-    os.environ['CUDA_VISIBLE_DEVICES'] = '1,2,3,4,5,6'
+
+    pl.seed_everything(1337)
+
+    ## Args ###################################################
+
+    parser = ArgumentParser()
+    parser = pl.Trainer.add_argparse_args(parser)  # Trainer-specific args
+    #parser = LitModel.add_model_specific_args(parser)  # PL model-specific args
+    parser = ArgumentParser(
+        parents=[parser],
+        conflict_handler='resolve',
+        add_help=False,
+    )
+    parser.add_argument('--accelerator', type=str, default='ddp')
+    parser.add_argument('--gpus', type=str, default="0")
+    parser.add_argument('--max_epochs', type=int, default=200)
+    parser.add_argument('--name', type=str, default='')
+    parser.add_argument('--num_workers', default=8, type=int)
+    parser.add_argument('--batch_size', default=8, type=int)
+    args = parser.parse_args()
+    print(args)
+
+    ## Data ###################################################
+
+    # Define some transforms
     transform = Compose([
         wfetransforms.ItemBands([3, 2, 1]),
         wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
@@ -38,40 +68,50 @@ if __name__ == '__main__':
         overwrite_csv=True,  # If we want to overwrite the csv
         rechunk=False,  # Not working right now, but it'll rechunk the dataset
         transforms=transform,
-        split=(70, 20, 10),  # 70%, 30%, 10% splits
-        batch_size=8, num_workers=30,  # this is the batch size that counts.
+        split=(80, 10, 10),  # train, val, test split
+        batch_size=args.batch_size,  # this is the batch size that counts
+        num_workers=args.num_workers,
     )
-
     # Create CSV. This is a lightning standard, this will run only once
     sdm.prepare_data()
     # Prepare the datasets. This is a lightning standard, this will run one time per GPU
     sdm.setup()
+
+    ## Model ##################################################
 
     encoder = UNet3DEncoder(in_channels=3)
     model = MocoV2(
         base_encoder=encoder,
         encoder_output_dim=512,
         emb_dim=128,
-        num_workers=30,
+        num_workers=8,
         num_negatives=48,
         encoder_momentum=0.999,
         softmax_temperature=0.07,
         learning_rate=0.03,
         momentum=0.9,
         weight_decay=1e-4,
-        batch_size=8,
+        batch_size=args.batch_size,
         emb_spaces=1,
     )
 
+    ## Train ##################################################
+
     wandb_logger = WandbLogger(name='Unsupervised Unet3d embeddings', project='UNET3D', entity='wfe')
     checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_unsupervised_3DUnet', filename='{epoch}')
-    trainer = Trainer(
-        gpus=[0, 1, 2, 3, 4, 5],
-        accelerator='ddp',
+
+    trainer = pl.Trainer.from_argparse_args(
+        args,
         checkpoint_callback=checkpoint_callback,
-        limit_train_batches=1.0,
+        #limit_train_batches=1.0,
+        #limit_val_batches=1.0,
         logger=wandb_logger,
-        max_epochs=200,
+        callbacks=[
+            #LogImagePredictions(),
+            LearningRateMonitor(logging_interval='step'),
+        ],
+        #weights_summary='full',
+        plugins=[DDPPlugin(find_unused_parameters=False)],
     )
 
     trainer.fit(model, datamodule=sdm)
