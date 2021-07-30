@@ -40,8 +40,18 @@ def get_tile_from_zarr_array(zarr_array):
 
 def convert_timestamps_to_dates(timestamps: np.ndarray) -> np.ndarray:
     return np.array(
-        list(map(lambda x: datetime.strptime(x, '%Y-%m-%d %H:%M:%S.%f'), timestamps)),
+        list(map(lambda x: try_parsing_date(x), timestamps)),
+        # list(map(lambda x: datetime.strptime(x, '%Y-%m-%d %H:%M:%S.%f'), timestamps)),
     )
+
+
+def try_parsing_date(text):
+    for fmt in ('%Y-%m-%d %H:%M:%S.%f', '%Y-%m-%d %H:%M:%S+%f', '%Y-%m-%d %H:%M:%S+%f:'):
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            pass
+    raise ValueError('no valid date format found')
 
 
 def is_zarr_key(key):
