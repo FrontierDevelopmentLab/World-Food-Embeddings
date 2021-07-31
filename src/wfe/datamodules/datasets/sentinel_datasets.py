@@ -11,7 +11,9 @@ import fsspec
 import gcsfs
 import numpy as np
 import pandas as pd
+import torch
 from torch.utils.data import Dataset
+from torch.utils.data import IterableDataset
 from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
 from wfe.datamodules.datasets.utils import get_tile_from_zarr_array
 from wfe.datamodules.datasets.utils import get_zarr_arrays_by_name
@@ -55,7 +57,7 @@ S2_STD = np.array(
 )
 
 
-class SentinelTimeSeriesCSVDataset(Dataset):
+class SentinelTimeSeriesCSVDataset(IterableDataset):
     def __init__(
         self,
         csv_file: str,
@@ -82,12 +84,18 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         self._token = token
         self.transform = transform
 
-    def per_worker_init(self) -> None:
+    def per_worker_init(self, n_workers: int = 1) -> None:
         fsspec.asyn.iothread[0] = None
         fsspec.asyn.loop[0] = None
         """Called by worker_init_fn on each copy of SentinelTimeSeriesCSVDataset
         after the worker process has been spawned."""
         self._gcs = gcsfs.GCSFileSystem(access='read_only', token=self._token)
+
+        self.n_samples_per_epoch_per_worker = len(self._df) // n_workers
+        # Each worker must have a different seed for its random number generator.
+        # Otherwise all the workers will output exactly the same data!
+        seed = torch.initial_seed()
+        self.rng = np.random.default_rng(seed=seed)
 
     def load_array(self, path: str):
         if 'gcs://' in path:
@@ -138,17 +146,26 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         )
         return item
 
-    def __getitem__(self, index: int):
+    def __iter__(self):
+        for _ in range(self.n_samples_per_epoch_per_worker):
+            index = self.rng.integers(low=0, high=len(self._df), dtype=np.uint32)
+            sample = self.read_chip(index)
+            if self.transform:
+                sample = self.transform(sample)
 
-        sample = self.read_chip(index)
+            yield sample
 
-        if self.transform:
-            sample = self.transform(sample)
+    # def __getitem__(self, index: int):
 
-        return sample
+    #     sample = self.read_chip(index)
 
-    def __len__(self):
-        return len(self._df)
+    #     if self.transform:
+    #         sample = self.transform(sample)
+
+    #     return sample
+
+    # def __len__(self):
+    #     return len(self._df)
 
 
 class SentinelTimeSeriesDataset(Dataset):

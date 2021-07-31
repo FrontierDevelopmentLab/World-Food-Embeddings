@@ -23,7 +23,7 @@ def worker_init_fn(worker_id):
         print('worker_info is None!')
     else:
         dataset_obj = worker_info.dataset  # The Dataset copy in this worker process.
-        dataset_obj.per_worker_init()
+        dataset_obj.per_worker_init(n_workers=worker_info.num_workers)
 
 
 class SentinelSupervisedDataModule(LightningDataModule):
@@ -117,7 +117,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
             num_workers=self.num_workers,
             worker_init_fn=worker_init_fn,
             drop_last=True,
-            pin_memory=True,
+            pin_memory=False,
         )
 
     def val_dataloader(self):
@@ -128,7 +128,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
             num_workers=self.num_workers,
             worker_init_fn=worker_init_fn,
             drop_last=True,
-            pin_memory=True,
+            pin_memory=False,
         )
 
 
@@ -218,9 +218,9 @@ class SentinelDataModule(LightningDataModule):
             batch_size=self.batch_size,
             shuffle=True,
             num_workers=self.num_workers,
-            #persistent_workers=True,
+            # persistent_workers=True,
             drop_last=True,
-            pin_memory=True,
+            pin_memory=False,
             worker_init_fn=worker_init_fn,
         )
 
@@ -231,7 +231,7 @@ class SentinelDataModule(LightningDataModule):
             shuffle=False,
             num_workers=self.num_workers,
             drop_last=True,
-            #persistent_workers=True,
-            pin_memory=True,
+            # persistent_workers=True,
+            pin_memory=False,
             worker_init_fn=worker_init_fn,
         )
