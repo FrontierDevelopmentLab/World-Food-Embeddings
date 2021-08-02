@@ -112,7 +112,7 @@ class MocoV2(LightningModule):
 
         self.queue_ptr[queue_idx] = ptr
 
-    def forward(self, img_q, img_k):
+    def forward(self, batch):
         """
         Input:
             img_q: a batch of query images
@@ -120,6 +120,8 @@ class MocoV2(LightningModule):
         Output:
             logits, targets
         """
+        img_q = batch[:, 0]
+        img_k = batch[:, 1:]
         # update the key encoder
         self._momentum_update_key_encoder()
 

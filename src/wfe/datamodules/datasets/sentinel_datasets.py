@@ -1,3 +1,4 @@
+from genericpath import exists
 import itertools
 from itertools import zip_longest
 from typing import Callable
@@ -5,7 +6,8 @@ from typing import Iterable
 from typing import List
 from typing import Optional
 from typing import Tuple
-
+from loguru import logger
+import torch
 import dask.array as da
 import fsspec
 import gcsfs
@@ -55,6 +57,25 @@ S2_STD = np.array(
 )
 
 
+def save_sample(sample, path):
+    os.makedirs(path, exist_ok=True)
+    torch.save(sample, f'{path}/tensor.pt')
+
+import os
+
+
+def load_sample(path):
+    try:
+        tensor = torch.load(f"{path}/tensor.pt")
+        return tensor
+    except:
+        return None
+
+            
+    
+def normalize_path(path):
+    return '/'.join(path.split('//')[1].split('/')[1:-1])
+
 class SentinelTimeSeriesCSVDataset(Dataset):
     def __init__(
         self,
@@ -63,6 +84,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         split: str,
         transform: Optional[Callable] = None,
         token: Optional[str] = None,
+        cache_path: str = None 
     ):
         """A dataset to read chips from a given CSV file
 
@@ -80,7 +102,9 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         self._df = pd.read_csv(self._csv_file)
         self._df = self._df[self._df['split'] == split]
         self._token = token
+        self._cache_path = cache_path
         self.transform = transform
+
 
     def per_worker_init(self) -> None:
         fsspec.asyn.iothread[0] = None
@@ -91,7 +115,10 @@ class SentinelTimeSeriesCSVDataset(Dataset):
 
     def load_array(self, path: str):
         if 'gcs://' in path:
-            da_array = da.from_zarr(self._gcs.get_mapper(path))
+            try:
+                da_array = da.from_zarr(self._gcs.get_mapper(path))
+            except:
+                logger.debug(f"FAIL LOADING {path}")
         else:
             da_array = da.from_zarr(path)
         return da_array
@@ -126,7 +153,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         ]
 
         mask_path = 'mask'.join(df_row['chip_path'].rsplit('data', 1))
-        perc_path = 'percentiles_0to100_5incr_nochunks'.join(
+        perc_path = 'percentiles_0to100_5incr'.join(
             df_row['chip_path'].rsplit('data', 1),
         )
         timestamps_path = '/'.join(df_row['chip_path'].split('/')[:-2]) + '/timestamps'
@@ -142,10 +169,21 @@ class SentinelTimeSeriesCSVDataset(Dataset):
 
     def __getitem__(self, index: int):
 
-        sample = self.read_chip(index)
+        if self._cache_path is not None:
+            cache_path = f"{self._cache_path}/{normalize_path(self._df.iloc[index].chip_path)}"
 
-        if self.transform:
-            sample = self.transform(sample)
+            # Try to read from cache 
+            sample = load_sample(cache_path)
+            # if there is no sample cached, read it and save it.
+            if not sample:   
+                sample = self.read_chip(index)
+                if self.transform:
+                    sample = self.transform(sample)
+                save_sample(sample, cache_path)
+        else:
+            sample = self.read_chip
+            if self.transform:
+                sample = self.transform(sample)
 
         return sample
 

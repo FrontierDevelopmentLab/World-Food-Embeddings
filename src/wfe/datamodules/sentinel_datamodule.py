@@ -1,3 +1,4 @@
+from genericpath import exists
 import os
 from typing import Any
 from typing import List
@@ -149,6 +150,7 @@ class SentinelDataModule(LightningDataModule):
         batch_size: int = 32,
         num_workers: int = 16,
         token: Optional[str] = None,
+        cache_path: str = None
     ):
         """Init the SentinelSupervisedDataModule
 
@@ -165,6 +167,7 @@ class SentinelDataModule(LightningDataModule):
             batch_size (int, optional): batch size. Defaults to 32.
             num_workers (int, optional): num workers for dataset
             token (Optional[str], optional): GCP auth .json token file. Defaults to None.
+            cache_path (str): cache in local disk where to store processed tensor
         """
         super().__init__()
         self.zarr_root_dirs = zarr_root_dirs
@@ -178,8 +181,11 @@ class SentinelDataModule(LightningDataModule):
         self.csv_file = csv_file
         self.overwrite_csv = overwrite_csv
         self.num_workers = num_workers
+        self.cache_path = cache_path 
 
     def prepare_data(self):
+        if self.cache_path:
+            os.makedirs(self.cache_path, exist_ok=True)
         # this is called only in one GPU
         if self.rechunk:
             logger.info('Rechunking dataset...')
@@ -204,6 +210,7 @@ class SentinelDataModule(LightningDataModule):
             split='train',
             transform=self.transforms,
             token=self.token,
+            cache_path = self.cache_path
 
         )
 
@@ -213,6 +220,7 @@ class SentinelDataModule(LightningDataModule):
             split='val',
             transform=self.transforms,
             token=self.token,
+            cache_path = self.cache_path
         )
 
     def train_dataloader(self):
