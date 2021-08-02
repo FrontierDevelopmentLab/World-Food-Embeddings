@@ -1,6 +1,6 @@
 from argparse import ArgumentParser
-from itertools import chain
 from copy import deepcopy
+from itertools import chain
 
 import torch
 import torch.nn.functional as F
@@ -197,12 +197,16 @@ class MocoV2(LightningModule):
             losses.append(F.cross_entropy(out.float(), target.long()))
             accuracies.append(precision_at_k(out, target, top_k=(1,))[0])
         loss = torch.sum(torch.stack(losses))
+        pos_logits = output[0][:, 0].mean()*self.hparams.softmax_temperature
+        neg_logits = output[0][:, 1:].mean()*self.hparams.softmax_temperature
 
         log = {'train/loss': loss}
         # mean value of the dot products of the positives  (should be large)
-        log = {'train/pos_logits': output[0][:, 0].mean()*self.hparams.softmax_temperature}
+        log = {'train/pos_logits': pos_logits}
         # mean value of the dot products of the negatives   (should be close to zero)
-        log = {'train/neg_logits': output[0][:, 1:].mean()*self.hparams.softmax_temperature}
+        log = {'train/neg_logits': neg_logits}
+        log = {'val/dif_logits': pos_logits - neg_logits}
+
         for i, acc in enumerate(accuracies):
             log[f'train/acc/subspace{i}'] = acc
 
@@ -222,11 +226,14 @@ class MocoV2(LightningModule):
             accuracies.append(precision_at_k(out, target, top_k=(1,))[0])
         loss = torch.sum(torch.stack(losses))
 
+        pos_logits = output[0][:, 0].mean()*self.hparams.softmax_temperature
+        neg_logits = output[0][:, 1:].mean()*self.hparams.softmax_temperature
         log = {'val/loss': loss}
         # mean value of the dot products of the positives  (should be large)
-        log = {'val/pos_logits': output[0][:, 0].mean()*self.hparams.softmax_temperature}
+        log = {'val/pos_logits': pos_logits}
         # mean value of the dot products of the negatives   (should be close to zero)
-        log = {'val/neg_logits': output[0][:, 1:].mean()*self.hparams.softmax_temperature}
+        log = {'val/neg_logits': neg_logits}
+        log = {'val/dif_logits': pos_logits - neg_logits}
         for i, acc in enumerate(accuracies):
             log[f'val/acc/subspace{i}'] = acc
 
