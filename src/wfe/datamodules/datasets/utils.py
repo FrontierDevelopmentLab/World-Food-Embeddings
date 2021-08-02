@@ -60,6 +60,7 @@ def is_array(key):
         key.endswith('data')
         or key.endswith('mask')
         or key.endswith('percentiles_0to100_5incr')
+        or key.endswith('percentiles_0to100_5incr_nochunks')
         or key.endswith('timestamps')
     )
 

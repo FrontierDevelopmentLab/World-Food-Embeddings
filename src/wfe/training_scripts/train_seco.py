@@ -69,8 +69,6 @@ if __name__ == '__main__':
             wfetransforms.ItemBands(bands),
             wfetransforms.ComputeDaskToNumpy(['perc'], np.int32),
             wfetransforms.ItemTopNRevisitsWith20pctZerosAtMost(topn=3),
-            # wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
-            # wfetransforms.ItemTopNRevisitsNoZeros(3, channels=[0, 1, 2]),
             wfetransforms.ItemDropKey(['timestamps', 'patch_id', 'chip_start', 'mask', 'perc']),
             wfetransforms.ComputeDaskToNumpy(['chip'], np.int16),
             wfetransforms.ItemSecoPrepare_allbands() 
@@ -114,7 +112,7 @@ if __name__ == '__main__':
 
     trainer = Trainer.from_argparse_args(
         args,
-        gpus = [1,2,3,4], #,5,6,7],
+        gpus = [1,2,3,4,5,6,7],
         logger=wandb_logger,
         limit_train_batches=1.,
         callbacks=[

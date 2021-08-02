@@ -124,7 +124,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         ]
 
         mask_path = 'mask'.join(df_row['chip_path'].rsplit('data', 1))
-        perc_path = 'percentiles_0to100_5incr'.join(
+        perc_path = 'percentiles_0to100_5incr_nochunks'.join(
             df_row['chip_path'].rsplit('data', 1),
         )
         timestamps_path = '/'.join(df_row['chip_path'].split('/')[:-2]) + '/timestamps'
@@ -166,7 +166,7 @@ class SentinelTimeSeriesDataset(Dataset):
 
         self.patches = get_zarr_arrays_by_name('data', self.zarr_root)
         self.percentiles = get_zarr_arrays_by_name(
-            'percentiles_0to100_5incr',
+            'percentiles_0to100_5incr_nochunks',
             self.zarr_root,
         )
         self.masks = get_zarr_arrays_by_name('mask', self.zarr_root)
