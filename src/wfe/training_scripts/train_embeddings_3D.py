@@ -17,6 +17,7 @@ import wfe.datamodules.transforms as wfetransforms
 from wfe.datamodules.datasets.sentinel_datasets import S2_MEAN
 from wfe.datamodules.datasets.sentinel_datasets import S2_STD
 from wfe.datamodules.sentinel_datamodule import SentinelDataModule
+from wfe.datamodules.sentinel_datamodule import SentinelSupervisedDataModule
 from wfe.models.moco2_timeseries import MocoV2
 from wfe.models.modules.unet3d_encoder import UNet3DEncoder
 from wfe.models.ssl_online import SSLOnlineEvaluator
