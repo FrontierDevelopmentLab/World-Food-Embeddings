@@ -165,7 +165,7 @@ class SentinelTimeSeriesCSVDataset(IterableDataset):
     #     return sample
 
     # def __len__(self):
-    #     return len(self._df)
+    #     return self.n_samples_per_epoch_per_worker
 
 
 class SentinelTimeSeriesDataset(Dataset):

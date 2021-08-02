@@ -113,7 +113,6 @@ class SentinelSupervisedDataModule(LightningDataModule):
         return DataLoader(
             self.train_dataset,
             batch_size=self.batch_size,
-            shuffle=True,
             num_workers=self.num_workers,
             worker_init_fn=worker_init_fn,
             drop_last=True,
@@ -124,7 +123,6 @@ class SentinelSupervisedDataModule(LightningDataModule):
         return DataLoader(
             self.val_dataset,
             batch_size=self.batch_size,
-            shuffle=False,
             num_workers=self.num_workers,
             worker_init_fn=worker_init_fn,
             drop_last=True,
@@ -216,7 +214,6 @@ class SentinelDataModule(LightningDataModule):
         return DataLoader(
             self.train_dataset,
             batch_size=self.batch_size,
-            shuffle=True,
             num_workers=self.num_workers,
             # persistent_workers=True,
             drop_last=True,
@@ -228,7 +225,6 @@ class SentinelDataModule(LightningDataModule):
         return DataLoader(
             self.val_dataset,
             batch_size=self.batch_size,
-            shuffle=False,
             num_workers=self.num_workers,
             drop_last=True,
             # persistent_workers=True,
