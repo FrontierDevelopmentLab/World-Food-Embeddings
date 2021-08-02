@@ -1,10 +1,10 @@
-from genericpath import exists
 import os
 from typing import Any
 from typing import List
 from typing import Optional
 from typing import Tuple
 
+import pandas as pd
 import torch
 from loguru import logger
 from pytorch_lightning import LightningDataModule
@@ -12,7 +12,6 @@ from torch.utils.data import DataLoader
 from wfe.datamodules.datasets.sentinel_datasets import CSVDatasetBuilder
 from wfe.datamodules.datasets.sentinel_datasets import SentinelTimeSeriesCSVDataset
 
-import pandas as pd
 
 def worker_init_fn(worker_id):
     """Configures each dataset worker process.
@@ -150,7 +149,7 @@ class SentinelDataModule(LightningDataModule):
         batch_size: int = 32,
         num_workers: int = 16,
         token: Optional[str] = None,
-        cache_path: str = None
+        cache_path: str = None,
     ):
         """Init the SentinelSupervisedDataModule
 
@@ -181,7 +180,7 @@ class SentinelDataModule(LightningDataModule):
         self.csv_file = csv_file
         self.overwrite_csv = overwrite_csv
         self.num_workers = num_workers
-        self.cache_path = cache_path 
+        self.cache_path = cache_path
 
     def prepare_data(self):
         if self.cache_path:
@@ -210,7 +209,7 @@ class SentinelDataModule(LightningDataModule):
             split='train',
             transform=self.transforms,
             token=self.token,
-            cache_path = self.cache_path
+            cache_path=self.cache_path,
 
         )
 
@@ -220,7 +219,7 @@ class SentinelDataModule(LightningDataModule):
             split='val',
             transform=self.transforms,
             token=self.token,
-            cache_path = self.cache_path
+            cache_path=self.cache_path,
         )
 
     def train_dataloader(self):
@@ -229,9 +228,9 @@ class SentinelDataModule(LightningDataModule):
             batch_size=self.batch_size,
             shuffle=True,
             num_workers=self.num_workers,
-            #persistent_workers=True,
+            # persistent_workers=True,
             drop_last=True,
-            pin_memory=True,
+            pin_memory=False,
             worker_init_fn=worker_init_fn,
         )
 
@@ -242,7 +241,7 @@ class SentinelDataModule(LightningDataModule):
             shuffle=False,
             num_workers=self.num_workers,
             drop_last=True,
-            #persistent_workers=True,
-            pin_memory=True,
+            # persistent_workers=True,
+            pin_memory=False,
             worker_init_fn=worker_init_fn,
         )

@@ -1,18 +1,19 @@
-from genericpath import exists
 import itertools
+import os
 from itertools import zip_longest
 from typing import Callable
 from typing import Iterable
 from typing import List
 from typing import Optional
 from typing import Tuple
-from loguru import logger
-import torch
+
 import dask.array as da
 import fsspec
 import gcsfs
 import numpy as np
 import pandas as pd
+import torch
+from loguru import logger
 from torch.utils.data import Dataset
 from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
 from wfe.datamodules.datasets.utils import get_tile_from_zarr_array
@@ -61,20 +62,18 @@ def save_sample(sample, path):
     os.makedirs(path, exist_ok=True)
     torch.save(sample, f'{path}/tensor.pt')
 
-import os
-
 
 def load_sample(path):
     try:
-        tensor = torch.load(f"{path}/tensor.pt")
+        tensor = torch.load(f'{path}/tensor.pt')
         return tensor
-    except:
+    except Exception:
         return None
 
-            
-    
+
 def normalize_path(path):
     return '/'.join(path.split('//')[1].split('/')[1:-1])
+
 
 class SentinelTimeSeriesCSVDataset(Dataset):
     def __init__(
@@ -84,7 +83,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         split: str,
         transform: Optional[Callable] = None,
         token: Optional[str] = None,
-        cache_path: str = None 
+        cache_path: str = None,
     ):
         """A dataset to read chips from a given CSV file
 
@@ -105,7 +104,6 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         self._cache_path = cache_path
         self.transform = transform
 
-
     def per_worker_init(self) -> None:
         fsspec.asyn.iothread[0] = None
         fsspec.asyn.loop[0] = None
@@ -117,8 +115,8 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         if 'gcs://' in path:
             try:
                 da_array = da.from_zarr(self._gcs.get_mapper(path))
-            except:
-                logger.debug(f"FAIL LOADING {path}")
+            except Exception:
+                logger.debug(f'FAIL LOADING {path}')
         else:
             da_array = da.from_zarr(path)
         return da_array
@@ -169,19 +167,20 @@ class SentinelTimeSeriesCSVDataset(Dataset):
 
     def __getitem__(self, index: int):
 
+        row = self._df.iloc[index]
         if self._cache_path is not None:
-            cache_path = f"{self._cache_path}/{normalize_path(self._df.iloc[index].chip_path)}"
+            cache_path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{eval(row.chip_start)}'
 
-            # Try to read from cache 
+            # Try to read from cache
             sample = load_sample(cache_path)
             # if there is no sample cached, read it and save it.
-            if not sample:   
+            if sample is None:
                 sample = self.read_chip(index)
                 if self.transform:
                     sample = self.transform(sample)
                 save_sample(sample, cache_path)
         else:
-            sample = self.read_chip
+            sample = self.read_chip(index)
             if self.transform:
                 sample = self.transform(sample)
 
@@ -276,18 +275,18 @@ class CSVDatasetBuilder:
         else:
             cols = ['chip_path', 'chip_start']
         df = pd.DataFrame(self._patches, columns=cols)
-        df['patch_id'] = [i.split("/")[-2] for i in df.chip_path.values]        
+        df['patch_id'] = [i.split('/')[-2] for i in df.chip_path.values]
 
         i1 = int(self._split[0] / 100 * len(df))
         i2 = int(1 - (self._split[2] / 100) * len(df))
         if self._shuffle:
             train, val, test = np.split(
-                df.sample(frac=1, random_state=42),[i1, i2]
+                df.sample(frac=1, random_state=42), [i1, i2],
             )
         else:
             train = df.iloc[:i1]
-            val   = df.iloc[i1:i2]
-            test  = df.iloc[i2:]
+            val = df.iloc[i1:i2]
+            test = df.iloc[i2:]
 
         train['split'] = 'train'
         val['split'] = 'val'
