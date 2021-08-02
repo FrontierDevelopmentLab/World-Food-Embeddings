@@ -11,6 +11,7 @@ from torch.utils.data import DataLoader
 from wfe.datamodules.datasets.sentinel_datasets import CSVDatasetBuilder
 from wfe.datamodules.datasets.sentinel_datasets import SentinelTimeSeriesCSVDataset
 
+import pandas as pd
 
 def worker_init_fn(worker_id):
     """Configures each dataset worker process.
@@ -89,7 +90,9 @@ class SentinelSupervisedDataModule(LightningDataModule):
                 self.split,
                 token=self.token,
             )
-            csv_builder.save_csv(self.csv_file)
+            self._df = csv_builder.save_csv(self.csv_file)
+        else:
+            self._df = pd.read_csv(self.csv_file)
 
     def setup(self, stage=None):
         # this is called for each GPU
@@ -191,7 +194,7 @@ class SentinelDataModule(LightningDataModule):
                 split=self.split,
                 token=self.token,
             )
-            csv_builder.save_csv(self.csv_file)
+            self._df = csv_builder.save_csv(self.csv_file)
 
     def setup(self, stage=None):
         # this is called for each GPU

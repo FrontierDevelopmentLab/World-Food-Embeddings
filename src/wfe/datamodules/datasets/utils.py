@@ -45,6 +45,13 @@ def convert_timestamps_to_dates(timestamps: np.ndarray) -> np.ndarray:
         list(map(lambda x: try_parsing_date(x), timestamps)),
         # list(map(lambda x: datetime.strptime(x, '%Y-%m-%d %H:%M:%S.%f'), timestamps)),
     )
+#     r = []
+#     for x in timestamps:
+#         x = x.replace("+",".")
+#         if x.endswith(":"):
+#             x = x[:-1]
+#         r.append(datetime.strptime(x.replace("+","."), '%Y-%m-%d %H:%M:%S.%f'))
+#     return np.array(r)
 
 
 def try_parsing_date(text):
@@ -69,6 +76,7 @@ def is_array(key):
         key.endswith('data')
         or key.endswith('mask')
         or key.endswith('percentiles_0to100_5incr')
+        or key.endswith('percentiles_0to100_5incr_nochunks')
         or key.endswith('timestamps')
     )
 
