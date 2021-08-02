@@ -118,6 +118,12 @@ class SouthEnglandLabelsDigimapCropNoCrop:
         return item
 
 
+class LabelsPctCrop:
+    def __call__(self, item: dict, pos_class: int = 1) -> dict:
+        item['label'] = (item['label'] == pos_class).mean()
+        return item
+
+
 class ItemBands:
     """Extract k bands."""
 
@@ -472,20 +478,29 @@ class ItemSecoPrepared_norm:
         return q, [k0, k1, k2]
 
 
-class TimeSeriesTransform1:
+class TimeSeriesQueryAndKey:
+    def __init__(self, months: int) -> None:
+        self.months = months
+
     def __call__(self, item):
         chip = item['chip']
 
-        q = chip[0:12].permute(1, 0, 2, 3)
+        q = chip[0:self.months].permute(1, 0, 2, 3)
 
-        k = chip[12:].permute(1, 0, 2, 3)
+        k = chip[self.months:self.months*2].permute(1, 0, 2, 3)
 
         return q, [k]
 
 
 class SupervisedTraining:
-    def __call__(self, item):
-        return item['chip'].permute(1, 0, 2, 3), item['label'].unsqueeze(0)
+    def __init__(self, months: int) -> None:
+        self.months = months
+
+    def __call__(self, item: dict) -> Tuple:
+        item['chip'] = item['chip'].permute(1, 0, 2, 3)  # (B, C, T, H, W) for the 3D-UNet
+        item['chip'] = item['chip'][:, :self.months]
+        item['label'] = item['label'].unsqueeze(0)
+        return item['chip'], item['label']
 
 
 def normalize_to_255(chip):
