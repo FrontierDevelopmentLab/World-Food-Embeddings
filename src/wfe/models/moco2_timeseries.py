@@ -200,12 +200,11 @@ class MocoV2(LightningModule):
         pos_logits = output[0][:, 0].mean()*self.hparams.softmax_temperature
         neg_logits = output[0][:, 1:].mean()*self.hparams.softmax_temperature
 
-        log = {'train/loss': loss}
-        # mean value of the dot products of the positives  (should be large)
-        log = {'train/pos_logits': pos_logits}
-        # mean value of the dot products of the negatives   (should be close to zero)
-        log = {'train/neg_logits': neg_logits}
-        log = {'val/dif_logits': pos_logits - neg_logits}
+        log = {'train/loss': loss,
+               'train/pos_dot': pos_logits,  # mean value of the dot products of the positives  (should be large)
+               'train/neg_dot': neg_logits,  # mean value of the dot products of the negatives   (should be close to zero)
+               'train/dif_dot': pos_logits - neg_logits,
+              }
 
         for i, acc in enumerate(accuracies):
             log[f'train/acc/subspace{i}'] = acc
@@ -228,12 +227,11 @@ class MocoV2(LightningModule):
 
         pos_logits = output[0][:, 0].mean()*self.hparams.softmax_temperature
         neg_logits = output[0][:, 1:].mean()*self.hparams.softmax_temperature
-        log = {'val/loss': loss}
-        # mean value of the dot products of the positives  (should be large)
-        log = {'val/pos_logits': pos_logits}
-        # mean value of the dot products of the negatives   (should be close to zero)
-        log = {'val/neg_logits': neg_logits}
-        log = {'val/dif_logits': pos_logits - neg_logits}
+        log = {'val/loss': loss,
+               'val/pos_dot': pos_logits,  # mean value of the dot products of the positives  (should be large)
+               'val/neg_dot': neg_logits,  # mean value of the dot products of the negatives   (should be close to zero)
+               'val/dif_dot': pos_logits - neg_logits,
+              }
         for i, acc in enumerate(accuracies):
             log[f'val/acc/subspace{i}'] = acc
 
