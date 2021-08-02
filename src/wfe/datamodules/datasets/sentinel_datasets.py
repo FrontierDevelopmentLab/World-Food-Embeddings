@@ -126,7 +126,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         ]
 
         mask_path = 'mask'.join(df_row['chip_path'].rsplit('data', 1))
-        perc_path = 'percentiles_0to100_5incr_nochunks'.join(
+        perc_path = 'percentiles_0to100_5incr'.join(
             df_row['chip_path'].rsplit('data', 1),
         )
         timestamps_path = '/'.join(df_row['chip_path'].split('/')[:-2]) + '/timestamps'
