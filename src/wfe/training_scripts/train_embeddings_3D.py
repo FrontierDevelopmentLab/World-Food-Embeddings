@@ -19,6 +19,7 @@ from wfe.datamodules.datasets.sentinel_datasets import S2_STD
 from wfe.datamodules.sentinel_datamodule import SentinelDataModule
 from wfe.models.moco2_timeseries import MocoV2
 from wfe.models.modules.unet3d_encoder import UNet3DEncoder
+from wfe.models.ssl_online import SSLOnlineEvaluator
 
 
 
@@ -42,6 +43,8 @@ if __name__ == '__main__':
     parser.add_argument('--name', type=str, default='')
     parser.add_argument('--num_workers', default=8, type=int)
     parser.add_argument('--batch_size', default=8, type=int)
+    parser.add_argument('--online_max_epochs', type=int, default=25)
+    parser.add_argument('--online_val_every_n_epoch', type=int, default=1)
     args = parser.parse_args()
     print(args)
 
@@ -133,6 +136,14 @@ if __name__ == '__main__':
 
     wandb_logger = WandbLogger(name='Unsupervised Unet3d embeddings', project='UNET3D', entity='wfe')
     checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_unsupervised_3DUnet', filename='{epoch}')
+    online_evaluator = SSLOnlineEvaluator(
+        datamodule=ssdm_SSL_evaluator,        
+        z_dim=model.mlp_dim,
+        max_epochs=args.online_max_epochs,
+        check_val_every_n_epoch=args.online_val_every_n_epoch,
+        batch_size=16,
+        num_workers=32,
+    )
 
     trainer = pl.Trainer.from_argparse_args(
         args,
@@ -143,6 +154,7 @@ if __name__ == '__main__':
             checkpoint_callback,
             #LogImagePredictions(),
             LearningRateMonitor(logging_interval='step'),
+            online_evaluator,
         ],
         #weights_summary='full',
         plugins=[DDPPlugin(find_unused_parameters=False)],
