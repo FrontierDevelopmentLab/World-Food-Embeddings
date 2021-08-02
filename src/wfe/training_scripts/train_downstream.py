@@ -55,18 +55,18 @@ transform_supervised = Compose(
 # Instantiate the DataModule
 ssdm = SentinelSupervisedDataModule(
     zarr_root_dirs=[
-        '/raid/wfe/data/03_L1_South_England__2021-01-01__2021-05-30_nofilters',
+        'gcs://fdl2021-wfe-data-dev/datasets/04_L1_South_England__2019-01-01__2021-05-30',
     ],
-    zarr_labels_root_dirs=['/raid/wfe/data/labels_se_digimap_2019_v2'],
+    zarr_labels_root_dirs=['gcs://wfe-main-eu-west4/data/south_england/labels/labels_se_digimap_2019_v2'],
     csv_file='south_england.csv.gz',
     zarr_patch_size=1000,
     chip_size=224,
-    overwrite_csv=False,
+    overwrite_csv=True,
     rechunk=False,
     transforms=transform_supervised,
-    split=(70, 20, 10),  # 70%, 30%, 10% splits
+    split=(80, 10, 10),  # 70%, 30%, 10% splits
     batch_size=8,
-    num_workers=0,
+    num_workers=30,
 )
 
 # Create CSV. This is a lightning standard, this will run only once
