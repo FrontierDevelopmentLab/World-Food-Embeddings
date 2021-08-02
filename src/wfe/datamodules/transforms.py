@@ -496,7 +496,7 @@ class SupervisedTraining:
     def __init__(self, months: int) -> None:
         self.months = months
 
-    def __call__(self, item: dict) -> Tuple:
+    def __call__(self, item: dict) -> tuple:
         item['chip'] = item['chip'].permute(1, 0, 2, 3)  # (B, C, T, H, W) for the 3D-UNet
         item['chip'] = item['chip'][:, :self.months]
         item['label'] = item['label'].unsqueeze(0)
