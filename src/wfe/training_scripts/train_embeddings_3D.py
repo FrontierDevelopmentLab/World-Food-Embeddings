@@ -56,8 +56,20 @@ if __name__ == '__main__':
         wfetransforms.ComputeDaskToNumpy(['chip'], np.int16),
         wfetransforms.ItemToTensor(['chip'], dtype=torch.float32),
         wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
-        wfetransforms.TimeSeriesTransform1(),
+        wfetransforms.TimeSeriesQueryAndKey(months=12),
+    ])
 
+    transform_SSL_evaluator = Compose([
+        wfetransforms.ItemBands([3, 2, 1]),
+        wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
+        wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
+        wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
+        wfetransforms.ComputeDaskToNumpy(['label', 'chip', 'mask'], np.int16),
+        wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),
+        wfetransforms.LabelsPctCrop(),
+        wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
+        wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
+        wfetransforms.SupervisedTraining(months=12),
     ])
 
     # Instantiate it (we are using here the Embeddings data module, without labels)
@@ -71,7 +83,7 @@ if __name__ == '__main__':
         overwrite_csv=True,  # If we want to overwrite the csv
         rechunk=False,  # Not working right now, but it'll rechunk the dataset
         transforms=transform,
-        split=(80, 10, 10),  # train, val, test split
+        split=(90, 5, 5),  # train, val, test split
         batch_size=args.batch_size,  # this is the batch size that counts
         num_workers=args.num_workers,
     )
@@ -79,6 +91,25 @@ if __name__ == '__main__':
     sdm.prepare_data()
     # Prepare the datasets. This is a lightning standard, this will run one time per GPU
     sdm.setup()
+
+    # DataModule for the SSL evaluator
+    ssdm_SSL_evaluator = SentinelSupervisedDataModule(
+        zarr_root_dirs=[
+            'gcs://wfe-main-eu-west4/data/south_england/s2_data/03_L1_South_England__2021-01-01__2021-05-30_nofilters',
+        ],
+        zarr_labels_root_dirs=[
+            'gcs://wfe-main-eu-west4/data/south_england/labels/labels_se_digimap_2019_v2'
+        ],
+        csv_file='south_england.csv.gz',
+        zarr_patch_size=1000,
+        chip_size=224,
+        overwrite_csv=True,
+        rechunk=False,
+        transforms=transform_SSL_evaluator,
+        split=(90, 5, 5),  # train, val, test split
+        batch_size=args.batch_size,
+        num_workers=args.num_workers,
+    )
 
     ## Model ##################################################
 
