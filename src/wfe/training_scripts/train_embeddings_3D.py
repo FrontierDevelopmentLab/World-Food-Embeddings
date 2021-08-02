@@ -53,6 +53,7 @@ if __name__ == '__main__':
         wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
         wfetransforms.ComputeDaskToNumpy(['chip'], np.int16),
         wfetransforms.ItemToTensor(['chip'], dtype=torch.float32),
+        wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
         wfetransforms.TimeSeriesTransform1(),
 
     ])
@@ -85,7 +86,7 @@ if __name__ == '__main__':
         encoder_output_dim=512,
         emb_dim=128,
         num_workers=8,
-        num_negatives=48,
+        num_negatives=(4 * args.batch_size * 8),  # multiple of effective batch size (with ddp, GPUS x batch_size)
         encoder_momentum=0.999,
         softmax_temperature=0.07,
         learning_rate=0.03,
