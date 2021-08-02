@@ -41,9 +41,14 @@ def get_tile_from_zarr_array(zarr_array):
 
 
 def convert_timestamps_to_dates(timestamps: np.ndarray) -> np.ndarray:
-    return np.array(
-        list(map(lambda x: datetime.strptime(x, '%Y-%m-%d %H:%M:%S.%f'), timestamps)),
-    )
+    r = []
+    for x in timestamps:
+        x = x.replace("+",".")
+        if x.endswith(":"):
+            x = x[:-1]
+        r.append(datetime.strptime(x.replace("+","."), '%Y-%m-%d %H:%M:%S.%f'))
+
+    return np.array(r)
 
 
 def is_zarr_key(key):
