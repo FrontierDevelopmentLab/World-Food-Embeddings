@@ -114,6 +114,8 @@ if __name__ == '__main__':
         batch_size=args.batch_size,
         num_workers=args.num_workers,
     )
+    ssdm_SSL_evaluator.prepare_data()
+    ssdm_SSL_evaluator.setup()
 
     ## Model ##################################################
 
