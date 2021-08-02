@@ -1,6 +1,7 @@
 from datetime import datetime
 from typing import Any
 from typing import List
+from typing import Dict
 from typing import Optional
 
 import kornia.augmentation as K
@@ -16,6 +17,27 @@ from torchvision import transforms
 from torchvision.transforms import Normalize
 
 from skimage.filters import gaussian
+
+class ItemRegroupLabels:
+    """regroup South England labels with larger aggregate groups"""
+
+    def __init__(self, groups: Dict):
+        self._groups = groups
+
+
+    def __call__(self, item: dict):
+        new_labels = np.zeros(
+            item['label'].shape[0], 
+            item['label'].shape[1],
+            len(self._groups.keys())
+        )
+
+        for kk,vv in self._groups.items():
+            new_labels[np.isin(item['label'],np.array(vv))] = kk
+
+        item['label'] = new_labels
+
+        return item
 
 
 class ItemRandomChip:
