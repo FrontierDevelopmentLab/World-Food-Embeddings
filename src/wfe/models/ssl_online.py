@@ -21,7 +21,7 @@ class SSLOnlineEvaluator(Callback):
     def on_pretrain_routine_start(self, trainer, pl_module):
         self.linear_probe = SSLEvaluator(
             n_input=self.z_dim,
-            n_classes=self.datamodule.num_classes,
+            n_classes=1,  # self.datamodule.num_classes,
             n_hidden=None,
         ).to(pl_module.device)
 
