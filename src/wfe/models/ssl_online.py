@@ -12,30 +12,20 @@ class SSLOnlineEvaluator(Callback):
         self.z_dim = z_dim
         self.max_epochs = max_epochs
         self.check_val_every_n_epoch = check_val_every_n_epoch
-
         self.datamodule = datamodule
-#         self.datamodule = BigearthnetDataModule(
-#             data_dir=data_dir,
-#             train_frac=0.01,
-#             val_frac=0.01,
-#             lmdb=True,
-#             batch_size=batch_size,
-#             num_workers=num_workers,
-#         )
-#         self.datamodule.setup()
-        # Instantiate the DataModule
 
-        self.criterion = nn.MultiLabelSoftMarginLoss()
-        self.metric = lambda output, target: average_precision_score(target, output, average='micro') * 100.0
+        self.criterion = nn.L1Loss()
+        #self.metric = lambda output, target: average_precision_score(target, output, average='micro') * 100.0
+        self.metric = lambda output, target: self.criterion(target, output)
 
     def on_pretrain_routine_start(self, trainer, pl_module):
-        self.classifier = SSLEvaluator(
+        self.linear_probe = SSLEvaluator(
             n_input=self.z_dim,
             n_classes=self.datamodule.num_classes,
             n_hidden=None,
         ).to(pl_module.device)
 
-        self.optimizer = torch.optim.Adam(self.classifier.parameters(), lr=1e-3)
+        self.optimizer = torch.optim.Adam(self.linear_probe.parameters(), lr=1e-3)
 
     def on_epoch_end(self, trainer, pl_module):
         if (trainer.current_epoch + 1) % self.check_val_every_n_epoch != 0:
@@ -43,7 +33,7 @@ class SSLOnlineEvaluator(Callback):
 
         encoder = pl_module.encoder_q
 
-        self.classifier.train()
+        self.linear_probe.train()
         for _ in range(self.max_epochs):
             for inputs, targets in self.datamodule.train_dataloader():
                 inputs = inputs.to(pl_module.device)
@@ -53,15 +43,15 @@ class SSLOnlineEvaluator(Callback):
                     representations = encoder(inputs)
                 representations = representations.detach()
 
-                logits = self.classifier(representations)
-                loss = self.criterion(logits, targets)
+                preds = self.linear_probe(representations)
+                loss = self.criterion(preds, targets)
 
                 loss.backward()
                 self.optimizer.step()
                 self.optimizer.zero_grad()
 
-        self.classifier.eval()
-        accuracies = []
+        self.linear_probe.eval()
+        metrics_per_batch = []
         for inputs, targets in self.datamodule.val_dataloader():
             inputs = inputs.to(pl_module.device)
 
@@ -69,12 +59,12 @@ class SSLOnlineEvaluator(Callback):
                 representations = encoder(inputs)
             representations = representations.detach()
 
-            logits = self.classifier(representations)
-            preds = torch.sigmoid(logits).detach().cpu()
-            acc = self.metric(preds, targets)
-            accuracies.append(acc)
-        acc = torch.mean(torch.tensor(accuracies))
+            preds = self.linear_probe(representations).detach().cpu()
+            #preds = torch.sigmoid(logits).detach().cpu()
+            batch_metric = self.metric(preds, targets)
+            metrics_per_batch.append(batch_metric)
+        total_metric = torch.mean(torch.tensor(metrics_per_batch))
 
-        metrics = {'online_val_acc': acc}
+        metrics = {'online_val_acc': total_metric}
         trainer.logger_connector.log_metrics(metrics, {})
         trainer.logger_connector.add_progress_bar_metrics(metrics)
