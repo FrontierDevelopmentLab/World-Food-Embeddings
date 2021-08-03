@@ -109,7 +109,7 @@ if __name__ == '__main__':
         rechunk=False,
         transforms=transform_SSL_evaluator,
         split=(1, 1, 98),  # train, val, test split
-        batch_size=8,
+        batch_size=16,  # 8,
         num_workers=args.num_workers,
     )
     ssdm_SSL_evaluator.prepare_data()
