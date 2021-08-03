@@ -8,7 +8,7 @@ from torch import nn
 
 class SSLOnlineEvaluator(Callback):
 
-    def __init__(self, datamodule, z_dim, max_epochs=10, check_val_every_n_epoch=1, batch_size=1024, num_workers=32):
+    def __init__(self, datamodule, z_dim, max_epochs=10, check_val_every_n_epoch=1):
         self.z_dim = z_dim
         self.max_epochs = max_epochs
         self.check_val_every_n_epoch = check_val_every_n_epoch
