@@ -39,10 +39,10 @@ if __name__ == '__main__':
         add_help=False,
     )
     parser.add_argument('--accelerator', type=str, default='ddp')
-    parser.add_argument('--gpus', type=str, default="0")
+    parser.add_argument('--gpus', type=str, default=None)
     parser.add_argument('--max_epochs', type=int, default=200)
     parser.add_argument('--name', type=str, default='')
-    parser.add_argument('--num_workers', default=8, type=int)
+    parser.add_argument('--num_workers', default=0, type=int)
     parser.add_argument('--batch_size', default=8, type=int)
     parser.add_argument('--online_max_epochs', type=int, default=25)
     parser.add_argument('--online_val_every_n_epoch', type=int, default=1)
@@ -79,7 +79,8 @@ if __name__ == '__main__':
     # Instantiate it (we are using here the Embeddings data module, without labels)
     sdm = SentinelDataModule(
         zarr_root_dirs=[
-            'gcs://fdl2021-wfe-data-dev/datasets/04_L1_South_England__2019-01-01__2021-05-30',
+            #'gcs://fdl2021-wfe-data-dev/datasets/04_L1_South_England__2019-01-01__2021-05-30',
+            'gs://wfe-main-eu-west4/data/south_england/s2_data/04_L1_South_England__2019-01-01__2021-05-30',
         ],
         csv_file='south_england_embs.csv.gz',  # csv generate to store path|chip_slices
         zarr_patch_size=1000,  # original zarr dataset patch size
@@ -99,7 +100,7 @@ if __name__ == '__main__':
     # DataModule for the SSL evaluator
     ssdm_SSL_evaluator = SentinelSupervisedDataModule(
         zarr_root_dirs=[
-            'gcs://wfe-main-eu-west4/data/south_england/s2_data/03_L1_South_England__2021-01-01__2021-05-30_nofilters',
+            'gs://wfe-main-eu-west4/data/south_england/s2_data/04_L1_South_England__2019-01-01__2021-05-30',
         ],
         zarr_labels_root_dirs=[
             'gcs://wfe-main-eu-west4/data/south_england/labels/labels_se_digimap_2019_v2'
@@ -125,7 +126,7 @@ if __name__ == '__main__':
         encoder_output_dim=512,
         emb_dim=128,
         num_workers=8,
-        num_negatives=(4 * args.batch_size * 8),  # multiple of effective batch size (with ddp, GPUS x batch_size)
+        num_negatives=(4 * args.batch_size * 16),  # multiple of effective batch size (with ddp, GPUS x batch_size)
         encoder_momentum=0.999,
         softmax_temperature=0.07,
         learning_rate=0.03,
@@ -140,18 +141,16 @@ if __name__ == '__main__':
     wandb_logger = WandbLogger(name='Unsupervised Unet3d embeddings', project='UNET3D', entity='wfe')
     checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_unsupervised_3DUnet', filename='{epoch}')
     online_evaluator = SSLOnlineEvaluator(
-        datamodule=ssdm_SSL_evaluator,        
+        datamodule=ssdm_SSL_evaluator,
         z_dim=model.mlp_dim,
         max_epochs=args.online_max_epochs,
         check_val_every_n_epoch=args.online_val_every_n_epoch,
         batch_size=16,
-        num_workers=32,
+        num_workers=args.num_workers,
     )
 
     trainer = pl.Trainer.from_argparse_args(
         args,
-        #limit_train_batches=1.0,
-        #limit_val_batches=1.0,
         logger=wandb_logger,
         callbacks=[
             checkpoint_callback,
@@ -159,7 +158,6 @@ if __name__ == '__main__':
             LearningRateMonitor(logging_interval='step'),
             online_evaluator,
         ],
-        #weights_summary='full',
         plugins=[DDPPlugin(find_unused_parameters=False)],
     )
 
