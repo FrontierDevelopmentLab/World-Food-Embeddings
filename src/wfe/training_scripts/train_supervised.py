@@ -1,4 +1,24 @@
+import os
+import warnings
+import numpy as np
+import torch
 
+
+from pytorch_lightning import Trainer
+from pytorch_lightning.callbacks import ModelCheckpoint
+from pytorch_lightning.loggers import TensorBoardLogger
+
+from wfe.datamodules import sentinel_datamodule
+from wfe.datamodules.datasets.sentinel_datasets import S2_STD, S2_MEAN
+from wfe.models import supervised_seg_lightning
+from wfe.models.hrnet.backbones.litehrnet import LiteHRNet
+import wfe.datamodules.transforms as wfetransforms 
+
+from torchvision.transforms import Compose
+warnings.simplefilter('ignore', UserWarning)
+
+import warnings
+warnings.filterwarnings("ignore")
 
 GROUPS = {
     0:[], # nodata
@@ -51,3 +71,100 @@ VIS_PARAMS = {
     'CMAP':GROUPS_CMAP,
     'NAMES':GROUPS_NAMES
 }
+
+BAND_IDX = [0,1,2,3,4,5,6,7,9,10,11]
+
+
+    
+root = os.getcwd()
+
+
+
+transform = Compose(
+    [
+        wfetransforms.ItemBands(BAND_IDX),
+        wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
+        wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
+        wfetransforms.ItemTopNRevisitsNoZeros(1,channels=[0, 1, 2]),
+        wfetransforms.ComputeDaskToNumpy(['label', 'chip', 'mask'], np.int16),
+        wfetransforms.ItemSouthEnglandRegroup(groups=GROUPS),
+        wfetransforms.ItemToTensor(['chip'], torch.float32),
+        wfetransforms.ItemToTensor(['label'], torch.long),
+        wfetransforms.ItemNormalize(S2_MEAN[BAND_IDX], S2_STD[BAND_IDX]),
+        wfetransforms.ItemDropKey(keylist=['mask','perc','timestamps','patch_id','chip_start']),
+
+    ],
+)
+
+# recommended call
+#  python -W ignore src/wfe/training_scripts/train_seco.py --data_dir '/raid/wfe/data/03_L1_South_England__2021-01-01__2021-05-30_nofilters'
+#          --base_encoder resnet18 --num_negatives=32 --replace_sampler_ddp True --batch_size=16 --num_workers=120
+
+# Instantiate the DataModule
+ssdm = sentinel_datamodule.SentinelSupervisedDataModule(
+    zarr_root_dirs=[
+        'gs://wfe-main-eu-west4/data/south_england/s2_data/03_L1_South_England__2021-01-01__2021-05-30_nofilters',
+    ],
+    zarr_labels_root_dirs=['gs://wfe-main-eu-west4/data/south_england/labels/labels_se_digimap_2019_v2'],
+    csv_file='south_england.csv.gz',
+    zarr_patch_size=1000,
+    chip_size=224,
+    overwrite_csv=True,
+    rechunk=False,
+    transforms=transform,
+    split=(70, 20, 10),  # 70%, 30%, 10% splits
+    batch_size=16,
+    num_workers=8,
+)
+
+# Create CSV. This is a lightning standard, this will run only once
+ssdm.prepare_data()
+
+# Prepare the datasets. This is a lightning standard, this will run one time per GPU
+ssdm.setup()
+
+model_config = dict(
+    stem=dict(stem_channels=32, out_channels=32, expand_ratio=1),
+    num_stages=3,
+    stages_spec=dict(
+        num_modules=(2, 4, 2),
+        num_branches=(2, 3, 4),
+        num_blocks=(2, 2, 2),
+        module_type=('LITE', 'LITE', 'LITE'),
+        with_fuse=(True, True, True),
+        reduce_ratios=(8, 8, 8),
+        num_channels=(
+            (40, 80),
+            (40, 80, 160),
+            (40, 80, 160, 320),
+        )),
+    with_head=False,
+)
+
+backbone = LiteHRNet(extra=model_config)
+
+backbone.hparams = {
+    'lr':0.0001
+}
+
+model = supervised_seg_lightning.SupervisedSegLightning(backbone=backbone, vis_params=VIS_PARAMS)
+
+logger = TensorBoardLogger("logs/tensorboard", name="hrnet-lite")
+
+checkpoint_callback = ModelCheckpoint(dirpath=os.path.join(root,'data'), filename='{epoch}')
+
+trainer = Trainer(
+    gpus = -1,
+    logger=logger,
+    num_sanity_val_steps=0,
+    limit_train_batches=1.,
+    limit_val_batches=1.,
+    callbacks=[
+        checkpoint_callback
+    ],
+    max_epochs=5,
+    accelerator = 'dp',
+)
+
+
+trainer.fit(model, datamodule=ssdm)

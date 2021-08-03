@@ -7,7 +7,7 @@ from torch import nn, Tensor
 from torch.nn import functional as F
 from torch.utils.data import DataLoader
 from torch.optim.lr_scheduler import ReduceLROnPlateau
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Dict
 from pytorch_lightning.trainer import Trainer
 from torch import optim
 from torchmetrics import MetricCollection, Accuracy
@@ -15,8 +15,12 @@ from torchmetrics import MetricCollection, Accuracy
 def plot_confusion_matrix(cm):
     return 0
 
-def make_input_grid(imgs, N_samples):
-    return torch.from_numpy((imgs[:N_samples,[3,2,1],:,:]/3500*255).clip(0,255), dtype=np.uint8)
+def make_input_grid(imgs, N_samples, S2_MEAN, S2_STD, idx):
+    
+    # de-normalize
+    im_data = np.transpose(imgs[:,idx,:,:],[0,2,3,1])*S2_STD[idx] + S2_MEAN[idx]
+    
+    return torch.from_numpy((im_data[:N_samples,...]/3500*255).clip(0,255), dtype=np.uint8)
 
 def make_output_grid(Y, cmap):
     im = np.zeros((N_samples,Y.shape[1],Y.shape[2],3), dtype=np.uint8)
@@ -29,7 +33,7 @@ def make_output_grid(Y, cmap):
 
 class SupervisedSegLightning(LightningModule):
 
-    def __init__(self, backbone: nn.Module,  **kws) -> None:
+    def __init__(self, backbone: nn.Module, vis_params: Dict, **kws) -> None:
         super().__init__()
         #self.save_hyperparameters()  # in self.hparams
         self.backbone = backbone
@@ -115,7 +119,7 @@ class SupervisedSegLightning(LightningModule):
 
         # confusion matrix
         cm = np.stack(self.cms).sum(axis=0)
-        cm_fig = plot_confusion_matrix(cm/cm.sum(axis=1)), self.backbone.groups.keys())
+        cm_fig = plot_confusion_matrix(cm/cm.sum(axis=1), self.backbone.groups.keys())
         self.logger.experiment.add_figure('val/confusion_matrix', cm_fig, self.global_step)
 
         # accuracies

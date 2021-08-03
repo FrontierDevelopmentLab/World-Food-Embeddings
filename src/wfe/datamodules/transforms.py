@@ -37,7 +37,7 @@ class ComputeDaskToNumpy:
 
         return item
 
-class ItemRegroupLabels:
+class ItemSouthEnglandRegroup:
     """regroup South England labels with larger aggregate groups"""
 
     def __init__(self, groups: Dict):
@@ -46,9 +46,12 @@ class ItemRegroupLabels:
 
     def __call__(self, item: dict):
         new_labels = np.zeros(
-            item['label'].shape[0], 
-            item['label'].shape[1],
-            len(self._groups.keys())
+            (
+                item['label'].shape[0], 
+                item['label'].shape[1],
+                len(self._groups.keys())
+            ),
+            dtype=np.uint8
         )
 
         for kk,vv in self._groups.items():
