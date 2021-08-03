@@ -7,7 +7,7 @@ class UNet3D(nn.Module):
     def __init__(
         self,
         encoder,
-        time_window=5,
+        time_window=12,
         kernel_size=3,
         n_class=1,
         relu_type=None,
