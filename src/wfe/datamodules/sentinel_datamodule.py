@@ -232,7 +232,7 @@ class SentinelDataModule(LightningDataModule):
             batch_size=self.batch_size,
             num_workers=self.num_workers,
             drop_last=True,
-            pin_memory=False,
+            pin_memory=True,
             worker_init_fn=worker_init_fn,
         )
 
@@ -242,6 +242,6 @@ class SentinelDataModule(LightningDataModule):
             batch_size=self.batch_size,
             num_workers=self.num_workers,
             drop_last=True,
-            pin_memory=False,
+            pin_memory=True,
             worker_init_fn=worker_init_fn,
         )
