@@ -44,7 +44,7 @@ if __name__ == '__main__':
     parser.add_argument('--name', type=str, default='')
     parser.add_argument('--num_workers', default=0, type=int)
     parser.add_argument('--batch_size', default=8, type=int)
-    parser.add_argument('--online_max_epochs', type=int, default=25)
+    parser.add_argument('--online_max_epochs', type=int, default=5)
     parser.add_argument('--online_val_every_n_epoch', type=int, default=1)
     args = parser.parse_args()
     print(args)
@@ -112,7 +112,7 @@ if __name__ == '__main__':
         rechunk=False,
         transforms=transform_SSL_evaluator,
         split=(1, 1, 98),  # train, val, test split
-        batch_size=2,
+        batch_size=8,
         num_workers=args.num_workers,
     )
     ssdm_SSL_evaluator.prepare_data()
