@@ -4,6 +4,7 @@ from typing import List
 from typing import Optional
 from typing import Tuple
 
+import pandas as pd
 import torch
 from loguru import logger
 from pytorch_lightning import LightningDataModule
@@ -11,7 +12,6 @@ from torch.utils.data import DataLoader
 from wfe.datamodules.datasets.sentinel_datasets import CSVDatasetBuilder
 from wfe.datamodules.datasets.sentinel_datasets import SentinelTimeSeriesCSVDataset
 
-import pandas as pd
 
 def worker_init_fn(worker_id):
     """Configures each dataset worker process.
@@ -24,7 +24,7 @@ def worker_init_fn(worker_id):
         print('worker_info is None!')
     else:
         dataset_obj = worker_info.dataset  # The Dataset copy in this worker process.
-        dataset_obj.per_worker_init()
+        dataset_obj.per_worker_init(n_workers=worker_info.num_workers)
 
 
 class SentinelSupervisedDataModule(LightningDataModule):
@@ -42,6 +42,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
         batch_size: int = 32,
         num_workers: int = 16,
         token: Optional[str] = None,
+        cache_path: str = None,
     ):
         """Init the SentinelSupervisedDataModule
 
@@ -73,6 +74,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
         self.csv_file = csv_file
         self.overwrite_csv = overwrite_csv
         self.num_workers = num_workers
+        self.cache_path = cache_path
 
     def prepare_data(self):
         # this is called only in one GPU
@@ -102,6 +104,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
             split='train',
             transform=self.transforms,
             token=self.token,
+            cache_path=self.cache_path,
         )
 
         self.val_dataset = SentinelTimeSeriesCSVDataset(
@@ -110,16 +113,17 @@ class SentinelSupervisedDataModule(LightningDataModule):
             split='val',
             transform=self.transforms,
             token=self.token,
+            cache_path=self.cache_path,
         )
 
     def train_dataloader(self):
         return DataLoader(
             self.train_dataset,
             batch_size=self.batch_size,
-            shuffle=True,
             num_workers=self.num_workers,
             worker_init_fn=worker_init_fn,
             drop_last=True,
+            shuffle=True,
             pin_memory=True,
         )
 
@@ -127,10 +131,10 @@ class SentinelSupervisedDataModule(LightningDataModule):
         return DataLoader(
             self.val_dataset,
             batch_size=self.batch_size,
-            shuffle=False,
             num_workers=self.num_workers,
             worker_init_fn=worker_init_fn,
             drop_last=True,
+            shuffle=False,
             pin_memory=True,
         )
 
@@ -149,6 +153,7 @@ class SentinelDataModule(LightningDataModule):
         batch_size: int = 32,
         num_workers: int = 16,
         token: Optional[str] = None,
+        cache_path: str = None,
     ):
         """Init the SentinelSupervisedDataModule
 
@@ -165,6 +170,7 @@ class SentinelDataModule(LightningDataModule):
             batch_size (int, optional): batch size. Defaults to 32.
             num_workers (int, optional): num workers for dataset
             token (Optional[str], optional): GCP auth .json token file. Defaults to None.
+            cache_path (str): cache in local disk where to store processed tensor
         """
         super().__init__()
         self.zarr_root_dirs = zarr_root_dirs
@@ -178,8 +184,11 @@ class SentinelDataModule(LightningDataModule):
         self.csv_file = csv_file
         self.overwrite_csv = overwrite_csv
         self.num_workers = num_workers
+        self.cache_path = cache_path
 
     def prepare_data(self):
+        if self.cache_path:
+            os.makedirs(self.cache_path, exist_ok=True)
         # this is called only in one GPU
         if self.rechunk:
             logger.info('Rechunking dataset...')
@@ -204,6 +213,7 @@ class SentinelDataModule(LightningDataModule):
             split='train',
             transform=self.transforms,
             token=self.token,
+            cache_path=self.cache_path,
 
         )
 
@@ -213,16 +223,16 @@ class SentinelDataModule(LightningDataModule):
             split='val',
             transform=self.transforms,
             token=self.token,
+            cache_path=self.cache_path,
         )
 
     def train_dataloader(self):
         return DataLoader(
             self.train_dataset,
             batch_size=self.batch_size,
-            shuffle=True,
             num_workers=self.num_workers,
             drop_last=True,
-            pin_memory=True,
+            pin_memory=False,
             worker_init_fn=worker_init_fn,
         )
 
@@ -230,9 +240,8 @@ class SentinelDataModule(LightningDataModule):
         return DataLoader(
             self.val_dataset,
             batch_size=self.batch_size,
-            shuffle=False,
             num_workers=self.num_workers,
             drop_last=True,
-            pin_memory=True,
+            pin_memory=False,
             worker_init_fn=worker_init_fn,
         )
