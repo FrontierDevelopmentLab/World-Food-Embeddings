@@ -111,8 +111,8 @@ if __name__ == '__main__':
         overwrite_csv=True,
         rechunk=False,
         transforms=transform_SSL_evaluator,
-        split=(90, 5, 5),  # train, val, test split
-        batch_size=args.batch_size,
+        split=(1, 1, 98),  # train, val, test split
+        batch_size=2,
         num_workers=args.num_workers,
     )
     ssdm_SSL_evaluator.prepare_data()
@@ -145,8 +145,6 @@ if __name__ == '__main__':
         z_dim=model.mlp_dim,
         max_epochs=args.online_max_epochs,
         check_val_every_n_epoch=args.online_val_every_n_epoch,
-        batch_size=16,
-        num_workers=args.num_workers,
     )
 
     trainer = pl.Trainer.from_argparse_args(
