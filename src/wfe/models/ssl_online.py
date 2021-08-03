@@ -4,6 +4,8 @@ from pl_bolts.models.self_supervised.evaluator import SSLEvaluator
 from pytorch_lightning import Callback
 from sklearn.metrics import average_precision_score
 from torch import nn
+from tqdm import trange, tqdm
+
 
 
 class SSLOnlineEvaluator(Callback):
@@ -34,8 +36,11 @@ class SSLOnlineEvaluator(Callback):
         encoder = pl_module.encoder_q
 
         self.linear_probe.train()
-        for _ in range(self.max_epochs):
-            for inputs, targets in self.datamodule.train_dataloader():
+        #for _ in range(self.max_epochs):
+        loss = 0
+        for _ in trange(self.max_epochs, unit="epochs"):
+            #for inputs, targets in self.datamodule.train_dataloader():
+            for inputs, targets in tqdm(self.datamodule.train_dataloader(), desc=f'{loss}'):
                 inputs = inputs.to(pl_module.device)
                 targets = targets.to(pl_module.device)
 
