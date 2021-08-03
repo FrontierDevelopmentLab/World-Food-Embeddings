@@ -24,7 +24,7 @@ def worker_init_fn(worker_id):
         print('worker_info is None!')
     else:
         dataset_obj = worker_info.dataset  # The Dataset copy in this worker process.
-        dataset_obj.per_worker_init()
+        dataset_obj.per_worker_init(n_workers=worker_info.num_workers)
 
 
 class SentinelSupervisedDataModule(LightningDataModule):
@@ -42,6 +42,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
         batch_size: int = 32,
         num_workers: int = 16,
         token: Optional[str] = None,
+        cache_path: str = None,
     ):
         """Init the SentinelSupervisedDataModule
 
@@ -73,6 +74,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
         self.csv_file = csv_file
         self.overwrite_csv = overwrite_csv
         self.num_workers = num_workers
+        self.cache_path = cache_path
 
     def prepare_data(self):
         # this is called only in one GPU
@@ -102,6 +104,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
             split='train',
             transform=self.transforms,
             token=self.token,
+            cache_path=self.cache_path,
         )
 
         self.val_dataset = SentinelTimeSeriesCSVDataset(
@@ -110,16 +113,17 @@ class SentinelSupervisedDataModule(LightningDataModule):
             split='val',
             transform=self.transforms,
             token=self.token,
+            cache_path=self.cache_path,
         )
 
     def train_dataloader(self):
         return DataLoader(
             self.train_dataset,
             batch_size=self.batch_size,
-            shuffle=True,
             num_workers=self.num_workers,
             worker_init_fn=worker_init_fn,
             drop_last=True,
+            shuffle=True,
             pin_memory=True,
         )
 
@@ -127,10 +131,10 @@ class SentinelSupervisedDataModule(LightningDataModule):
         return DataLoader(
             self.val_dataset,
             batch_size=self.batch_size,
-            shuffle=False,
             num_workers=self.num_workers,
             worker_init_fn=worker_init_fn,
             drop_last=True,
+            shuffle=False,
             pin_memory=True,
         )
 
@@ -226,7 +230,6 @@ class SentinelDataModule(LightningDataModule):
         return DataLoader(
             self.train_dataset,
             batch_size=self.batch_size,
-            shuffle=True,
             num_workers=self.num_workers,
             # persistent_workers=True,
             drop_last=True,
@@ -238,7 +241,6 @@ class SentinelDataModule(LightningDataModule):
         return DataLoader(
             self.val_dataset,
             batch_size=self.batch_size,
-            shuffle=False,
             num_workers=self.num_workers,
             drop_last=True,
             # persistent_workers=True,
