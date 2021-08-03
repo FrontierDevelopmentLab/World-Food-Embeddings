@@ -1,3 +1,4 @@
+import os
 from copy import deepcopy
 
 import numpy as np
@@ -5,16 +6,19 @@ import torch
 import wfe.datamodules.transforms as wfetransforms
 from pytorch_lightning import Trainer
 from pytorch_lightning.callbacks import ModelCheckpoint
+from pytorch_lightning.loggers import WandbLogger
 from torchvision.transforms import Compose
 from wfe.datamodules.datasets.sentinel_datasets import S2_MEAN
 from wfe.datamodules.datasets.sentinel_datasets import S2_STD
 from wfe.datamodules.sentinel_datamodule import SentinelSupervisedDataModule
 from wfe.models.moco2_timeseries import MocoV2
 from wfe.models.segmentation_model import SegmentationModel
+os.environ['CUDA_VISIBLE_DEVICES'] = '1,2,3'
 
 # GET THE BACKBONE
 # load encoder and fine tune the unet!
-ckpt_path = './checkpoints_unsupervised_3DUnet/epoch=1.ckpt'
+#ckpt_path = './checkpoints_unsupervised_3DUnet/epoch=1.ckpt'
+ckpt_path = 'gs://wfe-main-eu-west4/checkpoints/unsupervised-3d-unet.ckpt'
 model_pretrained = MocoV2.load_from_checkpoint(ckpt_path)
 backbone = deepcopy(model_pretrained.encoder_q)
 # load 3d unet with pretrained backbone
@@ -27,13 +31,17 @@ checkpoint_callback = ModelCheckpoint(
     filename='{epoch}',
 )  # train supervised model with froozen unet
 
+
+wandb_logger = WandbLogger(name='embeddings+DS Unet3d', project='UNET3D', entity='wfe')
+
 trainer_downstream = Trainer(
-    gpus=[4],
+    gpus=-1,
     accelerator='ddp',
+    logger=wandb_logger,
     checkpoint_callback=checkpoint_callback,
     limit_train_batches=1.0,
     limit_val_batches=1.0,
-    max_epochs=2,
+    max_epochs=10,
 )
 
 # DATASET FOR DOWNSTREAM
@@ -48,7 +56,7 @@ transform_supervised = Compose(
         wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),
         wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
         wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
-        wfetransforms.SupervisedTraining(),
+        wfetransforms.SupervisedTraining(months=12),
     ],
 )
 
@@ -65,8 +73,8 @@ ssdm = SentinelSupervisedDataModule(
     rechunk=False,
     transforms=transform_supervised,
     split=(80, 10, 10),  # 70%, 30%, 10% splits
-    batch_size=8,
-    num_workers=30,
+    batch_size=4,
+    num_workers=8*3,
 )
 
 # Create CSV. This is a lightning standard, this will run only once
