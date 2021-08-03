@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 from typing import List
-from typing import Optional
+from typing import Optional, Tuple
 
 import kornia.augmentation as K
 import numpy as np
@@ -489,7 +489,7 @@ class TimeSeriesQueryAndKey:
 
         k = chip[self.months:self.months*2].permute(1, 0, 2, 3)
 
-        return q, [k]
+        return torch.stack((q, k), dim=0)
 
 
 class SupervisedTraining:
