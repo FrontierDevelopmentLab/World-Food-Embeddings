@@ -52,7 +52,8 @@ class SSLOnlineEvaluator(Callback):
             loss = 0
             #for _ in range(self.max_epochs):
             for _ in trange(self.max_epochs, unit="epochs", desc=f'{loss:.3f}'):
-                for inputs, targets in self.datamodule.train_dataloader():
+                #for inputs, targets in self.datamodule.train_dataloader():
+                for inputs, targets in tqdm(self.datamodule.train_dataloader(), desc=f'{loss:.3f}'):
                     inputs = inputs.to(pl_module.device)
                     targets = targets.to(pl_module.device)
 
