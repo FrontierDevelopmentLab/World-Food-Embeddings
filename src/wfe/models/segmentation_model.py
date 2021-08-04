@@ -25,12 +25,11 @@ class SegmentationModel(LightningModule):
         loss = self.criterion(pred, label)
 
         sig_pred = torch.sigmoid(pred)
-        print(img_stack.shape, label.shape, pred.shape)
         acc = torchmetrics.functional.accuracy(sig_pred, label.int())
-        iou = torchmetrics.functional.iou(sig_pred, label.int())
+        #iou = torchmetrics.functional.iou(sig_pred, label.int())
         self.log('train/loss', loss, prog_bar=True)
         self.log('train/acc', acc, prog_bar=True)
-        self.log('train/iou', iou, prog_bar=True)
+        #self.log('train/iou', iou, prog_bar=True)
         return loss
 
     def validation_step(self, batch, batch_idx):
@@ -40,13 +39,11 @@ class SegmentationModel(LightningModule):
         loss = self.criterion(pred, label)
 
         sig_pred = torch.sigmoid(pred)
-        print(img_stack.shape, label.shape, pred.shape)
         acc = torchmetrics.functional.accuracy(sig_pred, label.int())
-        iou = torchmetrics.functional.iou(sig_pred, label.int())
-
+        #iou = torchmetrics.functional.iou(sig_pred, label.int())
         self.log('val/loss', loss, prog_bar=True)
         self.log('val/acc', acc, prog_bar=True)
-        self.log('val/iou', iou, prog_bar=True)
+        #self.log('val/iou', iou, prog_bar=True)
         return loss
 
     def configure_optimizers(self):
