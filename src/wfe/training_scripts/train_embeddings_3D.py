@@ -47,17 +47,27 @@ if __name__ == '__main__':
 
     # Data ###################################################
 
+    # Define preprocess (to get numpy array)
+    preprocess = Compose(
+        [
+            wfetransforms.ItemBands([3, 2, 1]),
+            wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
+            wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
+            wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
+            wfetransforms.ComputeDaskToNumpy(['chip', 'mask'], np.int16),
+            wfetransforms.ItemDropKey(['chip_start', 'patch_id']),
+            # wfetransforms.SaveCompressed(['chip'], 'cache_jupyter')
+        ],
+    )
+
     # Define some transforms
-    transform = Compose([
-        wfetransforms.ItemBands([3, 2, 1]),
-        wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
-        wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
-        wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
-        wfetransforms.ComputeDaskToNumpy(['chip'], np.int16),
-        wfetransforms.ItemToTensor(['chip'], dtype=torch.float32),
-        wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
-        wfetransforms.TimeSeriesQueryAndKey(months=12),
-    ])
+    transform = Compose(
+        [
+            wfetransforms.ItemToTensor(['chip'], dtype=torch.float32),
+            wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
+            wfetransforms.TimeSeriesQueryAndKey(months=12),
+        ],
+    )
 
     # Instantiate it (we are using here the Embeddings data module, without labels)
     sdm = SentinelDataModule(
@@ -69,6 +79,7 @@ if __name__ == '__main__':
         chip_size=args.chip_size,  # chip size to extract
         overwrite_csv=True,  # If we want to overwrite the csv
         rechunk=False,  # Not working right now, but it'll rechunk the dataset
+        preprocess=preprocess,
         transforms=transform,
         split=(90, 5, 5),  # train, val, test split
         batch_size=args.batch_size,  # this is the batch size that counts

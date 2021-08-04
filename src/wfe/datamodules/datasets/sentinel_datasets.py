@@ -12,10 +12,8 @@ import fsspec
 import gcsfs
 import numpy as np
 import pandas as pd
-import torch
 from loguru import logger
 from torch.utils.data import Dataset
-from torch.utils.data import IterableDataset
 from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
 from wfe.datamodules.datasets.utils import get_tile_from_zarr_array
 from wfe.datamodules.datasets.utils import get_zarr_arrays_by_name
@@ -59,21 +57,30 @@ S2_STD = np.array(
 )
 
 
-def save_sample(sample, path):
-    os.makedirs(path, exist_ok=True)
-    torch.save(sample, f'{path}/tensor.pt')
-
-
-def load_sample(path):
-    try:
-        tensor = torch.load(f'{path}/tensor.pt')
-        return tensor
-    except Exception:
-        return None
-
-
 def normalize_path(path):
     return '/'.join(path.split('//')[1].split('/')[1:-1])
+
+
+def save_item(item, path):
+    for key in item.keys():
+        array = item[key]
+        np.savez(f'{path}/{key}.npz', array)
+
+
+def load_item(path, offset_x, offset_y, size):
+    _, _, files = next(os.walk(path))
+    item = {}
+    for file in files:
+        array = np.load(f'{path}/{file}', allow_pickle=True)['arr_0']
+        name = os.path.basename(file).split('.')[0]
+        if name in ['chip', 'label']:
+            array = array[
+                ...,
+                offset_x: offset_x + size,
+                offset_y: offset_y + size,
+            ]
+        item[name] = array
+    return item
 
 
 class SentinelTimeSeriesCSVDataset(Dataset):
@@ -82,6 +89,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         csv_file: str,
         chip_size: int,
         split: str,
+        preprocess: Optional[Callable] = None,
         transform: Optional[Callable] = None,
         token: Optional[str] = None,
         cache_path: str = None,
@@ -103,10 +111,11 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         self._df = self._df[self._df['split'] == split]
         self._token = token
         self._cache_path = cache_path
+        self.preprocess = preprocess
         self.transform = transform
 
     def per_worker_init(self, n_workers: int = 1) -> None:
-        fsspec.asyn.iothread[0] = None
+        # fsspec.asyn.iothread[0] = None
         fsspec.asyn.loop[0] = None
         """Called by worker_init_fn on each copy of SentinelTimeSeriesCSVDataset
         after the worker process has been spawned."""
@@ -170,150 +179,29 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         row = self._df.iloc[index]
         if self._cache_path is not None:
             cache_path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{eval(row.chip_start)}'
-
-            # Try to read from cache
-            sample = load_sample(cache_path)
-            # if there is no sample cached, read it and save it.
-            if sample is None:
+            os.makedirs(cache_path, exist_ok=True)
+            if not os.path.exists(cache_path):
+                # Read from bucket and store in cache
                 sample = self.read_chip(index)
-                if self.transform:
-                    sample = self.transform(sample)
-                save_sample(sample, cache_path)
-        else:
-            sample = self.read_chip(index)
-            if self.transform:
-                sample = self.transform(sample)
+                if self.preprocess:
+                    sample = self.preprocess(sample)
+                save_item(sample, cache_path)
+            # Read from cache
+            else:
+                try:
+                    sample = load_item(
+                        cache_path, 0, 0, self._chip_size,
+                    )
+                except Exception as e:
+                    logger.error(f'Error loading item in {cache_path} {e}')
+
+        if self.transform:
+            sample = self.transform(sample)
+
         return sample
 
     def __len__(self):
         return len(self._df)
-
-
-class SentinelTimeSeriesCSVIterableDataset(IterableDataset):
-    def __init__(
-        self,
-        csv_file: str,
-        chip_size: int,
-        split: str,
-        transform: Optional[Callable] = None,
-        token: Optional[str] = None,
-        cache_path: str = None,
-    ):
-        """A dataset to read chips from a given CSV file
-
-        Args:
-            csv_file (str): The path to the csv file with columns path | chip_start
-            chip_size (int): The size of the chip. Ex: 128
-            labels_base_path (str): The base path from where to extract the labels
-            transform (Optional[Callable], optional): List of transformations. Defaults to None.
-            token (Optional[str], optional): If using GCP the .json with auths. Defaults to None.
-        """
-
-        super().__init__()
-        self._csv_file = csv_file
-        self._chip_size = chip_size
-        self._df = pd.read_csv(self._csv_file)
-        self._df = self._df[self._df['split'] == split]
-        self._token = token
-        self._cache_path = cache_path
-        self.transform = transform
-
-    def per_worker_init(self, n_workers: int = 1) -> None:
-        fsspec.asyn.iothread[0] = None
-        fsspec.asyn.loop[0] = None
-        """Called by worker_init_fn on each copy of SentinelTimeSeriesCSVDataset
-        after the worker process has been spawned."""
-        self._gcs = gcsfs.GCSFileSystem(access='read_only', token=self._token)
-
-        self.n_samples_per_epoch_per_worker = len(self._df) // n_workers
-        # Each worker must have a different seed for its random number generator.
-        # Otherwise all the workers will output exactly the same data!
-        seed = torch.initial_seed()
-        self.rng = np.random.default_rng(seed=seed)
-
-    def load_array(self, path: str):
-        if 'gcs://' in path:
-            try:
-                da_array = da.from_zarr(self._gcs.get_mapper(path))
-            except Exception:
-                logger.debug(f'FAIL LOADING {path}')
-        else:
-            da_array = da.from_zarr(path)
-        return da_array
-
-    def read_chip(self, index: int) -> dict:
-        """Read a chip (including mask, labels, perc and timestamps)
-           from a zarr file at a given position
-
-        Args:
-            path (str): Patch from where to extract the chip.
-            chip_start (int): The index in pixel coordinates
-
-        Returns:
-            [dict]: A dictionary with chip, labels, timestamps, mask and percs
-        """
-        item = {}
-        df_row = self._df.iloc[index]
-        chip_start = eval(df_row['chip_start'])
-        if 'label_path' in self._df.columns:
-            label = self.load_array(df_row['label_path'])
-            item['label'] = label[
-                chip_start[0]: chip_start[0] + self._chip_size,
-                chip_start[1]: chip_start[1] + self._chip_size,
-            ]
-
-        chip = self.load_array(df_row['chip_path'])
-        item['chip'] = chip[
-            :,
-            :,
-            chip_start[0]: chip_start[0] + self._chip_size,
-            chip_start[1]: chip_start[1] + self._chip_size,
-        ]
-
-        mask_path = 'mask'.join(df_row['chip_path'].rsplit('data', 1))
-        perc_path = 'percentiles_0to100_5incr'.join(
-            df_row['chip_path'].rsplit('data', 1),
-        )
-        timestamps_path = '/'.join(df_row['chip_path'].split('/')[:-2]) + '/timestamps'
-
-        item['mask'] = self.load_array(mask_path)
-        item['perc'] = self.load_array(perc_path)
-        item['timestamps'] = convert_timestamps_to_dates(
-            self.load_array(timestamps_path).compute(),
-        )
-        item['patch_id'] = df_row['patch_id']
-        item['chip_start'] = df_row['chip_start']
-        return item
-
-    def __iter__(self):
-        for _ in range(self.n_samples_per_epoch_per_worker):
-            index = self.rng.integers(low=0, high=len(self._df), dtype=np.uint32)
-            row = self._df.iloc[index]
-            if self._cache_path is not None:
-                cache_path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{eval(row.chip_start)}'
-
-                # Try to read from cache
-                sample = load_sample(cache_path)
-                # if there is no sample cached, read it and save it.
-                if sample is None:
-                    sample = self.read_chip(index)
-                    if self.transform:
-                        sample = self.transform(sample)
-                    save_sample(sample, cache_path)
-            else:
-                sample = self.read_chip(index)
-                if self.transform:
-                    sample = self.transform(sample)
-            yield sample
-    #     sample = self.read_chip(index)
-
-    #     if self.transform:
-    #         sample = self.transform(sample)
-
-    #     return sample
-
-    # def __len__(self):
-    #     return self.n_samples_per_epoch_per_worker
 
 
 class SentinelTimeSeriesDataset(Dataset):

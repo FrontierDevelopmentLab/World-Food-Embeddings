@@ -38,6 +38,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
         overwrite_csv: bool = True,
         rechunk: bool = False,
         split: Tuple[int, int, int] = (70, 20, 10),
+        preprocess: Any = None,
         transforms: Any = None,
         batch_size: int = 32,
         num_workers: int = 16,
@@ -68,6 +69,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
         self.chip_size = chip_size
         self.rechunk = rechunk
         self.token = token
+        self.preprocess = preprocess
         self.transforms = transforms
         self.batch_size = batch_size
         self.split = split
@@ -102,6 +104,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
             self.csv_file,
             self.chip_size,
             split='train',
+            preprocess=self.preprocess,
             transform=self.transforms,
             token=self.token,
             cache_path=self.cache_path,
@@ -111,6 +114,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
             self.csv_file,
             self.chip_size,
             split='val',
+            preprocess=self.preprocess,
             transform=self.transforms,
             token=self.token,
             cache_path=self.cache_path,
@@ -149,6 +153,7 @@ class SentinelDataModule(LightningDataModule):
         overwrite_csv: bool = True,
         rechunk: bool = False,
         split: Tuple[int, int, int] = (70, 20, 10),
+        preprocess: Any = None,
         transforms: Any = None,
         batch_size: int = 32,
         num_workers: int = 16,
@@ -180,6 +185,7 @@ class SentinelDataModule(LightningDataModule):
         self.token = token
         self.batch_size = batch_size
         self.split = split
+        self.preprocess = preprocess
         self.transforms = transforms
         self.csv_file = csv_file
         self.overwrite_csv = overwrite_csv
@@ -211,6 +217,7 @@ class SentinelDataModule(LightningDataModule):
             self.csv_file,
             self.chip_size,
             split='train',
+            preprocess=self.preprocess,
             transform=self.transforms,
             token=self.token,
             cache_path=self.cache_path,
@@ -221,6 +228,7 @@ class SentinelDataModule(LightningDataModule):
             self.csv_file,
             self.chip_size,
             split='val',
+            preprocess=self.preprocess,
             transform=self.transforms,
             token=self.token,
             cache_path=self.cache_path,
