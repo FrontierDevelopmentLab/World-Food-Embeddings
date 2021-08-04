@@ -411,10 +411,18 @@ class ItemSecoPrepare_allbands:
         k1 = t2
         k2 = allbands_augment(t0)
 
-        #print (f"XX returning q shapes {q.shape}, k0 {k0.shape}, k1 {k1.shape}, k2 {k2.shape}")
-        #print (f"XX returning q types  {type(q)}, k0 {type(k0)}, k1 {type(k1)}, k2 {type(k2)}")
-
         return q.copy(), [k0.copy(), k1.copy(), k2.copy()]
+
+class Item_Allbands_Normalize:
+
+    def __call__(self, item):
+
+        chip = item['chip']
+        if len(chip.shape)>3:
+            chip = chip[0]
+        item['chip'] = allbands_sentinel2_normalize_to_0_1(chip)
+
+        return item
 
 class ItemSecoPrepared_norm:
     augment = transforms.Compose(

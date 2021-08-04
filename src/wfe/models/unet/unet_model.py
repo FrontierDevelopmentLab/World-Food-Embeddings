@@ -64,7 +64,7 @@ class UNet(nn.Module):
         return nn.Softmax2d()(logits)
 
     ## legacy ----
-
+    """
     def configure_optimizers(self) -> dict:
         # self.hparams available because we called self.save_hyperparameters()
 
@@ -98,3 +98,4 @@ class UNet(nn.Module):
     def validation_step(self, batch: tuple, batch_idx: int) -> Tensor:
         return self.training_step(batch, batch_idx)
 
+    """

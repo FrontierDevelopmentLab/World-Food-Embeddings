@@ -15,7 +15,7 @@ from wfe.models.modules import seco_encoders
 class MocoV2(LightningModule):
 
     def __init__(self, base_encoder_fn, emb_dim, num_negatives, 
-                       emb_spaces=1, input_shape=224, *args, **kwargs):
+                       emb_spaces=1, input_shape=224, elapsed_times=None, *args, **kwargs):
         super().__init__()
         self.save_hyperparameters()
 
@@ -56,6 +56,9 @@ class MocoV2(LightningModule):
         self.queue = nn.functional.normalize(self.queue, dim=1)
 
         self.register_buffer('queue_ptr', torch.zeros(emb_spaces, 1, dtype=torch.long))
+
+        self.elapsed_times = elapsed_times
+        print ("XXX emb_spaces", self.hparams.emb_spaces)
 
     @torch.no_grad()
     def _momentum_update_key_encoder(self):
@@ -212,6 +215,7 @@ class MocoV2(LightningModule):
         parser.add_argument('--momentum', type=float, default=0.9)
         parser.add_argument('--weight_decay', type=float, default=1e-4)
         parser.add_argument('--batch_size', type=int, default=256)
+        parser.add_argument('--emb_spaces', type=int, default=3)
         return parser
 
 

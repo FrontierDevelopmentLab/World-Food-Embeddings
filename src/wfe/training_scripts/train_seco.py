@@ -91,7 +91,7 @@ if __name__ == '__main__':
                 num_workers= args.num_workers
     )
 
-    model = MocoV2(**vars(args), base_encoder_fn=base_encoder_fn, emb_spaces=3)
+    model = MocoV2(**vars(args), base_encoder_fn=base_encoder_fn)
 
     from datetime import datetime
     datestr = datetime.now().strftime("%Y-%m-%d_%H:%S")
@@ -112,7 +112,7 @@ if __name__ == '__main__':
 
     trainer = Trainer.from_argparse_args(
         args,
-        gpus = [1,2,3,4,5,6,7],
+        gpus = [1,2,3,4], #,5,6,7],
         logger=wandb_logger,
         limit_train_batches=1.,
         callbacks=[

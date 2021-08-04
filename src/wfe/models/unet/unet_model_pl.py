@@ -33,7 +33,7 @@ class UNetLightning(LightningModule):
         return {"optimizer": optimizer}#, "lr_scheduler": scheduler, "monitor": "val/loss"}
 
 
-    def training_step(self, batch: tuple, batch_idx: int) -> Tensor:
+    def step(self, batch: tuple, batch_idx: int) -> Tensor:
 
         imgs = batch[self.backbone.image_key]
         true_masks = batch[self.backbone.mask_key]
@@ -46,16 +46,28 @@ class UNetLightning(LightningModule):
 
         masks_pred = self(imgs)
         loss = self.backbone.loss(masks_pred, true_masks)
-        return {'loss': loss}
+        
+        masks_pred_as_label = masks_pred.argmax(axis=1)
+        #print (masks_pred.shape, masks_pred_as_label.shape, true_masks.shape)
+
+        iou = torch.sum(masks_pred_as_label*true_masks)/torch.sum(((masks_pred_as_label+true_masks)>0))
+        pixel_acc = torch.mean ((masks_pred_as_label==true_masks).type(torch.float32))
+        return {'loss': loss, 'iou': iou}
+
+    def training_step(self, batch: tuple, batch_idx: int) -> Tensor:
+        r = self.step(batch, batch_idx)
+        self.log_dict({f'train/{k}':v for k,v in r.items()}, on_step=True, on_epoch=True, prog_bar=True)
+        return r
 
     def validation_step(self, batch: tuple, batch_idx: int) -> Tensor:
-        k = self.training_step(batch, batch_idx)
-        return {'val/loss': k['loss']}
+        r = self.step(batch, batch_idx)
+        self.log_dict({f'val/{k}':v for k,v in r.items()}, on_step=False, on_epoch=True, prog_bar=True)
+        return r
 
 
-    def validation_epoch_end(self, validation_step_output: dict) -> None:
-        """ Runs at the end of a validation epoch. """
-        instance_loss = [i['val/loss'].to("cpu") for i in validation_step_output]
+#    def validation_epoch_end(self, validation_step_output: dict) -> None:
+#        """ Runs at the end of a validation epoch. """
+#        instance_loss = [i['val/loss'].to("cpu") for i in validation_step_output]
 
     def test_step(self, batch: tuple, batch_idx: int) -> Tensor:
         return self.training_step(batch, batch_idx)
