@@ -51,10 +51,7 @@ class SegmentationModel(LightningModule):
         return loss
 
     def configure_optimizers(self):
-        if self.encoder is None:
-            params = set(self.model.parameters())
-        else:
-            params = set(self.model.parameters()).difference(self.model.encoder.parameters())
+        params = set(self.model.parameters())
         optimizer = torch.optim.Adam(params, lr=1e-3, weight_decay=1e-4)
         scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, 0.95)
         return [optimizer], [scheduler]
@@ -70,7 +67,7 @@ def get_model(encoder, in_channels, model_choice='UNet3D'):
     if model_choice == 'UNet3D':
         if encoder is None:
             encoder = UNet3DEncoder(in_channels=3)
-            model = UNet3D(encoder, time_window=12)
+            model = UNet3D(encoder, time_window=12, freeze_encoder=False)
         else:
-            model = UNet3D(encoder, time_window=12)
+            model = UNet3D(encoder, time_window=12, freeze_encoder=True)
     return model
