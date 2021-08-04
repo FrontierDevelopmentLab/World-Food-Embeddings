@@ -38,8 +38,8 @@ if __name__ == '__main__':
     parser.add_argument('--name', type=str, default='')
     parser.add_argument('--num_workers', default=0, type=int)
     parser.add_argument('--batch_size', default=8, type=int)
-    parser.add_argument('--online_max_epochs', type=int, default=5)
-    parser.add_argument('--online_val_every_n_epoch', type=int, default=1)
+    parser.add_argument('--online_max_epochs', type=int, default=3)
+    parser.add_argument('--online_val_every_n_epoch', type=int, default=10)
     parser.add_argument('--cache_path', default=None, type=str)
     parser.add_argument('--chip_size', default=224, type=int)
     args = parser.parse_args()
@@ -59,23 +59,9 @@ if __name__ == '__main__':
         wfetransforms.TimeSeriesQueryAndKey(months=12),
     ])
 
-    transform_SSL_evaluator = Compose([
-        wfetransforms.ItemBands([3, 2, 1]),
-        wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
-        wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
-        wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
-        wfetransforms.ComputeDaskToNumpy(['label', 'chip', 'mask'], np.int16),
-        wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),
-        wfetransforms.LabelsPctCrop(),
-        wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
-        wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
-        wfetransforms.SupervisedTraining(months=12),
-    ])
-
     # Instantiate it (we are using here the Embeddings data module, without labels)
     sdm = SentinelDataModule(
         zarr_root_dirs=[
-            #'gcs://fdl2021-wfe-data-dev/datasets/04_L1_South_England__2019-01-01__2021-05-30',
             'gs://wfe-main-eu-west4/data/south_england/s2_data/04_L1_South_England__2019-01-01__2021-05-30',
         ],
         csv_file='south_england_embs.csv.gz',  # csv generate to store path|chip_slices
@@ -89,10 +75,21 @@ if __name__ == '__main__':
         num_workers=args.num_workers,
         cache_path=args.cache_path,
     )
-    # Create CSV. This is a lightning standard, this will run only once
-    sdm.prepare_data()
-    # Prepare the datasets. This is a lightning standard, this will run one time per GPU
-    sdm.setup()
+    sdm.prepare_data()  # Create CSV. Runs only once.
+    sdm.setup()  # Prepare datasets. Runs once per GPU.
+
+    transform_SSL_evaluator = Compose([
+        wfetransforms.ItemBands([3, 2, 1]),
+        wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
+        wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
+        wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
+        wfetransforms.ComputeDaskToNumpy(['label', 'chip', 'mask'], np.int16),
+        wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),
+        wfetransforms.LabelsPctCrop(),
+        wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
+        wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
+        wfetransforms.SupervisedTraining(months=12),
+    ])
 
     # DataModule for the SSL evaluator
     ssdm_SSL_evaluator = SentinelSupervisedDataModule(
@@ -109,7 +106,7 @@ if __name__ == '__main__':
         rechunk=False,
         transforms=transform_SSL_evaluator,
         split=(1, 1, 98),  # train, val, test split
-        batch_size=16,  # 8,
+        batch_size=32,
         num_workers=args.num_workers,
     )
     ssdm_SSL_evaluator.prepare_data()
@@ -136,7 +133,9 @@ if __name__ == '__main__':
     # Train ##################################################
 
     wandb_logger = WandbLogger(name='Unsupervised Unet3d embeddings', project='UNET3D', entity='wfe')
+
     checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_unsupervised_3DUnet', filename='{epoch}')
+
     online_evaluator = SSLOnlineEvaluator(
         datamodule=ssdm_SSL_evaluator,
         z_dim=model.mlp_dim,
