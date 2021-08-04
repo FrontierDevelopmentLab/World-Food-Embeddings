@@ -13,8 +13,8 @@ from wfe.datamodules.datasets.sentinel_datasets import S2_STD
 from wfe.datamodules.sentinel_datamodule import SentinelSupervisedDataModule
 from wfe.models.moco2_timeseries import MocoV2
 from wfe.models.segmentation_model import SegmentationModel
-os.environ['CUDA_VISIBLE_DEVICES'] = '8,9,10,11,12,13,14,15'
-
+#os.environ['CUDA_VISIBLE_DEVICES'] = '8,9,10,11,12,13,14,15'
+os.environ['CUDA_VISIBLE_DEVICES'] = '8'
 # GET THE BACKBONE
 # load encoder and fine tune the unet!
 #ckpt_path = './checkpoints_unsupervised_3DUnet/epoch=1.ckpt'
@@ -41,18 +41,28 @@ trainer_downstream = Trainer(
     checkpoint_callback=checkpoint_callback,
     limit_train_batches=1.0,
     limit_val_batches=1.0,
-    max_epochs=10,
+    max_epochs=100,
 )
 
 # DATASET FOR DOWNSTREAM
 
-transform_supervised = Compose(
+
+# Define preprocess (to get numpy array)
+preprocess = Compose(
     [
         wfetransforms.ItemBands([3, 2, 1]),
         wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
         wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
         wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
         wfetransforms.ComputeDaskToNumpy(['label', 'chip', 'mask'], np.int16),
+        wfetransforms.ItemDropKey(['chip_start', 'patch_id']),
+        # wfetransforms.SaveCompressed(['chip'], 'cache_jupyter')
+    ],
+)
+
+
+transform_supervised = Compose(
+    [
         wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),
         wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
         wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
@@ -71,7 +81,9 @@ ssdm = SentinelSupervisedDataModule(
     chip_size=224,
     overwrite_csv=True,
     rechunk=False,
+    preprocess=preprocess,
     transforms=transform_supervised,
+    cache_path='/mnt/cache_supervised/',
     split=(80, 10, 10),  # 70%, 30%, 10% splits
     batch_size=4,
     num_workers=30,
