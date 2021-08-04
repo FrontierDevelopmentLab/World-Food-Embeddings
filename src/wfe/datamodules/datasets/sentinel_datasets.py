@@ -179,8 +179,8 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         row = self._df.iloc[index]
         if self._cache_path is not None:
             cache_path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{eval(row.chip_start)}'
-            os.makedirs(cache_path, exist_ok=True)
             if not os.path.exists(cache_path):
+                os.makedirs(cache_path, exist_ok=True)
                 # Read from bucket and store in cache
                 sample = self.read_chip(index)
                 if self.preprocess:
