@@ -47,17 +47,27 @@ if __name__ == '__main__':
 
     # Data ###################################################
 
+    # Define preprocess (to get numpy array)
+    preprocess = Compose(
+        [
+            wfetransforms.ItemBands([3, 2, 1]),
+            wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
+            wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
+            wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
+            wfetransforms.ComputeDaskToNumpy(['chip', 'mask'], np.int16),
+            wfetransforms.ItemDropKey(['chip_start', 'patch_id']),
+            # wfetransforms.SaveCompressed(['chip'], 'cache_jupyter')
+        ],
+    )
+
     # Define some transforms
-    transform = Compose([
-        wfetransforms.ItemBands([3, 2, 1]),
-        wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
-        wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
-        wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
-        wfetransforms.ComputeDaskToNumpy(['chip'], np.int16),
-        wfetransforms.ItemToTensor(['chip'], dtype=torch.float32),
-        wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
-        wfetransforms.TimeSeriesQueryAndKey(months=12),
-    ])
+    transform = Compose(
+        [
+            wfetransforms.ItemToTensor(['chip'], dtype=torch.float32),
+            wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
+            wfetransforms.TimeSeriesQueryAndKey(months=12),
+        ],
+    )
 
     # Instantiate it (we are using here the Embeddings data module, without labels)
     sdm = SentinelDataModule(
@@ -66,14 +76,15 @@ if __name__ == '__main__':
         ],
         csv_file='south_england_embs.csv.gz',  # csv generate to store path|chip_slices
         zarr_patch_size=1000,  # original zarr dataset patch size
-        chip_size=args.chip_size,  # chip size to extract
+        chip_size=224,  # chip size to extract
         overwrite_csv=True,  # If we want to overwrite the csv
         rechunk=False,  # Not working right now, but it'll rechunk the dataset
+        preprocess=preprocess,
         transforms=transform,
         split=(90, 5, 5),  # train, val, test split
-        batch_size=args.batch_size,  # this is the batch size that counts
-        num_workers=args.num_workers,
-        cache_path=args.cache_path,
+        batch_size=8,  # this is the batch size that counts
+        num_workers=12,
+        cache_path='/mnt/disks/test-cache',
     )
     sdm.prepare_data()  # Create CSV. Runs only once.
     sdm.setup()  # Prepare datasets. Runs once per GPU.
