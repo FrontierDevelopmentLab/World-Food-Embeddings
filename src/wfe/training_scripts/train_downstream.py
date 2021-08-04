@@ -13,7 +13,7 @@ from wfe.datamodules.datasets.sentinel_datasets import S2_STD
 from wfe.datamodules.sentinel_datamodule import SentinelSupervisedDataModule
 from wfe.models.moco2_timeseries import MocoV2
 from wfe.models.segmentation_model import SegmentationModel
-os.environ['CUDA_VISIBLE_DEVICES'] = '1,2,3'
+os.environ['CUDA_VISIBLE_DEVICES'] = '5,6,7'
 
 # GET THE BACKBONE
 # load encoder and fine tune the unet!
@@ -73,8 +73,8 @@ ssdm = SentinelSupervisedDataModule(
     rechunk=False,
     transforms=transform_supervised,
     split=(80, 10, 10),  # 70%, 30%, 10% splits
-    batch_size=4,
-    num_workers=8*3,
+    batch_size=2,
+    num_workers=30,
 )
 
 # Create CSV. This is a lightning standard, this will run only once
