@@ -192,6 +192,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
                     sample = load_item(
                         cache_path, 0, 0, self._chip_size,
                     )
+                    print(sample.keys())
                 except Exception as e:
                     logger.error(f'Error loading item in {cache_path} {e}')
 
