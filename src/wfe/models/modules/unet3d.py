@@ -13,6 +13,7 @@ class UNet3D(nn.Module):
         relu_type=None,
         use_batch_norm=False,
         dropout_rate=0.5,
+        freeze_encoder=False,
     ):
         """
         :param in_channels:
@@ -27,7 +28,7 @@ class UNet3D(nn.Module):
 
         self.encoder = encoder
         self.dropout = torch.nn.Dropout3d(dropout_rate)
-
+        self.freeze_encoder = freeze_encoder
         self.dconv_up3 = double_conv3D(
             in_channels=256 + 512,
             out_channels=256,
@@ -58,7 +59,10 @@ class UNet3D(nn.Module):
         self.upsample = nn.Upsample(
             scale_factor=(2, 2), mode='bicubic', align_corners=True,
         )
-        self.encoder = encoder
+        if self.freeze_encoder:
+            print('freezing encoder')
+            for param_k in self.encoder.parameters():
+                param_k.requires_grad = False  # not update by gradient
 
     def forward(self, x):
         conv_1 = self.encoder.down_conv1(x)
