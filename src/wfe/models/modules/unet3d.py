@@ -26,7 +26,6 @@ class UNet3D(nn.Module):
         super().__init__()
 
         self.encoder = encoder
-
         self.dropout = torch.nn.Dropout3d(dropout_rate)
 
         self.dconv_up3 = double_conv3D(
