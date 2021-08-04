@@ -41,7 +41,7 @@ class SegmentationModel(LightningModule):
         loss = self.criterion(pred, label)
 
         sig_pred = torch.sigmoid(pred)
-
+        print(img_stack.shape, label.shape, pred.shape)
         acc = torchmetrics.functional.accuracy(sig_pred, label.int())
         iou = torchmetrics.functional.iou(sig_pred, label.int())
 
