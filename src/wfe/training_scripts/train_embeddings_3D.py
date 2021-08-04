@@ -76,14 +76,14 @@ if __name__ == '__main__':
         ],
         csv_file='south_england_embs.csv.gz',  # csv generate to store path|chip_slices
         zarr_patch_size=1000,  # original zarr dataset patch size
-        chip_size=224,  # chip size to extract
+        chip_size=arg.chip_size,  # chip size to extract
         overwrite_csv=True,  # If we want to overwrite the csv
         rechunk=False,  # Not working right now, but it'll rechunk the dataset
         preprocess=preprocess,
         transforms=transform,
         split=(90, 5, 5),  # train, val, test split
-        batch_size=8,  # this is the batch size that counts
-        num_workers=12,
+        batch_size=args.batch_size,  # this is the batch size that counts
+        num_workers=args.num_workers,
         cache_path='/mnt/disks/test-cache',
     )
     sdm.prepare_data()  # Create CSV. Runs only once.
