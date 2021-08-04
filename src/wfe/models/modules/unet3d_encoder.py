@@ -63,5 +63,6 @@ class UNet3DEncoder(nn.Module):
         x = self.max_pool3(x)
         x = self.down_conv4(x)
         x = self.adaptive_avg_pool_3d(x)
-        x = x.squeeze()  # Nx512
+        B, C = x.shape[:2]
+        x = x.view(B, C)  # Nx512
         return x
