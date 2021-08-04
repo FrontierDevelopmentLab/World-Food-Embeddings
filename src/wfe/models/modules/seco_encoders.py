@@ -46,7 +46,7 @@ class Seco_Encoder_01(nn.Module):
         x5 = self.down4(x4)
         """
 
-        x1, x2, x3, x4, x5 = forward_features(x)
+        x1, x2, x3, x4, x5 = self.forward_features(x)
 
         x6 = self.flat(x5)
         x7 = self.fc1(x6)
