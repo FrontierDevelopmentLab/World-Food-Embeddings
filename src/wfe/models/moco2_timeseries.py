@@ -217,7 +217,7 @@ class MocoV2(LightningModule):
 
     def validation_step(self, batch, batch_idx):
         img_q = batch[:, 0].clone()
-        img_k = batch[:, 1:].clone().squeeze()
+        img_k = batch[:, 1:].clone().squeeze(dim=1)  # squeeze number-of-timeseries dimension
         if self.hparams.emb_spaces == 1 and isinstance(img_k, torch.Tensor):
             img_k = [img_k]
 

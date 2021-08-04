@@ -39,7 +39,7 @@ if __name__ == '__main__':
     parser.add_argument('--num_workers', default=0, type=int)
     parser.add_argument('--batch_size', default=8, type=int)
     parser.add_argument('--online_max_epochs', type=int, default=3)
-    parser.add_argument('--online_val_every_n_epoch', type=int, default=10)
+    parser.add_argument('--online_val_every_n_epoch', type=int, default=1)
     parser.add_argument('--cache_path', default=None, type=str)
     parser.add_argument('--chip_size', default=224, type=int)
     args = parser.parse_args()
@@ -105,8 +105,8 @@ if __name__ == '__main__':
         overwrite_csv=True,
         rechunk=False,
         transforms=transform_SSL_evaluator,
-        split=(1, 1, 98),  # train, val, test split
-        batch_size=32,
+        split=(.05, .05, 99),  # train, val, test split
+        batch_size=args.batch_size,
         num_workers=args.num_workers,
     )
     ssdm_SSL_evaluator.prepare_data()
@@ -141,6 +141,7 @@ if __name__ == '__main__':
         z_dim=model.mlp_dim,
         max_epochs=args.online_max_epochs,
         check_val_every_n_epoch=args.online_val_every_n_epoch,
+        only_device='cuda:0',
     )
 
     trainer = pl.Trainer.from_argparse_args(
