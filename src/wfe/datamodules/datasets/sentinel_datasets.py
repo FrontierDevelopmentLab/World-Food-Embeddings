@@ -18,6 +18,7 @@ from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
 from wfe.datamodules.datasets.utils import get_tile_from_zarr_array
 from wfe.datamodules.datasets.utils import get_zarr_arrays_by_name
 from wfe.datamodules.datasets.utils import open_zarr_group
+
 RGB_BANDS = ['B4', 'B3', 'B2']
 S2_MEAN = np.array(
     [
@@ -108,11 +109,25 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         self._csv_file = csv_file
         self._chip_size = chip_size
         self._df = pd.read_csv(self._csv_file)
+
         self._df = self._df[self._df['split'] == split]
+
+        self._split = split
         self._token = token
         self._cache_path = cache_path
         self.preprocess = preprocess
         self.transform = transform
+
+        self._cache_dict = {}
+        logger.info(f'Populating {self._split} cache dict for df in GPU of len {len(self._df)}...')
+        res = {}
+        for i in range(len(self._df)):
+            row = self._df.iloc[i]
+            path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{eval(row.chip_start)}'
+            if os.path.exists(f'{path}/chip.npz'):
+                res[path] = True
+        logger.info(f'There are {len(res)} of {len(self._df)} cached chips for {self._split}.')
+        self._cache_dict = res
 
     def per_worker_init(self, n_workers: int = 1) -> None:
         # fsspec.asyn.iothread[0] = None
@@ -122,13 +137,13 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         self._gcs = gcsfs.GCSFileSystem(access='read_only', token=self._token)
 
     def load_array(self, path: str):
-        if 'gcs://' in path:
-            try:
+        try:
+            if 'gcs://' in path:
                 da_array = da.from_zarr(self._gcs.get_mapper(path))
-            except Exception:
-                logger.debug(f'FAIL LOADING {path}')
-        else:
-            da_array = da.from_zarr(path)
+            else:
+                da_array = da.from_zarr(path)
+        except Exception:
+            logger.debug(f'FAIL LOADING {path}')
         return da_array
 
     def read_chip(self, index: int) -> dict:
@@ -179,20 +194,26 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         row = self._df.iloc[index]
         if self._cache_path is not None:
             cache_path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{eval(row.chip_start)}'
-            if not os.path.exists(cache_path):
+            if self._cache_dict.get(cache_path) is None:
                 os.makedirs(cache_path, exist_ok=True)
                 # Read from bucket and store in cache
                 sample = self.read_chip(index)
                 if self.preprocess:
                     sample = self.preprocess(sample)
                 save_item(sample, cache_path)
+                self._cache_dict[cache_path] = True
             # Read from cache
             else:
                 try:
-                    sample = load_item(path=cache_path, offset_x=0, offset_y=0, size=self._chip_size)
+                    sample = load_item(
+                        cache_path,
+                        0,
+                        0,
+                        self._chip_size,
+                    )
                 except Exception as e:
                     logger.error(f'Error loading item in {cache_path} {e}')
-        else:
+        else:  # no cache
             sample = self.read_chip(index)
             if self.preprocess:
                 sample = self.preprocess(sample)
@@ -294,15 +315,18 @@ class CSVDatasetBuilder:
         df['patch_id'] = [i.split('/')[-2] for i in df.chip_path.values]
 
         i1 = int(self._split[0] / 100 * len(df))
-        i2 = int(1 - (self._split[2] / 100) * len(df))
+        i2 = int((1 - (self._split[2] / 100)) * len(df))
         if self._shuffle:
             train, val, test = np.split(
-                df.sample(frac=1, random_state=42), [i1, i2],
+                df.sample(frac=1, random_state=42),
+                [i1, i2],
             )
         else:
             train = df.iloc[:i1]
             val = df.iloc[i1:i2]
             test = df.iloc[i2:]
+
+        logger.info(f'Instances split ------ train:{len(train)}, val:{len(val)}, test:{len(test)}')
 
         train['split'] = 'train'
         val['split'] = 'val'
