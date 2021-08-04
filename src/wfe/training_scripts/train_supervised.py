@@ -12,8 +12,10 @@ from wfe.datamodules import sentinel_datamodule
 from wfe.datamodules.datasets.sentinel_datasets import S2_STD, S2_MEAN
 from wfe.models import supervised_seg_lightning
 from wfe.models.hrnet.backbones.litehrnet import LiteHRNet
+from wfe.models.hrnet.hrnet_seg import HighResolutionNet
 from wfe.models.unet.unet_model import UNet
 import wfe.datamodules.transforms as wfetransforms 
+from wfe.models.xblock.xblock import XBlockWFE 
 
 from torchvision.transforms import Compose
 warnings.simplefilter('ignore', UserWarning)
@@ -117,7 +119,7 @@ ssdm = sentinel_datamodule.SentinelSupervisedDataModule(
     rechunk=False,
     transforms=transform,
     split=(70, 20, 10),  # 70%, 30%, 10% splits
-    batch_size=128,
+    batch_size=256,
     num_workers=8,
 )
 
@@ -127,6 +129,7 @@ ssdm.prepare_data()
 # Prepare the datasets. This is a lightning standard, this will run one time per GPU
 ssdm.setup()
 
+"""
 model_config=dict(
     stem=dict(stem_channels=32, out_channels=32, expand_ratio=1),
     num_stages=3,
@@ -144,11 +147,59 @@ model_config=dict(
         )),
     with_head=False,
 )
+"""
+"""
+config = {}
+config['NUM_CLASSES'] = len(GROUPS.keys())
+config['PRETRAINED'] = None
+config['NUM_INBANDS'] = len(BAND_IDX)
+config['MODEL'] = {'EXTRA': {'FINAL_CONV_KERNEL': 1,
+      'STAGE1': {'BLOCK': 'BOTTLENECK', 
+                 'FUSE_METHOD': 'SUM',
+                 'NUM_BLOCKS': [1],
+                 'NUM_CHANNELS': [32],
+                 'NUM_MODULES': 1,
+                 'NUM_BRANCHES': 1
+                },
+      'STAGE2': {'BLOCK': 'BASIC',
+                 'FUSE_METHOD': 'SUM',
+                 'NUM_BLOCKS': [2, 2],
+                 'NUM_BRANCHES': 2,
+                 'NUM_CHANNELS': [16, 32],
+                 'NUM_MODULES': 1
+                },
+      'STAGE3':{'BLOCK': 'BASIC',
+                'FUSE_METHOD': 'SUM',
+                'NUM_BLOCKS': [2, 2, 2],
+                'NUM_BRANCHES': 3,
+                'NUM_CHANNELS': [16, 32, 64],
+                'NUM_MODULES': 1
+               },
+       'STAGE4': {'BLOCK': 'BASIC',
+                 'FUSE_METHOD': 'SUM',
+                 'NUM_BLOCKS': [2, 2, 2, 2],
+                 'NUM_BRANCHES': 4,
+                 'NUM_CHANNELS': [16, 32, 64, 128],
+                 'NUM_MODULES': 1
+                 }}}
+"""
 
 
-backbone = LiteHRNet(extra=model_config, in_channels=11)
-
+#backbone = LiteHRNet(extra=model_config, in_channels=11)
 #backbone = UNet(len(BAND_IDX), len(GROUPS.keys()))
+#backbone = HighResolutionNet(config)
+
+params = dict(
+    in_channels=len(BAND_IDX), 
+    out_channels=len(GROUPS.keys()), 
+    bypass_channels=48, 
+    stem_channels=64,
+    block_channels=[64,64,64,64,64], 
+    block_n_channels=32
+)
+
+backbone = XBlockWFE(**params)
+
 
 backbone.hparams = {
     'lr':0.0001
@@ -161,9 +212,9 @@ model = supervised_seg_lightning.SupervisedSegLightning(
     vis_params=VIS_PARAMS,
 )
 
-logger = TensorBoardLogger("logs/tensorboard", name="lite-HRNet")
+logger = TensorBoardLogger("logs/tensorboard", name="XBlock")
 
-checkpoint_callback = ModelCheckpoint(dirpath=os.path.join(root,'data'), filename='{epoch}')
+checkpoint_callback = ModelCheckpoint(dirpath=os.path.join(root,'data'), filename='xblock_{epoch}')
 
 trainer = Trainer(
     gpus = -1,
@@ -174,7 +225,7 @@ trainer = Trainer(
     callbacks=[
         checkpoint_callback
     ],
-    max_epochs=20,
+    max_epochs=5,
     accelerator = 'dp',
 )
 
