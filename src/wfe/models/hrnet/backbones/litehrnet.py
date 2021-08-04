@@ -7,6 +7,8 @@ from mmcv.cnn import (ConvModule, DepthwiseSeparableConvModule,
 from torch.nn.modules.batchnorm import _BatchNorm
 import torch.utils.checkpoint as cp
 
+from wfe.models.unet.unet_parts import *
+
 import mmcv
 from mmpose.utils import get_root_logger
 from mmpose.models.registry import BACKBONES
@@ -718,6 +720,19 @@ class LiteHRNet(nn.Module):
         self.norm_eval = norm_eval
         self.with_cp = with_cp
         self.zero_init_residual = zero_init_residual
+        
+        #### hacckkyy shit
+        self.up1 = Up(
+            in_channels=40,
+            out_channels=20,
+            bilinear = True
+        )
+        self.up2 = Up(
+            in_channels=20,
+            out_channels=11,
+            bilinear=True,
+        )
+        #######
 
         self.stem = Stem(
             in_channels,
@@ -904,7 +919,14 @@ class LiteHRNet(nn.Module):
         if self.with_head:
             x = self.head_layer(x)
 
-        return [x[0]]
+        ### hacky shit
+        #return [x[0]]
+    
+        x = self.up1(x[0], None)
+        x = self.up2(x, None)
+        
+        return nn.Softmax2d()(x)
+    
 
     def train(self, mode=True):
         """Convert the model into training mode."""

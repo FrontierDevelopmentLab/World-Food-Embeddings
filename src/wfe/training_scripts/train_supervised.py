@@ -12,6 +12,7 @@ from wfe.datamodules import sentinel_datamodule
 from wfe.datamodules.datasets.sentinel_datasets import S2_STD, S2_MEAN
 from wfe.models import supervised_seg_lightning
 from wfe.models.hrnet.backbones.litehrnet import LiteHRNet
+from wfe.models.unet.unet_model import UNet
 import wfe.datamodules.transforms as wfetransforms 
 
 from torchvision.transforms import Compose
@@ -66,13 +67,15 @@ GROUPS_NAMES = {
     11:'suburban',
 }
 
+BAND_IDX = [0,1,2,3,4,5,6,7,9,10,11]
+
 VIS_PARAMS = {
     'GROUPS':GROUPS,
     'CMAP':GROUPS_CMAP,
-    'NAMES':GROUPS_NAMES
+    'NAMES':GROUPS_NAMES,
+    'N_SAMPLES':16,
+    'VIS_BANDS':[3,2,1],
 }
-
-BAND_IDX = [0,1,2,3,4,5,6,7,9,10,11]
 
 
     
@@ -91,6 +94,7 @@ transform = Compose(
         wfetransforms.ItemToTensor(['chip'], torch.float32),
         wfetransforms.ItemToTensor(['label'], torch.long),
         wfetransforms.ItemNormalize(S2_MEAN[BAND_IDX], S2_STD[BAND_IDX]),
+        wfetransforms.ItemSqueeze(['chip']),
         wfetransforms.ItemDropKey(keylist=['mask','perc','timestamps','patch_id','chip_start']),
 
     ],
@@ -103,17 +107,17 @@ transform = Compose(
 # Instantiate the DataModule
 ssdm = sentinel_datamodule.SentinelSupervisedDataModule(
     zarr_root_dirs=[
-        'gs://wfe-main-eu-west4/data/south_england/s2_data/03_L1_South_England__2021-01-01__2021-05-30_nofilters',
+        '/mnt/disks/data/s2_data/03_L1_South_England__2021-01-01__2021-05-30_nofilters',
     ],
-    zarr_labels_root_dirs=['gs://wfe-main-eu-west4/data/south_england/labels/labels_se_digimap_2019_v2'],
+    zarr_labels_root_dirs=['/mnt/disks/data/labels/labels_se_digimap_2019_v2'],
     csv_file='south_england.csv.gz',
     zarr_patch_size=1000,
-    chip_size=224,
+    chip_size=128,
     overwrite_csv=True,
     rechunk=False,
     transforms=transform,
     split=(70, 20, 10),  # 70%, 30%, 10% splits
-    batch_size=16,
+    batch_size=128,
     num_workers=8,
 )
 
@@ -123,7 +127,7 @@ ssdm.prepare_data()
 # Prepare the datasets. This is a lightning standard, this will run one time per GPU
 ssdm.setup()
 
-model_config = dict(
+model_config=dict(
     stem=dict(stem_channels=32, out_channels=32, expand_ratio=1),
     num_stages=3,
     stages_spec=dict(
@@ -141,15 +145,23 @@ model_config = dict(
     with_head=False,
 )
 
-backbone = LiteHRNet(extra=model_config)
+
+backbone = LiteHRNet(extra=model_config, in_channels=11)
+
+#backbone = UNet(len(BAND_IDX), len(GROUPS.keys()))
 
 backbone.hparams = {
     'lr':0.0001
 }
 
-model = supervised_seg_lightning.SupervisedSegLightning(backbone=backbone, vis_params=VIS_PARAMS)
+model = supervised_seg_lightning.SupervisedSegLightning(
+    backbone=backbone, 
+    image_key='chip',
+    target_key='label',
+    vis_params=VIS_PARAMS,
+)
 
-logger = TensorBoardLogger("logs/tensorboard", name="hrnet-lite")
+logger = TensorBoardLogger("logs/tensorboard", name="lite-HRNet")
 
 checkpoint_callback = ModelCheckpoint(dirpath=os.path.join(root,'data'), filename='{epoch}')
 
@@ -162,7 +174,7 @@ trainer = Trainer(
     callbacks=[
         checkpoint_callback
     ],
-    max_epochs=5,
+    max_epochs=20,
     accelerator = 'dp',
 )
 

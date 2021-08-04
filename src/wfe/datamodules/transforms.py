@@ -26,14 +26,7 @@ class ItemSouthEnglandRegroup:
 
 
     def __call__(self, item: dict):
-        new_labels = np.zeros(
-            (
-                item['label'].shape[0], 
-                item['label'].shape[1],
-                len(self._groups.keys())
-            ),
-            dtype=np.uint8
-        )
+        new_labels = np.zeros(item['label'].shape, dtype=np.uint8)
 
         for kk,vv in self._groups.items():
             new_labels[np.isin(item['label'],np.array(vv))] = kk
@@ -89,6 +82,18 @@ class ItemRemoveEmptyRevisits:
         item['timestamps'] = item['timestamps'][ix_nonzero]
         item['perc'] = item['perc'][ix_nonzero]
 
+        return item
+    
+class ItemSqueeze:
+    """Squeeze dimsions of item keys"""
+    
+    def __init__(self, keyslist: List[str]):
+        self._keyslist = keyslist
+        
+    def __call__(self, item:dict) -> dict:
+        for kk in self._keyslist:
+            item[kk] = torch.squeeze(item[kk])
+            
         return item
 
 
