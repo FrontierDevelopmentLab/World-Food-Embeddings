@@ -17,26 +17,6 @@ from torchvision.transforms import Normalize
 
 from skimage.filters import gaussian
 
-class ComputeDaskToNumpy:
-    """Compute dask arrays to numpy"""
-
-    def __init__(self, keys: List[str], dtype: Any):
-        """Init class
-
-
-        Args:
-            keys (List[str]): The keys to compute to numpy
-            dtype (np.dtype): the target numpy dtype
-        """
-        self._dtype = dtype
-        self._keys = keys
-
-    def __call__(self, item: dict):
-        for key in self._keys:
-            item[key] = item[key].compute().astype(self._dtype)
-
-        return item
-
 
 class ItemRandomChip:
     """Extract a random chip of a zarr array."""
@@ -112,29 +92,6 @@ class SouthEnglandLabelsCropNoCrop:
         return item
 
 
-class SouthEnglandLabelsDigimapCropNoCrop:
-    def __call__(self, item: dict) -> dict:
-        item['label'] = ((item['label'] == 4) | (item['label'] == 3)) * 1  # as int [0,1]
-        return item
-
-
-class ItemBands:
-    """Extract k bands."""
-
-    def __init__(self, bands):
-        self._bands = bands  # example [3,2,1]
-
-    def __call__(self, item: dict) -> dict:
-        chip = item['chip']
-        mask = item['mask']
-        perc = item['perc']
-        # Assuming patch is zarr
-        item['chip'] = chip[:, self._bands]
-        item['mask'] = mask[:, self._bands]
-        item['perc'] = perc[:, self._bands]
-        return item
-
-
 class ItemSelectTimeStep:
     """Extract a single timestemp"""
 
@@ -189,16 +146,6 @@ class ItemToTensor:
             item[key] = torch.as_tensor(item[key], dtype=self._dtype)
 
         return item
-
-
-class ItemDropKey:
-    """Drops a key from an item"""
-
-    def __init__(self, keylist):
-        self.keylist = keylist
-
-    def __call__(self, item: dict) -> dict:
-        return {k: v for k, v in item.items() if k not in self.keylist}
 
 class ItemNormalize:
     def __init__(self, mean, std):
@@ -260,34 +207,6 @@ class ItemTopNRevisitsNoZeros:
             pband_gt0_sorted_idx_topn_nozeros[: self._topn]
         ]
         item['perc'] = item['perc'][pband_gt0_sorted_idx_topn_nozeros[: self._topn]]
-        return item
-
-
-class ItemTopNRevisitsWith20pctZerosAtMost:
-    """Extract top N less saturated revisits with at most 20% in all bands"""
-
-    def __init__(self, topn):
-        self._topn = topn
-
-    def __call__(self, item: dict) -> dict:
-        perc = item['perc']
-
-        # timesteps with at least 80% pixels non zero in all bands
-        # 4th position corresponds to the 20% percentile. 
-        # if 4th position is zero ==> at least 20% of pixels are zero
-        # min(axis=1) ==> the minimum observed 20% across all bands
-        # only consider timesteps where ALL bands have at most 20% zeros
-        valid_timestepsidxs = np.argwhere(perc[:,:,4].min(axis=1)!=0)[:,0]
-
-        # valid timesteps with least luminosity (as mean of the percentile profile)
-        sorted_valid_timestepsidxs = valid_timestepsidxs[np.mean(perc[valid_timestepsidxs], axis=(1, 2)).argsort()]
-
-        topN_timestepsidxs = sorted_valid_timestepsidxs[:self._topn]
-
-        item['chip'] = item['chip'][topN_timestepsidxs]
-        item['mask'] = item['mask'][topN_timestepsidxs]
-        item['timestamps'] = item['timestamps'][topN_timestepsidxs]
-        item['perc'] = item['perc'][topN_timestepsidxs]
         return item
 
 
@@ -397,33 +316,6 @@ class ItemImageNetNormalize:
         return item
 
 
-class ItemSecoPrepare_allbands:
-    def __call__(self, item):
-        # assuming chip contains 3 time steps already selected
-        chip = item['chip']
-
-        t0 = allbands_sentinel2_normalize_to_0_1(chip[0])
-        t1 = allbands_sentinel2_normalize_to_0_1(chip[1])
-        t2 = allbands_sentinel2_normalize_to_0_1(chip[2])
-
-        q = t0
-        k0 = allbands_augment(t1)
-        k1 = t2
-        k2 = allbands_augment(t0)
-
-        return q.copy(), [k0.copy(), k1.copy(), k2.copy()]
-
-class Item_Allbands_Normalize:
-
-    def __call__(self, item):
-
-        chip = item['chip']
-        if len(chip.shape)>3:
-            chip = chip[0]
-        item['chip'] = allbands_sentinel2_normalize_to_0_1(chip)
-
-        return item
-
 class ItemSecoPrepared_norm:
     augment = transforms.Compose(
         [
@@ -516,9 +408,121 @@ def obtain_time_stamps_in_month(timestamps, i):
 
 
 # -------------------------------------------------
-# transformations acting independantly on each band
+# transformations used for SECO and downstream tasks
+# image transformations act independently on each band
 # for images with any number of bands (channels)
 # -------------------------------------------------
+
+class ComputeDaskToNumpy:
+    """Compute dask arrays to numpy"""
+
+    def __init__(self, keys: List[str], dtype: Any):
+        """Init class
+
+
+        Args:
+            keys (List[str]): The keys to compute to numpy
+            dtype (np.dtype): the target numpy dtype
+        """
+        self._dtype = dtype
+        self._keys = keys
+
+    def __call__(self, item: dict):
+        for key in self._keys:
+            item[key] = item[key].compute().astype(self._dtype)
+
+        return item
+
+
+class SouthEnglandLabelsDigimapCropNoCrop:
+    def __call__(self, item: dict) -> dict:
+        item['label'] = ((item['label'] == 4) | (item['label'] == 3)) * 1  # as int [0,1]
+        return item
+
+
+class ItemBands:
+    """Extract k bands."""
+
+    def __init__(self, bands):
+        self._bands = bands  # example [3,2,1]
+
+    def __call__(self, item: dict) -> dict:
+        chip = item['chip']
+        mask = item['mask']
+        perc = item['perc']
+        # Assuming patch is zarr
+        item['chip'] = chip[:, self._bands]
+        item['mask'] = mask[:, self._bands]
+        item['perc'] = perc[:, self._bands]
+        return item
+
+
+class ItemDropKey:
+    """Drops a key from an item"""
+
+    def __init__(self, keylist):
+        self.keylist = keylist
+
+    def __call__(self, item: dict) -> dict:
+        return {k: v for k, v in item.items() if k not in self.keylist}
+
+class ItemTopNRevisitsWith20pctZerosAtMost:
+    """Extract top N less saturated revisits with at most 20% in all bands"""
+
+    def __init__(self, topn):
+        self._topn = topn
+
+    def __call__(self, item: dict) -> dict:
+        perc = item['perc']
+
+        # timesteps with at least 80% pixels non zero in all bands
+        # 4th position corresponds to the 20% percentile. 
+        # if 4th position is zero ==> at least 20% of pixels are zero
+        # min(axis=1) ==> the minimum observed 20% across all bands
+        # only consider timesteps where ALL bands have at most 20% zeros
+        valid_timestepsidxs = np.argwhere(perc[:,:,4].min(axis=1)!=0)[:,0]
+
+        # valid timesteps with least luminosity (as mean of the percentile profile)
+        sorted_valid_timestepsidxs = valid_timestepsidxs[np.mean(perc[valid_timestepsidxs], axis=(1, 2)).argsort()]
+
+        topN_timestepsidxs = sorted_valid_timestepsidxs[:self._topn]
+
+        item['chip'] = item['chip'][topN_timestepsidxs]
+        item['mask'] = item['mask'][topN_timestepsidxs]
+        item['timestamps'] = item['timestamps'][topN_timestepsidxs]
+        item['perc'] = item['perc'][topN_timestepsidxs]
+        return item
+
+
+class ItemSecoPrepare_allbands:
+    def __call__(self, item):
+        # assuming chip contains 3 time steps already selected
+        chip = item['chip']
+
+        t0 = allbands_sentinel2_normalize_to_0_1(chip[0])
+        t1 = allbands_sentinel2_normalize_to_0_1(chip[1])
+        t2 = allbands_sentinel2_normalize_to_0_1(chip[2])
+
+        q = t0
+        k0 = allbands_augment(t1)
+        k1 = t2
+        k2 = allbands_augment(t0)
+
+        return q.copy(), [k0.copy(), k1.copy(), k2.copy()]
+
+class Item_Allbands_Normalize:
+
+    def __call__(self, item):
+
+        chip = item['chip']
+        if len(chip.shape)>3:
+            chip = chip[0]
+        item['chip'] = allbands_sentinel2_normalize_to_0_1(chip)
+
+        return item
+
+
+
 def allbands_augment(k, prob_colorjitter=0.8, prob_grayscale=0.2, prob_gaussianblur=0.5, verbose=False):
 
     k = allbands_random_colorjitter(k, prob_colorjitter, verbose)
