@@ -205,12 +205,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
             # Read from cache
             else:
                 try:
-                    sample = load_item(
-                        cache_path,
-                        0,
-                        0,
-                        self._chip_size,
-                    )
+                    sample = load_item(path=cache_path, offset_x=0, offset_y=0, size=self._chip_size)
                 except Exception as e:
                     logger.error(f'Error loading item in {cache_path} {e}')
         else:  # no cache

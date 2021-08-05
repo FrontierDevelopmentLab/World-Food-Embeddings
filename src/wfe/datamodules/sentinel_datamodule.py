@@ -147,6 +147,7 @@ class SentinelDataModule(LightningDataModule):
     def __init__(
         self,
         zarr_root_dirs: List[str],
+        zarr_labels_root_dirs: List[str] = None,
         csv_file: str = None,
         zarr_patch_size: int = 1000,
         chip_size: int = 224,

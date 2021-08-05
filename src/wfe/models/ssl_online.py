@@ -18,6 +18,8 @@ class SSLOnlineEvaluator(Callback):
         check_val_every_n_epoch: int = 1,
         only_device: str = None,
         cache_embeddings: bool = True,
+        limit_train_batches: int = None,
+        limit_val_batches: int = None,
     ) -> None:
         self.z_dim = z_dim
         self.max_epochs = max_epochs
@@ -29,23 +31,33 @@ class SSLOnlineEvaluator(Callback):
         self.cache_embeddings = cache_embeddings
         self.train_cache = []
         self.val_cache = []
+        self.limit_train_batches = limit_train_batches
+        self.limit_val_batches = limit_val_batches
 
         self.criterion = nn.L1Loss()
         #self.metric = lambda output, target: average_precision_score(target, output, average='micro') * 100.0
         self.metric = lambda output, target: self.criterion(target, output)
 
     def _cache_fn(self, pl_module):
-        def _cache_dataloader(dataloader, desc: str) -> list:
+        def _cache_dataloader(dataloader, limit_batches, desc: str) -> list:
             f = pl_module.encoder_q
             cache = []
-            for x, _ in tqdm(dataloader, desc=desc):
+            iter_dl = iter(dataloader)
+            for i, (x, _) in enumerate(tqdm(dataloader, desc=desc)):
+                x = next(iter_dl)
                 x = x.to(pl_module.device)
                 with torch.no_grad():
                     z = f(x).detach()
                 cache.append(z)
+                if limit_batches is not None and i + 1 == limit_batches:
+                    break
             return cache
-        self.train_cache = _cache_dataloader(self.train_dataloader, desc=f'Caching train embeddings...')
-        self.val_cache = _cache_dataloader(self.val_dataloader, desc=f'Caching val embeddings...')
+        self.train_cache = _cache_dataloader(self.train_dataloader,
+                                             limit_batches=self.limit_train_batches,
+                                             desc=f'Caching train embeddings...')
+        self.val_cache = _cache_dataloader(self.val_dataloader,
+                                           limit_batches=self.limit_val_batches,
+                                           desc=f'Caching val embeddings...')
 
     def on_pretrain_routine_start(self, trainer, pl_module):
 
@@ -69,6 +81,8 @@ class SSLOnlineEvaluator(Callback):
 
             if self.cache_embeddings:
                 self._cache_fn(pl_module)  # cache train and val embeddings
+                print(len(self.train_cache))
+                print(len(self.val_cache))
 
             self.linear_probe.train()
             loss = 0
