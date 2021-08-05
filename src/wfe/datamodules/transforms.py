@@ -363,7 +363,9 @@ class ItemSecoPrepared:
         k0 = self.normalize(k0)
         k1 = self.normalize(k1)
         k2 = self.normalize(k2)
-        return q, [k0, k1, k2]
+        item = {'q':q,
+                'k':[k0, k1, k2]}
+        #return q, [k0, k1, k2]
 
 
 def augment(t, cj, gs, rf):
@@ -483,24 +485,49 @@ class TimeSeriesQueryAndKey:
         self.months = months
 
     def __call__(self, item):
-        chip = item['chip']
+        m = self.months
+        chip = item['chip']  # (B, C, T, H, W)
+        q = chip[:, 0:m]
+        k = chip[:, m:m*2]
 
-        q = chip[0:self.months].permute(1, 0, 2, 3)
+        item['q'] = q
+        item['k'] = [k,]
 
-        k = chip[self.months:self.months*2].permute(1, 0, 2, 3)
+        return item
+        #return torch.stack((q, k), dim=0)
 
-        return torch.stack((q, k), dim=0)
 
-
-class SupervisedTraining:
+class SliceMonths:
     def __init__(self, months: int) -> None:
         self.months = months
 
     def __call__(self, item: dict) -> tuple:
-        item['chip'] = item['chip'].permute(1, 0, 2, 3)  # (B, C, T, H, W) for the 3D-UNet
-        item['chip'] = item['chip'][:, :self.months]
-        item['label'] = item['label'].unsqueeze(0)
-        return item['chip'], item['label']
+        item['chip'] = item['chip'][:, :self.months]  # assumes (C, T, H, W)
+        return item
+
+
+class Permute:
+    def __init__(self, keys: List[str], dims: List[int]) -> None:
+        self.dims = dims
+        self.keys = keys
+
+    def __call__(self, item: dict) -> tuple:
+        for key in self.keys:
+            item[key] = item[key].permute(*self.dims)  # (B, C, T, H, W) for the 3D-UNet
+        return item
+
+
+#DEPRECATED
+class SupervisedTraining:
+    #def __init__(self, months: int) -> None:
+        #self.months = months
+
+    def __call__(self, item: dict) -> dict:
+        #item['chip'] = item['chip'].permute(1, 0, 2, 3)  # (B, C, T, H, W) for the 3D-UNet
+        #item['chip'] = item['chip'][:, :self.months]
+        #item['label'] = item['label'].unsqueeze(0)
+        return item
+        #return item['chip'], item['label']
 
 
 def normalize_to_255(chip):
