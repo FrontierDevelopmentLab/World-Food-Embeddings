@@ -58,7 +58,7 @@ if __name__ == '__main__':
             wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
             wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
             wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
-            wfetransforms.ComputeDaskToNumpy(['chip', 'mask'], np.int16),
+            wfetransforms.ComputeDaskToNumpy(['label', 'chip', 'mask'], np.int16),
             wfetransforms.ItemDropKey(['chip_start', 'patch_id']),
             # wfetransforms.SaveCompressed(['chip'], 'cache_jupyter')
         ],
@@ -67,9 +67,11 @@ if __name__ == '__main__':
     # Define some transforms
     transform = Compose(
         [
-            wfetransforms.ItemToTensor(['chip'], dtype=torch.float32),
+            wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),  # does to touch the chip
+            wfetransforms.LabelsPctCrop(),  # does to touch the chip
+            wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
             wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
-            wfetransforms.TimeSeriesQueryAndKey(months=12),
+            wfetransforms.SupervisedTraining(months=12),
         ],
     )
 
@@ -77,6 +79,9 @@ if __name__ == '__main__':
     sdm = SentinelDataModule(
         zarr_root_dirs=[
             'gs://wfe-main-eu-west4/data/south_england/s2_data/04_L1_South_England__2019-01-01__2021-05-30',
+        ],
+        zarr_labels_root_dirs=[
+            'gcs://wfe-main-eu-west4/data/south_england/labels/labels_se_digimap_2019_v2',
         ],
         csv_file='south_england_embs.csv.gz',  # csv generate to store path|chip_slices
         zarr_patch_size=1000,  # original zarr dataset patch size
@@ -93,40 +98,53 @@ if __name__ == '__main__':
     sdm.prepare_data()  # Create CSV. Runs only once.
     sdm.setup()  # Prepare datasets. Runs once per GPU.
 
-    transform_SSL_evaluator = Compose([
-        wfetransforms.ItemBands([3, 2, 1]),
-        wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
-        wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
-        wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
-        wfetransforms.ComputeDaskToNumpy(['label', 'chip', 'mask'], np.int16),
-        wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),
-        wfetransforms.LabelsPctCrop(),
-        wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
-        wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
-        wfetransforms.SupervisedTraining(months=12),
-    ])
+#     # Define preprocess (to get numpy array)
+#     preprocess_SSL_evaluator = Compose(
+#         [
+#             wfetransforms.ItemBands([3, 2, 1]),
+#             wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
+#             wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
+#             wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
+#             wfetransforms.ComputeDaskToNumpy(['label', 'chip', 'mask'], np.int16),
+#             wfetransforms.ItemDropKey(['chip_start', 'patch_id']),
+#             # wfetransforms.SaveCompressed(['chip'], 'cache_jupyter')
+#         ],
+#     )
 
-    # DataModule for the SSL evaluator
-    ssdm_SSL_evaluator = SentinelSupervisedDataModule(
-        zarr_root_dirs=[
-            'gs://wfe-main-eu-west4/data/south_england/s2_data/04_L1_South_England__2019-01-01__2021-05-30',
-        ],
-        zarr_labels_root_dirs=[
-            'gcs://wfe-main-eu-west4/data/south_england/labels/labels_se_digimap_2019_v2',
-        ],
-        csv_file='south_england.csv.gz',
-        zarr_patch_size=1000,
-        chip_size=args.chip_size,
-        overwrite_csv=True,
-        rechunk=False,
-        transforms=transform_SSL_evaluator,
-        split=(1, 1, 99),  # train, val, test split
-        batch_size=args.batch_size,
-        num_workers=args.batch_size,
-        cache_path=args.cache_path,
-    )
-    ssdm_SSL_evaluator.prepare_data()
-    ssdm_SSL_evaluator.setup()
+#     transform_SSL_evaluator = Compose(
+#         [
+#             wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),
+#             wfetransforms.LabelsPctCrop(),
+#             wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
+#             wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
+#             wfetransforms.SupervisedTraining(months=12),
+#         ],
+#     )
+
+#     # DataModule for the SSL evaluator
+#     ssdm_SSL_evaluator = SentinelSupervisedDataModule(
+#         zarr_root_dirs=[
+#             'gs://wfe-main-eu-west4/data/south_england/s2_data/04_L1_South_England__2019-01-01__2021-05-30',
+#         ],
+#         zarr_labels_root_dirs=[
+#             'gcs://wfe-main-eu-west4/data/south_england/labels/labels_se_digimap_2019_v2',
+#         ],
+#         #csv_file='south_england.csv.gz',
+#         csv_file='south_england_embs.csv.gz',  # ensures the same split as the unsupervised datamodule
+#         overwrite_csv=False,  # IMPORTANT: do not overwrite the resused csv
+#         zarr_patch_size=1000,
+#         chip_size=args.chip_size,
+#         rechunk=False,
+#         preprocess=preprocess_SSL_evaluator,
+#         transforms=transform_SSL_evaluator,
+#         #split=(1, 1, 98),  # train, val, test split
+#         split=(90, 5, 5),  # train, val, test split
+#         batch_size=args.batch_size,
+#         num_workers=args.batch_size,
+#         cache_path=args.cache_path,
+#     )
+#     ssdm_SSL_evaluator.prepare_data()
+#     ssdm_SSL_evaluator.setup()
 
     # Model ##################################################
 
@@ -153,11 +171,14 @@ if __name__ == '__main__':
     checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_unsupervised_3DUnet', filename='{epoch}')
 
     online_evaluator = SSLOnlineEvaluator(
-        datamodule=ssdm_SSL_evaluator,
+        #datamodule=ssdm_SSL_evaluator,
+        datamodule=sdm,
         z_dim=model.mlp_dim,
         max_epochs=args.online_max_epochs,
         check_val_every_n_epoch=args.online_val_every_n_epoch,
         only_device='cuda:0',
+        limit_train_batches=1000//args.batch_size,
+        limit_val_batche=1000//args.batch_size,
     )
 
     trainer = pl.Trainer.from_argparse_args(
