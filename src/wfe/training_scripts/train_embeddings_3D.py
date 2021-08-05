@@ -178,7 +178,7 @@ if __name__ == '__main__':
         check_val_every_n_epoch=args.online_val_every_n_epoch,
         only_device='cuda:0',
         limit_train_batches=1000//args.batch_size,
-        limit_val_batche=1000//args.batch_size,
+        limit_val_batches=1000//args.batch_size,
     )
 
     trainer = pl.Trainer.from_argparse_args(
