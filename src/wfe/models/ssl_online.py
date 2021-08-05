@@ -14,6 +14,8 @@ class SSLOnlineEvaluator(Callback):
         self,
         datamodule,
         z_dim,
+        batch_size: int = 1,
+        num_workers: int = 0,
         max_epochs: int = 10,
         check_val_every_n_epoch: int = 1,
         only_device: str = None,
@@ -25,8 +27,8 @@ class SSLOnlineEvaluator(Callback):
         self.max_epochs = max_epochs
         self.check_val_every_n_epoch = check_val_every_n_epoch
         self.datamodule = datamodule
-        self.train_dataloader = self.datamodule.train_dataloader()
-        self.val_dataloader = self.datamodule.val_dataloader()
+        self.train_dataloader = self.datamodule.train_dataloader(batch_size=batch_size, num_workers=num_workers)
+        self.val_dataloader = self.datamodule.val_dataloader(batch_size=batch_size, num_workers=num_workers)
         self.only_device = only_device  # only this device will run the inner-loop
         self.cache_embeddings = cache_embeddings
         self.train_cache = []
@@ -78,7 +80,6 @@ class SSLOnlineEvaluator(Callback):
 
             f = pl_module.encoder_q
 
-            breakpoint()
             if self.cache_embeddings:
                 self._cache_fn(pl_module)  # cache train and val embeddings
                 print(len(self.train_cache))
