@@ -100,7 +100,6 @@ if __name__ == '__main__':
     )
     sdm.prepare_data()  # Create CSV. Runs only once.
     sdm.setup()  # Prepare datasets. Runs once per GPU.
-    #breakpoint()
 
     # Model ##################################################
 
@@ -129,11 +128,13 @@ if __name__ == '__main__':
     online_evaluator = SSLOnlineEvaluator(
         datamodule=sdm,
         z_dim=model.mlp_dim,
+        batch_size=16,
+        num_workers=16,
         max_epochs=args.online_max_epochs,
         check_val_every_n_epoch=args.online_val_every_n_epoch,
         only_device='cuda:0',
-        limit_train_batches=500//args.batch_size,
-        limit_val_batches=500//args.batch_size,
+        limit_train_batches=100//args.batch_size,
+        limit_val_batches=100//args.batch_size,
     )
 
     trainer = pl.Trainer.from_argparse_args(
