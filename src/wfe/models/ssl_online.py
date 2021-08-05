@@ -42,9 +42,8 @@ class SSLOnlineEvaluator(Callback):
         def _cache_dataloader(dataloader, limit_batches, desc: str) -> list:
             f = pl_module.encoder_q
             cache = []
-            iter_dl = iter(dataloader)
-            for i, (x, _) in enumerate(tqdm(dataloader, desc=desc)):
-                x = next(iter_dl)
+            for i, batch in enumerate(tqdm(dataloader, desc=desc, total=limit_batches)):
+                x = batch['chip']
                 x = x.to(pl_module.device)
                 with torch.no_grad():
                     z = f(x).detach()
@@ -52,10 +51,10 @@ class SSLOnlineEvaluator(Callback):
                 if limit_batches is not None and i + 1 == limit_batches:
                     break
             return cache
-        self.train_cache = _cache_dataloader(self.train_dataloader,
+        self.train_cache = _cache_dataloader(dataloader=self.train_dataloader,
                                              limit_batches=self.limit_train_batches,
                                              desc=f'Caching train embeddings...')
-        self.val_cache = _cache_dataloader(self.val_dataloader,
+        self.val_cache = _cache_dataloader(dataloader=self.val_dataloader,
                                            limit_batches=self.limit_val_batches,
                                            desc=f'Caching val embeddings...')
 
@@ -79,6 +78,7 @@ class SSLOnlineEvaluator(Callback):
 
             f = pl_module.encoder_q
 
+            breakpoint()
             if self.cache_embeddings:
                 self._cache_fn(pl_module)  # cache train and val embeddings
                 print(len(self.train_cache))
@@ -88,14 +88,15 @@ class SSLOnlineEvaluator(Callback):
             loss = 0
 
             for _ in trange(self.max_epochs, unit=" epochs"):
-                for i, (x, y) in enumerate(tqdm(self.train_dataloader, desc=f'{loss:.3f}')):
 
-                    y = y.to(pl_module.device)
+                for i, batch in enumerate(tqdm(self.train_dataloader, desc=f'{loss:.3f}', total=self.limit_train_batches)):
+
+                    y = batch['label'].to(pl_module.device)[:, None]
 
                     if self.cache_embeddings:
                         z = self.train_cache[i]
                     else:
-                        x = x.to(pl_module.device)
+                        x = batch['chip'].to(pl_module.device)
                         with torch.no_grad():
                             z = f(x)
                         z = z.detach()
@@ -107,14 +108,19 @@ class SSLOnlineEvaluator(Callback):
                     self.optimizer.step()
                     self.optimizer.zero_grad()
 
+                    if self.limit_train_batches is not None and i + 1 == self.limit_train_batches:
+                        break
+
             self.linear_probe.eval()
             metrics_per_batch = []
-            for i, (x, y) in enumerate(self.val_dataloader):
 
+            for i, batch in enumerate(tqdm(self.val_dataloader, total=self.limit_val_batches)):
+
+                y = batch['label'][:, None]
                 if self.cache_embeddings:
                     z = self.val_cache[i]
                 else:
-                    x = x.to(pl_module.device)
+                    x = batch['chip'].to(pl_module.device)
                     with torch.no_grad():
                         z = f(x)
                     z = z.detach()
@@ -123,6 +129,9 @@ class SSLOnlineEvaluator(Callback):
                 #preds = torch.sigmoid(logits).detach().cpu()
                 batch_metric = self.metric(preds, y)
                 metrics_per_batch.append(batch_metric)
+
+                if self.limit_val_batches is not None and i + 1 == self.limit_val_batches:
+                    break
 
             total_metric = torch.mean(torch.tensor(metrics_per_batch))
 
