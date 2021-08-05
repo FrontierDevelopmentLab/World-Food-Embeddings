@@ -71,7 +71,10 @@ if __name__ == '__main__':
             wfetransforms.LabelsPctCrop(),  # does to touch the chip
             wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
             wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
-            wfetransforms.SupervisedTraining(months=12),
+            wfetransforms.SliceMonths(months=24),  # we need two years, then will be split into q and k
+            wfetransforms.Permute(keys=['chip'], dims=[1, 0, 2, 3]),  # (B, C, T, H, W)
+            wfetransforms.TimeSeriesQueryAndKey(months=12),
+            wfetransforms.ItemDropKey(['timestamps',])
         ],
     )
 
@@ -83,7 +86,7 @@ if __name__ == '__main__':
         zarr_labels_root_dirs=[
             'gcs://wfe-main-eu-west4/data/south_england/labels/labels_se_digimap_2019_v2',
         ],
-        csv_file='south_england_embs.csv.gz',  # csv generate to store path|chip_slices
+        csv_file='south_england.csv.gz',  # csv generate to store path|chip_slices
         zarr_patch_size=1000,  # original zarr dataset patch size
         chip_size=args.chip_size,  # chip size to extract
         overwrite_csv=True,  # If we want to overwrite the csv
@@ -97,6 +100,7 @@ if __name__ == '__main__':
     )
     sdm.prepare_data()  # Create CSV. Runs only once.
     sdm.setup()  # Prepare datasets. Runs once per GPU.
+    #breakpoint()
 
 #     # Define preprocess (to get numpy array)
 #     preprocess_SSL_evaluator = Compose(

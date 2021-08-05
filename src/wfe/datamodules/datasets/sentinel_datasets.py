@@ -166,6 +166,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
                 chip_start[0]: chip_start[0] + self._chip_size,
                 chip_start[1]: chip_start[1] + self._chip_size,
             ]
+            item['label'] = item['label'][np.newaxis]  # new dim 0 is singular
 
         chip = self.load_array(df_row['chip_path'])
         item['chip'] = chip[

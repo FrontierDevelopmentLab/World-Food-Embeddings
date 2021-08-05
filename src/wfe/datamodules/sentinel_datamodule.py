@@ -181,6 +181,7 @@ class SentinelDataModule(LightningDataModule):
         super().__init__()
         self.zarr_root_dirs = zarr_root_dirs
         self.zarr_patch_size = zarr_patch_size
+        self.zarr_labels_root_dirs = zarr_labels_root_dirs
         self.chip_size = chip_size
         self.rechunk = rechunk
         self.token = token
@@ -205,6 +206,7 @@ class SentinelDataModule(LightningDataModule):
             logger.info('Creating CSV chip slices...')
             csv_builder = CSVDatasetBuilder(
                 zarr_root_dirs=self.zarr_root_dirs,
+                zarr_labels_root_dirs=self.zarr_labels_root_dirs,
                 zarr_patch_size=self.zarr_patch_size,
                 chip_size=self.chip_size,
                 split=self.split,

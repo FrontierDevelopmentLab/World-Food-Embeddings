@@ -186,8 +186,11 @@ class MocoV2(LightningModule):
         return logits, targets
 
     def training_step(self, batch, batch_idx):
-        img_q = batch[:, 0].clone()
-        img_k = batch[:, 1:].clone().squeeze(dim=1)  # squeeze number-of-timeseries dimension
+        if isinstance(batch, dict):
+            img_q = batch['q']
+            img_k = batch['k'][0]  # first item in the list of k's
+        #img_q = batch[:, 0].clone()
+        #img_k = batch[:, 1:].clone().squeeze(dim=1)  # squeeze number-of-timeseries dimension
         if self.hparams.emb_spaces == 1 and isinstance(img_k, torch.Tensor):
             img_k = [img_k]
 
@@ -216,8 +219,11 @@ class MocoV2(LightningModule):
         return loss
 
     def validation_step(self, batch, batch_idx):
-        img_q = batch[:, 0].clone()
-        img_k = batch[:, 1:].clone().squeeze(dim=1)  # squeeze number-of-timeseries dimension
+        if isinstance(batch, dict):
+            img_q = batch['q']
+            img_k = batch['k'][0]  # first item in the list of k's
+        #img_q = batch[:, 0].clone()
+        #img_k = batch[:, 1:].clone().squeeze(dim=1)  # squeeze number-of-timeseries dimension
         if self.hparams.emb_spaces == 1 and isinstance(img_k, torch.Tensor):
             img_k = [img_k]
 
