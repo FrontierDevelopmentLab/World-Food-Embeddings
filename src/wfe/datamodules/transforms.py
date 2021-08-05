@@ -15,26 +15,7 @@ from skimage.transform import resize
 from torchvision import transforms
 from torchvision.transforms import Normalize
 
-
-class ComputeDaskToNumpy:
-    """Compute dask arrays to numpy"""
-
-    def __init__(self, keys: List[str], dtype: Any):
-        """Init class
-
-
-        Args:
-            keys (List[str]): The keys to compute to numpy
-            dtype (np.dtype): the target numpy dtype
-        """
-        self._dtype = dtype
-        self._keys = keys
-
-    def __call__(self, item: dict):
-        for key in self._keys:
-            item[key] = item[key].compute().astype(self._dtype)
-
-        return item
+from skimage.filters import gaussian
 
 
 class ItemRandomChip:
@@ -111,29 +92,6 @@ class SouthEnglandLabelsCropNoCrop:
         return item
 
 
-class SouthEnglandLabelsDigimapCropNoCrop:
-    def __call__(self, item: dict) -> dict:
-        item['label'] = ((item['label'] == 4) | (item['label'] == 3)) * 1  # as int [0,1]
-        return item
-
-
-class ItemBands:
-    """Extract k bands."""
-
-    def __init__(self, bands):
-        self._bands = bands  # example [3,2,1]
-
-    def __call__(self, item: dict) -> dict:
-        chip = item['chip']
-        mask = item['mask']
-        perc = item['perc']
-        # Assuming patch is zarr
-        item['chip'] = chip[:, self._bands]
-        item['mask'] = mask[:, self._bands]
-        item['perc'] = perc[:, self._bands]
-        return item
-
-
 class ItemSelectTimeStep:
     """Extract a single timestemp"""
 
@@ -189,16 +147,6 @@ class ItemToTensor:
 
         return item
 
-
-class ItemDropKey:
-    """Drops a key from an item"""
-
-    def __init__(self, keylist):
-        self.keylist = keylist
-
-    def __call__(self, item: dict) -> dict:
-        return {k: v for k, v in item.items() if k not in self.keylist}
-
 class ItemNormalize:
     def __init__(self, mean, std):
         self.normalize = Normalize(mean=mean, std=std)
@@ -253,8 +201,8 @@ class ItemTopNRevisitsNoZeros:
             percentile_i_larger_zero
         ]
 
-        item['chip'] = item['chip'][pband_gt0_sorted_idx_topn_nozeros[: self._topn]]
-        item['mask'] = item['mask'][pband_gt0_sorted_idx_topn_nozeros[: self._topn]]
+        item['chip'] = item['chip'][pband_gt0_sorted_idx_topn_nozeros][: self._topn]
+        item['mask'] = item['mask'][pband_gt0_sorted_idx_topn_nozeros][: self._topn]
         item['timestamps'] = item['timestamps'][
             pband_gt0_sorted_idx_topn_nozeros[: self._topn]
         ]
@@ -390,6 +338,9 @@ class ItemSecoPrepared_norm:
         ],
     )
 
+    def __init__(self, do_imagenet_normalization=True):
+        self.do_imagenet_normalization = do_imagenet_normalization
+
     def __call__(self, item):
         chip = item['chip']
         # Assuming patch is zarr
@@ -406,10 +357,11 @@ class ItemSecoPrepared_norm:
         k1 = t2_im
         k2 = self.augment(t0_im)
 
-        q = self.preprocess(q)
-        k0 = self.preprocess(k0)
-        k1 = self.preprocess(k1)
-        k2 = self.preprocess(k2)
+        if self.do_imagenet_normalization:
+            q = self.preprocess(q)
+            k0 = self.preprocess(k0)
+            k1 = self.preprocess(k1)
+            k2 = self.preprocess(k2)
 
         return q, [k0, k1, k2]
 
@@ -437,8 +389,8 @@ def normalize_to_255(chip):
     img = np.clip(img * 255.0, 0, 255).astype(np.uint8)
     if len(img.shape)==3:
         img = img.transpose(1, 2, 0)
-    img_pil = Image.fromarray(img)
-    return img_pil
+    img = Image.fromarray(img)
+    return img
 
 
 def obtain_time_stamps_in_month(timestamps, i):
@@ -453,3 +405,192 @@ def obtain_time_stamps_in_month(timestamps, i):
     month_i_index = month_i_index_s * month_i_index_e
     month_i_timestamps = month_i_index
     return month_i_timestamps
+
+
+# -------------------------------------------------
+# transformations used for SECO and downstream tasks
+# image transformations act independently on each band
+# for images with any number of bands (channels)
+# -------------------------------------------------
+
+class ComputeDaskToNumpy:
+    """Compute dask arrays to numpy"""
+
+    def __init__(self, keys: List[str], dtype: Any):
+        """Init class
+
+
+        Args:
+            keys (List[str]): The keys to compute to numpy
+            dtype (np.dtype): the target numpy dtype
+        """
+        self._dtype = dtype
+        self._keys = keys
+
+    def __call__(self, item: dict):
+        for key in self._keys:
+            item[key] = item[key].compute().astype(self._dtype)
+
+        return item
+
+
+class SouthEnglandLabelsDigimapCropNoCrop:
+    def __call__(self, item: dict) -> dict:
+        item['label'] = ((item['label'] == 4) | (item['label'] == 3)) * 1  # as int [0,1]
+        return item
+
+
+class ItemBands:
+    """Extract k bands."""
+
+    def __init__(self, bands):
+        self._bands = bands  # example [3,2,1]
+
+    def __call__(self, item: dict) -> dict:
+        chip = item['chip']
+        mask = item['mask']
+        perc = item['perc']
+        # Assuming patch is zarr
+        item['chip'] = chip[:, self._bands]
+        item['mask'] = mask[:, self._bands]
+        item['perc'] = perc[:, self._bands]
+        return item
+
+
+class ItemDropKey:
+    """Drops a key from an item"""
+
+    def __init__(self, keylist):
+        self.keylist = keylist
+
+    def __call__(self, item: dict) -> dict:
+        return {k: v for k, v in item.items() if k not in self.keylist}
+
+class ItemTopNRevisitsWith20pctZerosAtMost:
+    """Extract top N less saturated revisits with at most 20% in all bands"""
+
+    def __init__(self, topn):
+        self._topn = topn
+
+    def __call__(self, item: dict) -> dict:
+        perc = item['perc']
+
+        # timesteps with at least 80% pixels non zero in all bands
+        # 4th position corresponds to the 20% percentile. 
+        # if 4th position is zero ==> at least 20% of pixels are zero
+        # min(axis=1) ==> the minimum observed 20% across all bands
+        # only consider timesteps where ALL bands have at most 20% zeros
+        valid_timestepsidxs = np.argwhere(perc[:,:,4].min(axis=1)!=0)[:,0]
+
+        # valid timesteps with least luminosity (as mean of the percentile profile)
+        sorted_valid_timestepsidxs = valid_timestepsidxs[np.mean(perc[valid_timestepsidxs], axis=(1, 2)).argsort()]
+
+        topN_timestepsidxs = sorted_valid_timestepsidxs[:self._topn]
+
+        item['chip'] = item['chip'][topN_timestepsidxs]
+        item['mask'] = item['mask'][topN_timestepsidxs]
+        item['timestamps'] = item['timestamps'][topN_timestepsidxs]
+        item['perc'] = item['perc'][topN_timestepsidxs]
+        return item
+
+
+class ItemSecoPrepare_allbands:
+    def __call__(self, item):
+        # assuming chip contains 3 time steps already selected
+        chip = item['chip']
+
+        t0 = allbands_sentinel2_normalize_to_0_1(chip[0])
+        t1 = allbands_sentinel2_normalize_to_0_1(chip[1])
+        t2 = allbands_sentinel2_normalize_to_0_1(chip[2])
+
+        q = t0
+        k0 = allbands_augment(t1)
+        k1 = t2
+        k2 = allbands_augment(t0)
+
+        return q.copy(), [k0.copy(), k1.copy(), k2.copy()]
+
+class Item_Allbands_Normalize:
+
+    def __call__(self, item):
+
+        chip = item['chip']
+        if len(chip.shape)>3:
+            chip = chip[0]
+        item['chip'] = allbands_sentinel2_normalize_to_0_1(chip)
+
+        return item
+
+
+
+def allbands_augment(k, prob_colorjitter=0.8, prob_grayscale=0.2, prob_gaussianblur=0.5, verbose=False):
+
+    k = allbands_random_colorjitter(k, prob_colorjitter, verbose)
+    # dont do grayscaling, as it renders all bands with the same value
+    # k = allbands_random_grayscale(k, prob_grayscale, verbose)
+    k = allbands_random_gaussian_blur(k, prob_gaussianblur, verbose)
+    k = allbands_random_flip(k, prob=1, verbose=verbose)
+
+    return k
+
+
+def allbands_random_grayscale(img, prob, verbose=False):
+    # input and output are np arrays
+    if np.random.random()<prob:
+        if verbose: print("grayscale")
+        img = np.repeat(img.mean(axis=0)[None,:,:], repeats=img.shape[0], axis=0).astype(img.dtype)
+        
+    return img
+
+def allbands_sentinel2_normalize_to_0_1(img):
+    # assumes: - a 3d structure with channels (bands) in the first dimension
+    #          - intensities are in the range of sentinel2 instruments, in (0,10000)
+    # rescale_intentity on each band independently
+    # input and output are np arrays
+    img = img.astype(np.float32)
+    for i in range(img.shape[0]):
+        img[i] = rescale_intensity(img[i]/10000)
+        
+    return img
+
+def allbands_random_flip(img, prob, verbose=False):
+    # assumes a 3d structure with channels (bands) in the first dimension
+    # input and output are np arrays
+    if np.random.random()<prob:
+        if verbose: print("random flip")
+        
+        # choose to flip hor or vert
+        if np.random.random()<.5:
+            img = img[:,::-1,:]
+        else:
+            img = img[:,:,::-1]
+            
+    return img
+
+def allbands_random_colorjitter(img, prob, verbose=False):
+    # assumes: - a 3d structure with channels (bands) in the first dimension
+    #          - image has been normalized to 0,1
+    # performs: - color jitter independantly on each band
+    # returns: - an image normalized to 0,1
+    # input and output are np arrays
+    if np.random.random()<prob:
+        if verbose: print("color jitter")
+        img = (img*255).astype(np.uint8)
+        for i in range(img.shape[0]):
+            pimg = Image.fromarray(img[i])
+            img[i] = np.array(transforms.ColorJitter(0.4, 0.4, 0.4, 0.1)(pimg))
+        img = img.astype(np.float32)/255
+
+    return img
+
+def allbands_random_gaussian_blur(img, prob, verbose=False):
+    # assumes a 3d structure with channels (bands) in the first dimension
+    # gaussian blur on each band independantly
+    # input and output are np arrays
+    if np.random.random()<prob:
+        if verbose: print("gaussian blur")
+        kg = img.copy()
+        for i in range(len(kg)):
+            kg[i] = gaussian(img[i], sigma=2)
+        img = kg
+    return img

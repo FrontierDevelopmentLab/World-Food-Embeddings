@@ -27,6 +27,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
         batch_size: int = 32,
         num_workers: int = 16,
         token: Optional[str] = None,
+        max_size: Optional[int] = None
     ):
         """Init the SentinelSupervisedDataModule
 
@@ -44,6 +45,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
             batch_size (int, optional): batch size. Defaults to 32.
             num_workers (int, optional): num workers for dataset
             token (Optional[str], optional): GCP auth .json token file. Defaults to None.
+            max_size (Optional[int], optional): Max size of train and val data (will be sampled)
         """
         super().__init__()
         self.zarr_root_dirs = zarr_root_dirs
@@ -58,6 +60,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
         self.csv_file = csv_file
         self.overwrite_csv = overwrite_csv
         self.num_workers = num_workers
+        self.max_size = max_size
 
     def prepare_data(self):
         # this is called only in one GPU
@@ -87,6 +90,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
             split='train',
             transform=self.transforms,
             token=self.token,
+            max_size = self.max_size
         )
 
         self.val_dataset = SentinelTimeSeriesCSVDataset(
@@ -95,6 +99,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
             split='val',
             transform=self.transforms,
             token=self.token,
+            max_size = self.max_size
         )
 
     def train_dataloader(self):

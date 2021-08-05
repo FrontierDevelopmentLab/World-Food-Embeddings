@@ -3,6 +3,8 @@ import warnings
 import numpy as np
 from argparse import ArgumentParser
 
+import torchvision
+
 from pl_bolts.models.self_supervised.moco.callbacks import MocoLRScheduler
 from pytorch_lightning import Trainer
 from pytorch_lightning.callbacks import ModelCheckpoint
@@ -14,6 +16,7 @@ from wfe.datamodules import sentinel_datamodule
 from wfe.models.modules.moco2_module import MocoV2
 #from wfe.seco.models.moco2_module import MocoV2
 import wfe.datamodules.transforms as wfetransforms 
+from wfe.models.modules import seco_encoders
 
 from torchvision.transforms import Compose
 warnings.simplefilter('ignore', UserWarning)
@@ -34,7 +37,10 @@ if __name__ == '__main__':
     )
     parser.add_argument('--gpus', type=int, default=1)
     parser.add_argument('--data_dir', type=str)
+    parser.add_argument('--base_encoder', type=str, default='resnet18')
     parser.add_argument('--data_mode', type=str, choices=['moco', 'moco_tp', 'seco', 'tsem', 's2ts'], default='seco')
+    parser.add_argument('--sentinel_bands', type=str, choices=['rgb', 'all'], default='rgb')
+    parser.add_argument('--chip_size', type=int, default=224)
     parser.add_argument('--max_epochs', type=int, default=200)
     parser.add_argument('--schedule', type=int, nargs='*', default=[120, 160])
     parser.add_argument('--online_data_dir', type=str)
@@ -43,14 +49,29 @@ if __name__ == '__main__':
     parser.add_argument('--debug', action='store_true')
     args = parser.parse_args()
 
+    if args.sentinel_bands == 'rgb':
+        bands = [3,2,1] # rgb channels in order
+    else:
+        bands = [3,2,1,0,4,5,6,7,9,10,11] # put rgb first
+
+    if args.base_encoder in dir(torchvision.models):
+        assert args.chip_size == 224, "must use chip_size=224 for resnet or torchvision models"
+        assert args.sentinel_bands == 'rgb', "can only use 'sentinel_bands=rgb' if using torchvision models"
+        base_encoder_fn = getattr(torchvision.models, args.base_encoder)
+    elif args.base_encoder == 'seco_encoder_01':
+        base_encoder_fn = lambda num_classes: seco_encoders.Seco_Encoder_01(n_channels=len(bands), 
+                                                                            chip_size=args.chip_size,
+                                                                            num_classes=num_classes)
+
+    print ("args emb_dim", args.emb_dim)
+
     transform=Compose([
-            wfetransforms.ItemBands([3, 2, 1]),
-            wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
-            wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
-            wfetransforms.ItemTopNRevisitsNoZeros(3, channels=[0, 1, 2]),
+            wfetransforms.ItemBands(bands),
+            wfetransforms.ComputeDaskToNumpy(['perc'], np.int32),
+            wfetransforms.ItemTopNRevisitsWith20pctZerosAtMost(topn=3),
             wfetransforms.ItemDropKey(['timestamps', 'patch_id', 'chip_start', 'mask', 'perc']),
             wfetransforms.ComputeDaskToNumpy(['chip'], np.int16),
-            wfetransforms.ItemSecoPrepared_norm() 
+            wfetransforms.ItemSecoPrepare_allbands() 
         ])
 
     # recommended call
@@ -58,42 +79,40 @@ if __name__ == '__main__':
     #          --base_encoder resnet18 --num_negatives=32 --replace_sampler_ddp True --batch_size=16 --num_workers=120
 
     dm = sentinel_datamodule.SentinelDataModule (
-                zarr_root_dirs = ['/raid/wfe/data/03_L1_South_England__2021-01-01__2021-05-30_nofilters'],
-                csv_file="south_england.csv.gz",
+                zarr_root_dirs = [args.data_dir],
+                csv_file="data.csv.gz",
                 zarr_patch_size=1000,
-                chip_size=224,
+                chip_size=args.chip_size,
                 overwrite_csv=True,
                 rechunk=False,
                 transforms=transform,
-                split=(100,0,0), #70%, 30%, 10% splits
+                split=(80,19,1), #70%, 30%, 10% splits
                 batch_size= args.batch_size,
                 num_workers= args.num_workers
     )
 
-    model = MocoV2(**vars(args), emb_spaces=3)
-
-    #print ("XX", model.encoder_q)
-    #alkdsjkl
-    if args.debug:
-        checkpoint_callback = None
-    else:
-        checkpoint_callback = ModelCheckpoint(dirpath='./seco_checkpoints', filename='{epoch}')
-
-    scheduler = MocoLRScheduler(initial_lr=args.learning_rate, schedule=args.schedule, max_epochs=args.max_epochs)
-
-    print('XX checkpoint dirpath', checkpoint_callback.dirpath)
-
-    model.use_ddp=False
-    model.use_ddp2=False
+    model = MocoV2(**vars(args), base_encoder_fn=base_encoder_fn)
 
     from datetime import datetime
     datestr = datetime.now().strftime("%Y-%m-%d_%H:%S")
 
-    wandb_logger = WandbLogger(name=f'seco_{datestr}', project='seco')
+    if args.debug:
+        checkpoint_callback = None
+    else:
+        checkpoint_callback = ModelCheckpoint(dirpath='./seco_checkpoints', filename=f'seco_{datestr}_encoder={args.base_encoder}_bands={args.sentinel_bands}_embdim={args.emb_dim}_chip_size={args.chip_size}__{{epoch}}')
+
+    scheduler = MocoLRScheduler(initial_lr=args.learning_rate, schedule=args.schedule, max_epochs=args.max_epochs)
+
+    print('checkpoint dirpath', checkpoint_callback.dirpath)
+
+    model.use_ddp=False
+    model.use_ddp2=False
+
+    wandb_logger = WandbLogger(name=f'seco_{datestr}_encoder={args.base_encoder}_bands={args.sentinel_bands}_embdim={args.emb_dim}_chip_size={args.chip_size}', project='seco', entity="wfe")
 
     trainer = Trainer.from_argparse_args(
         args,
-        gpus = [2,3],
+        gpus = [1,2,3,4], #,5,6,7],
         logger=wandb_logger,
         limit_train_batches=1.,
         callbacks=[

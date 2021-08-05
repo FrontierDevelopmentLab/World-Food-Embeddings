@@ -9,24 +9,24 @@ from pytorch_lightning import LightningModule
 from torch import nn
 from torch import optim
 
+from wfe.models.modules import seco_encoders
+
 
 class MocoV2(LightningModule):
 
-    def __init__(self, base_encoder, emb_dim, num_negatives, emb_spaces=1, *args, **kwargs):
+    def __init__(self, base_encoder_fn, emb_dim, num_negatives, 
+                       emb_spaces=1, input_shape=224, elapsed_times=None, *args, **kwargs):
         super().__init__()
         self.save_hyperparameters()
 
         # create the encoders
-        template_model = getattr(torchvision.models, base_encoder)
-        self.encoder_q = template_model(num_classes=self.hparams.emb_dim)
-        self.encoder_k = template_model(num_classes=self.hparams.emb_dim)
+        self.encoder_q = base_encoder_fn(num_classes=self.hparams.emb_dim)
+        self.encoder_k = base_encoder_fn(num_classes=self.hparams.emb_dim)
 
         # remove fc layer )
         # WFE FIX: dont to this to have the desired embedding size
         #self.encoder_q = nn.Sequential(*list(self.encoder_q.children())[:-1], nn.Flatten())
         #self.encoder_k = nn.Sequential(*list(self.encoder_k.children())[:-1], nn.Flatten())
-        #self.encoder_q = nn.Sequential(*list(self.encoder_q.children())[:-1], nn.Flatten(), nn.Linear(512, self.hparams.emb_dim))
-        #self.encoder_k = nn.Sequential(*list(self.encoder_k.children())[:-1], nn.Flatten(), nn.Linear(512, self.hparams.emb_dim))
 
         for param_q, param_k in zip(self.encoder_q.parameters(), self.encoder_k.parameters()):
             param_k.data.copy_(param_q.data)  # initialize
@@ -56,6 +56,9 @@ class MocoV2(LightningModule):
         self.queue = nn.functional.normalize(self.queue, dim=1)
 
         self.register_buffer('queue_ptr', torch.zeros(emb_spaces, 1, dtype=torch.long))
+
+        self.elapsed_times = elapsed_times
+        print ("XXX emb_spaces", self.hparams.emb_spaces)
 
     @torch.no_grad()
     def _momentum_update_key_encoder(self):
@@ -162,8 +165,8 @@ class MocoV2(LightningModule):
     def training_step(self, batch, batch_idx):
         return self.step(batch, batch_idx, log_prefix="train")
 
-    #def validation_step(self, batch, batch_idx):
-    #    return self.step(batch, batch_idx, log_prefix="val")
+    def validation_step(self, batch, batch_idx):
+        return self.step(batch, batch_idx, log_prefix="val")
 
     def step(self, batch, batch_idx, log_prefix):
         assert log_prefix in ['train', 'val']
@@ -203,7 +206,6 @@ class MocoV2(LightningModule):
     @staticmethod
     def add_model_specific_args(parent_parser):
         parser = ArgumentParser(parents=[parent_parser], add_help=False)
-        parser.add_argument('--base_encoder', type=str, default='resnet18')
         parser.add_argument('--emb_dim', type=int, default=128)
         parser.add_argument('--num_workers', type=int, default=32)
         parser.add_argument('--num_negatives', type=int, default=16384)
@@ -213,6 +215,7 @@ class MocoV2(LightningModule):
         parser.add_argument('--momentum', type=float, default=0.9)
         parser.add_argument('--weight_decay', type=float, default=1e-4)
         parser.add_argument('--batch_size', type=int, default=256)
+        parser.add_argument('--emb_spaces', type=int, default=3)
         return parser
 
 
