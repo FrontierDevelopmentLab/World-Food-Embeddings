@@ -96,7 +96,6 @@ if __name__ == '__main__':
             wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
             wfetransforms.ComputeDaskToNumpy(['label', 'chip', 'mask'], np.int16),
             wfetransforms.ItemDropKey(['chip_start', 'patch_id']),
-            # wfetransforms.SaveCompressed(['chip'], 'cache_jupyter')
         ],
     )
 
@@ -105,9 +104,8 @@ if __name__ == '__main__':
             wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),
             wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
             wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
-            wfetransforms.SliceMonths(months=24),  # we need two years, then will be split into q and k
             wfetransforms.Permute(keys=['chip'], dims=[1, 0, 2, 3]),  # (B, C, T, H, W)
-            wfetransforms.TimeSeriesQueryAndKey(months=12),
+            wfetransforms.SliceMonths(months=12),  # we need two years, then will be split into q and k
             wfetransforms.ItemDropKey(['timestamps']),
         ],
     )
