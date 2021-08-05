@@ -1,28 +1,24 @@
-""" 
-Full assembly of the parts to form the complete network 
+"""
+Full assembly of the parts to form the complete network
 from https://github.com/milesial/Pytorch-UNet
 """
+from torch import nn
 
-import torch.nn.functional as F
-import logging
-import torch
-import os
-from tqdm import tqdm
-from .unet_parts import *
-from torch import Tensor
-from .dice_loss import dice_coeff
-from torch.utils.tensorboard import SummaryWriter
-from torch import optim
-from pytorch_lightning import Trainer
+from .unet_parts import DoubleConv
+from .unet_parts import Down
+from .unet_parts import OutConv
+from .unet_parts import Up
+
 
 class UNet(nn.Module):
-    def __init__(self, 
-                 n_channels, n_classes, 
-                 ):
+    def __init__(
+        self,
+        n_channels, n_classes,
+    ):
 
         super().__init__()
 
-        assert n_classes>1, "must have 2 or more classes"
+        assert n_classes > 1, 'must have 2 or more classes'
 
         self.n_channels = n_channels
         self.n_classes = n_classes
@@ -32,7 +28,7 @@ class UNet(nn.Module):
         self.down1 = Down(64, 128)
         self.down2 = Down(128, 256)
         self.down3 = Down(256, 512)
-        factor = 2 
+        factor = 2
         self.down4 = Down(512, 1024 // factor)
         self.up1 = Up(1024, 512 // factor)
         self.up2 = Up(512, 256 // factor)
@@ -53,7 +49,3 @@ class UNet(nn.Module):
         logits = self.outc(x)
 
         return logits
-
-
-
-
