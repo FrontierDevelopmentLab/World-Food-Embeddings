@@ -1,31 +1,32 @@
-import wfe.datamodules.transforms as wfetransforms 
 from torchvision.transforms import Compose
 import numpy as np
 import torch
+import torchsummary
 from torch import Tensor, nn
 
-from wfe.models.unet import unet_model, unet_model_pl, unet_parts
-
-import torch
 from pytorch_lightning.callbacks import ModelCheckpoint
-
-from wfe.datamodules import sentinel_datamodule
+from pytorch_lightning.loggers import WandbLogger
 from pytorch_lightning import Trainer
 
-from importlib import reload
-import matplotlib.pyplot as plt
-from pytorch_lightning.loggers import WandbLogger
-
+import wfe.datamodules.transforms as wfetransforms 
+from wfe.datamodules import sentinel_datamodule
+from wfe.models.modules.moco2_module import MocoV2
 from wfe.models.modules import seco_encoders
+from wfe.models.unet import unet_model, unet_model_pl, unet_parts
+
+import matplotlib.pyplot as plt
 
 from argparse import ArgumentParser
 import warnings
 warnings.filterwarnings("ignore")
 
 if __name__ == '__main__':
+    parser = ArgumentParser()
+    parser = Trainer.add_argparse_args(parser)
 
     parser = ArgumentParser(
         conflict_handler='resolve',
+        parents=[parser],
         add_help=False,
     )
     parser.add_argument('--data_dir', type=str)
@@ -34,8 +35,13 @@ if __name__ == '__main__':
     parser.add_argument('--max_epochs', type=int, default=200)
     parser.add_argument('--num_workers', type=int, default=0)
     parser.add_argument('--batch_size', type=int, default=32)
+    parser.add_argument('--pretrained_seco', type=str, default='')
+    parser.add_argument('--pretrained_seco_embsize', type=int, default=1024)
+    parser.add_argument('--pretrained_seco_freeze', type=str, default=True, choices=['False', 'True'])
     args = parser.parse_args()    
+    
 
+    print ("XXX pretrained_seco_freeze", args.pretrained_seco_freeze)
     bands = [3,2,1,0,4,5,6,7,9,10,11] # put rgb first
 
     transform=Compose([
@@ -59,15 +65,36 @@ if __name__ == '__main__':
                 transforms=transform,
                 split=(80,19,1), #70%, 30%, 10% splits
                 batch_size= args.batch_size,
-                num_workers= args.num_workers
+                num_workers= args.num_workers,
     )
 
     dm.prepare_data()
     dm.setup()
 
 
-    unet = seco_encoders.UNet_With_SecoEncoder_01(chip_size=100, n_channels=11, n_classes=2, image_key='chip', mask_key='label')
+    unet = seco_encoders.UNet_With_SecoEncoder_01(chip_size=args.chip_size, n_channels=11, n_classes=2, image_key='chip', mask_key='label')
+
+    # load pretrained model if specified
+    if args.pretrained_seco!='':
+        print ("loading pretrained seco")
+        if args.pretrained_seco_freeze=='True':
+            print ("freezing pretrained seco parameters")
+
+        base_encoder_fn = lambda num_classes: seco_encoders.Seco_Encoder_01(n_channels=11, 
+                                                                            chip_size=args.chip_size,
+                                                                            num_classes=args.pretrained_seco_embsize)
+
+        encoder_q = MocoV2.load_from_checkpoint(args.pretrained_seco, base_encoder_fn=base_encoder_fn).encoder_q
+
+        for uparams, eparams in zip (unet.encoder.parameters(), encoder_q.parameters()):
+            if (uparams.shape==eparams.shape):
+                uparams.data.copy_(eparams.data)
+                if args.pretrained_seco_freeze == 'True':
+                        uparams.requires_grad = False            
+
+
     model = unet_model_pl.UNetLightning(backbone = unet)
+    # torchsummary.summary(model.cuda(), input_size=(11,100,100))
 
 
     from datetime import datetime
@@ -81,6 +108,7 @@ if __name__ == '__main__':
     model.use_ddp2=False
 
     wandb_logger = WandbLogger(name=f'unetseco_{datestr}_chip_size={args.chip_size}', project='seco', entity="wfe")
+    image_logger = unet_model_pl.LogImagePredictions(image_key='chip', mask_key='label')
 
     trainer = Trainer.from_argparse_args(
         args,
@@ -88,10 +116,10 @@ if __name__ == '__main__':
         logger=wandb_logger,
         limit_train_batches=1.,
         callbacks=[
-            checkpoint_callback
+            checkpoint_callback,
+            image_logger,
         ],
         max_epochs=args.max_epochs,
-        weights_summary='full',
-        accelerator = 'dp'
+        accelerator = 'ddp'
     )
     trainer.fit(model, datamodule=dm)

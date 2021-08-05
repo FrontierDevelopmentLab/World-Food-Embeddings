@@ -66,6 +66,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         split: str,
         transform: Optional[Callable] = None,
         token: Optional[str] = None,
+        max_size: Optional[int] = None
     ):
         """A dataset to read chips from a given CSV file
 
@@ -82,6 +83,9 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         self._chip_size = chip_size
         self._df = pd.read_csv(self._csv_file)
         self._df = self._df[self._df['split'] == split]
+
+        if max_size is not None:
+            self._df = self._df.sample(max_size)
 
         self._gcs = gcsfs.GCSFileSystem(token=token)
 

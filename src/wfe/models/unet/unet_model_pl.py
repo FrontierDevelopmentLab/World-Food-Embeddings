@@ -1,17 +1,21 @@
 import torch
-#import wandb
+import wandb
 
 from argparse import ArgumentParser
 from pytorch_lightning import LightningModule, Callback
+from pytorch_lightning.trainer import Trainer
+from pytorch_lightning.loggers import LoggerCollection
+from pytorch_lightning.loggers import WandbLogger
+
 from torch import nn, Tensor
 from torch.nn import functional as F
 from torch.utils.data import DataLoader
 from torch.optim.lr_scheduler import ReduceLROnPlateau
-from typing import Optional, Tuple
-from pytorch_lightning.trainer import Trainer
 from torch import optim
 from torchmetrics import MetricCollection, Accuracy
 
+from typing import Optional, Tuple
+import numpy as np
 
 class UNetLightning(LightningModule):
 
@@ -33,7 +37,7 @@ class UNetLightning(LightningModule):
         return {"optimizer": optimizer}#, "lr_scheduler": scheduler, "monitor": "val/loss"}
 
 
-    def step(self, batch: tuple, batch_idx: int) -> Tensor:
+    def step(self, batch: tuple, batch_idx: int, log_prefix: str) -> Tensor:
 
         imgs = batch[self.backbone.image_key]
         true_masks = batch[self.backbone.mask_key]
@@ -48,29 +52,26 @@ class UNetLightning(LightningModule):
         loss = self.backbone.loss(masks_pred, true_masks)
         
         masks_pred_as_label = masks_pred.argmax(axis=1)
-        #print (masks_pred.shape, masks_pred_as_label.shape, true_masks.shape)
 
         iou = torch.sum(masks_pred_as_label*true_masks)/torch.sum(((masks_pred_as_label+true_masks)>0))
         pixel_acc = torch.mean ((masks_pred_as_label==true_masks).type(torch.float32))
-        return {'loss': loss, 'iou': iou}
 
-    def training_step(self, batch: tuple, batch_idx: int) -> Tensor:
-        r = self.step(batch, batch_idx)
-        self.log_dict({f'train/{k}':v for k,v in r.items()}, on_step=True, on_epoch=True, prog_bar=True)
-        return r
+        log_metrics = {f'{log_prefix}_loss': loss, 
+                       f'{log_prefix}_iou': iou, 
+                       f'{log_prefix}_pixel_acc': pixel_acc}
 
-    def validation_step(self, batch: tuple, batch_idx: int) -> Tensor:
-        r = self.step(batch, batch_idx)
-        self.log_dict({f'val/{k}':v for k,v in r.items()}, on_step=False, on_epoch=True, prog_bar=True)
-        return r
+        if log_prefix == 'train':
+            self.log_dict(log_metrics, on_step=True, on_epoch=True, prog_bar=False)
+        else:
+            self.log_dict(log_metrics, on_step=False, on_epoch=True, prog_bar=False)
 
+        return loss
 
-#    def validation_epoch_end(self, validation_step_output: dict) -> None:
-#        """ Runs at the end of a validation epoch. """
-#        instance_loss = [i['val/loss'].to("cpu") for i in validation_step_output]
+    def training_step(self, batch, batch_idx):
+        return self.step(batch, batch_idx, log_prefix="train")
 
-    def test_step(self, batch: tuple, batch_idx: int) -> Tensor:
-        return self.training_step(batch, batch_idx)
+    def validation_step(self, batch, batch_idx):
+        return self.step(batch, batch_idx, log_prefix="val")
 
     @staticmethod
     def add_model_specific_args(parent_parser: ArgumentParser) -> ArgumentParser:
@@ -86,57 +87,69 @@ class UNetLightning(LightningModule):
         return parser
 
 
+def get_wandb_logger(trainer: Trainer) -> WandbLogger:
+    """Safely get Weights&Biases logger from Trainer."""
+    if isinstance(trainer.logger, WandbLogger):
+        return trainer.logger
+    if isinstance(trainer.logger, LoggerCollection):
+        for logger in trainer.logger:
+            if isinstance(logger, WandbLogger):
+                return logger
+    raise Exception(
+        'You are using wandb related callback, but WandbLogger was not found for some reason...',
+    )
 
-class ImagePredictionLogger(Callback):
-
-    def __init__(self, val_dataloader: DataLoader, test_dataloader: DataLoader) -> None:
+class LogImagePredictions(Callback):
+    """Logs a validation batch and their predictions to wandb.
+    Example adapted from:
+        https://wandb.ai/wandb/wandb-lightning/reports/Image-Classification-using-PyTorch-Lightning--VmlldzoyODk1NzY
+    """
+    def __init__(self, num_samples: int = 8,
+                 image_key: str = 'image', 
+                 mask_key: str = 'mask'):
         super().__init__()
-        self.val_dataloader = val_dataloader
-        self.test_dataloader = test_dataloader
+        self.num_samples = num_samples
+        self.ready = True
+        self.image_key = image_key
+        self.mask_key  = mask_key
 
+    def on_sanity_check_start(self, trainer, pl_module):
+        self.ready = False
 
-    def to(self, batch: tuple, device: torch.device) -> dict:
-        """ Move all batch tensors to device. """
-        return tuple([t.to(device) for t in batch])
+    def on_sanity_check_end(self, trainer, pl_module):
+        """Start executing this callback only after all validation sanity checks end."""
+        self.ready = True
 
+    def on_validation_epoch_end(self, trainer, pl_module):
+        if self.ready:
+            logger = get_wandb_logger(trainer=trainer)
+            experiment = logger.experiment
 
-    def _on_epoch_end(
-        self,
-        prefix: str,
-        batch: dict,
-        trainer: Trainer,
-        pl_module: LightningModule,
-    ) -> None:
-        x, y = batch
-        batch = self.to(batch, pl_module.device)
+            # get a validation batch from the validation dat loader
+            # val_samples = next(iter(trainer.datamodule.val_dataloader()))
+            for val_samples in trainer.datamodule.val_dataloader():
+                if np.random.random()>0.8:
+                    break
 
-        if prefix == 'val':
-            metrics = pl_module.val_metrics
-        elif prefix == 'test':
-            metrics = pl_module.test_metrics
+            val_imgs, val_labels = val_samples[self.image_key], val_samples[self.mask_key]
 
-        loss_output = pl_module.loss(batch, metrics, prefix=prefix)
-        instance_acc = loss_output['metrics'][f'{prefix}/Accuracy']
-        instance_loss = loss_output['loss']
-        y_prob_hat = loss_output['y_prob_hat']
-
-        log = trainer.logger.experiment.log
-#         if trainer.global_step < 1:
-#             log({f"{prefix}/image": [wandb.Image(_x, caption=f"image") for _x in x],
-#                  #"global_step": trainer.global_step,
-#                 }, commit=False)
-
-        if trainer.global_step % 1 == 0:
-            log({f"{prefix}/image": [wandb.Image(_x, caption=f"pred:{str(l)}") for _x, l in zip(x, y_prob_hat.to("cpu"))],
-                 #"global_step": trainer.global_step,
-                }, commit=False)
-
-
-    def on_validation_epoch_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
-        for batch in self.val_dataloader:
-            self._on_epoch_end(prefix='val', batch=batch, trainer=trainer, pl_module=pl_module)
-
-
-    def on_test_epoch_end(self, trainer: Trainer, pl_module: LightningModule) -> None:
-        for batch in self.test_dataloader:
-            self._on_epoch_end(prefix='test', batch=batch, trainer=trainer, pl_module=pl_module)
+            # run the batch through the network
+            val_imgs = val_imgs.to(device=pl_module.device)
+            preds = pl_module(val_imgs).argmax(axis=1)
+            # log the images as wandb Image
+            experiment.log(
+                {
+                    'inputs': [
+                        wandb.Image(x, caption='input')
+                        for x in val_imgs[: self.num_samples, [0,1,2], :, :]
+                    ],
+                    'y_preds': [
+                        wandb.Image(x.float(), caption='y_pred')
+                        for x in preds[: self.num_samples]
+                    ],
+                    'y_true': [
+                        wandb.Image(x.float(), caption='y_true')
+                        for x in val_labels[: self.num_samples]
+                    ],
+                },
+            )
