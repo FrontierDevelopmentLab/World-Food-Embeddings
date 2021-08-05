@@ -47,10 +47,14 @@ if __name__ == '__main__':
     parser.add_argument('--pretrained_seco', type=str, default='')
     parser.add_argument('--pretrained_seco_embsize', type=int, default=1024)
     parser.add_argument('--pretrained_seco_freeze', type=str, default=True, choices=['False', 'True'])
+    parser.add_argument('--max_train_size', type=int, default=None)
+    parser.add_argument('--max_val_size', type=int, default=None)
     args = parser.parse_args()    
     
 
-    print ("XXX pretrained_seco_freeze", args.pretrained_seco_freeze)
+    print ("-- pretrained_seco_freeze", args.pretrained_seco_freeze)
+    print ("-- max_train_size", args.max_train_size)
+    print ("-- max_val_size", args.max_val_size)
     bands = [3,2,1,0,4,5,6,7,9,10,11] # put rgb first
 
     transform=Compose([
@@ -75,6 +79,8 @@ if __name__ == '__main__':
                 split=(80,19,1), #70%, 30%, 10% splits
                 batch_size= args.batch_size,
                 num_workers= args.num_workers,
+                max_val_size = args.max_val_size,
+                max_train_size = args.max_train_size,
     )
 
     dm.prepare_data()
