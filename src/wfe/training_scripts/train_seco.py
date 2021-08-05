@@ -24,6 +24,12 @@ warnings.simplefilter('ignore', UserWarning)
 import warnings
 warnings.filterwarnings("ignore")
 
+# ------------------ example cmd line -------------------------------
+# python src/wfe/training_scripts/train_seco.py --data_dir /raid/wfe/data/04_L1_South_England__2019-01-01__2021-05-30/  
+#                 --base_encoder seco_encoder_01 --chip_size 100 --sentinel_bands all --num_negatives=32 
+#                 --replace_sampler_ddp True --batch_size=16 --num_workers=60 --emb_dim=1024 --max_epochs=1000 --emb_spaces=3
+# -------------------------------------------------------------------
+
 
 if __name__ == '__main__':
 
