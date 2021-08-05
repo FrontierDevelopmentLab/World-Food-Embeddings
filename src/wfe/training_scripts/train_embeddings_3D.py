@@ -19,6 +19,10 @@ from wfe.models.ssl_online import SSLOnlineEvaluator
 
 
 if __name__ == '__main__':
+    '''
+    ## 6 mins / patch
+    python train_embeddings_3D.py --gpus -1 --batch_size 8 --num_workers 8 --cache_path /mnt/cache --online_val_every_n_epoch 4
+    '''
 
     pl.seed_everything(1337)
 
@@ -39,7 +43,7 @@ if __name__ == '__main__':
     parser.add_argument('--num_workers', default=0, type=int)
     parser.add_argument('--batch_size', default=8, type=int)
     parser.add_argument('--online_max_epochs', type=int, default=3)
-    parser.add_argument('--online_val_every_n_epoch', type=int, default=1)
+    parser.add_argument('--online_val_every_n_epoch', type=int, default=4)
     parser.add_argument('--cache_path', default=None, type=str)
     parser.add_argument('--chip_size', default=224, type=int)
     args = parser.parse_args()
