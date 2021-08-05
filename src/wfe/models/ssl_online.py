@@ -1,5 +1,4 @@
 import torch
-from wfe.datamodules.sentinel_datamodule import SentinelSupervisedDataModule
 from pl_bolts.models.self_supervised.evaluator import SSLEvaluator
 from pytorch_lightning import Callback
 from sklearn.metrics import average_precision_score
