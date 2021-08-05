@@ -94,6 +94,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         transform: Optional[Callable] = None,
         token: Optional[str] = None,
         cache_path: str = None,
+        max_size: Optional[int] = None,
     ):
         """A dataset to read chips from a given CSV file
 
@@ -111,9 +112,12 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         self._df = pd.read_csv(self._csv_file)
 
         self._df = self._df[self._df['split'] == split]
+        if max_size is not None:
+            self._df = self._df.sample(max_size)
 
         self._split = split
         self._token = token
+        self._gcs = gcsfs.GCSFileSystem(access='read_only', token=self._token)
         self._cache_path = cache_path
         self.preprocess = preprocess
         self.transform = transform
@@ -138,7 +142,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
 
     def load_array(self, path: str):
         try:
-            if 'gcs://' in path:
+            if 'gcs://' in path or 'gs://' in path:
                 da_array = da.from_zarr(self._gcs.get_mapper(path))
             else:
                 da_array = da.from_zarr(path)

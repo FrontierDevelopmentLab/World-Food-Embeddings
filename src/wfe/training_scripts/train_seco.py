@@ -24,6 +24,12 @@ warnings.simplefilter('ignore', UserWarning)
 import warnings
 warnings.filterwarnings("ignore")
 
+# ------------------ example cmd line -------------------------------
+# python src/wfe/training_scripts/train_seco.py --data_dir /raid/wfe/data/04_L1_South_England__2019-01-01__2021-05-30/  
+#                 --base_encoder seco_encoder_01 --chip_size 100 --sentinel_bands all --num_negatives=32 
+#                 --replace_sampler_ddp True --batch_size=16 --num_workers=60 --emb_dim=1024 --max_epochs=1000 --emb_spaces=3
+# -------------------------------------------------------------------
+
 
 if __name__ == '__main__':
 
@@ -91,7 +97,7 @@ if __name__ == '__main__':
                 num_workers= args.num_workers
     )
 
-    model = MocoV2(**vars(args), base_encoder_fn=base_encoder_fn, emb_spaces=3)
+    model = MocoV2(**vars(args), base_encoder_fn=base_encoder_fn)
 
     from datetime import datetime
     datestr = datetime.now().strftime("%Y-%m-%d_%H:%S")
@@ -112,7 +118,7 @@ if __name__ == '__main__':
 
     trainer = Trainer.from_argparse_args(
         args,
-        gpus = [1,2,3,4,5,6,7],
+        gpus = [1,2,3,4], #,5,6,7],
         logger=wandb_logger,
         limit_train_batches=1.,
         callbacks=[

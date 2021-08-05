@@ -10,6 +10,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from dataclasses import field
+from datetime import datetime
 from functools import partial
 from io import BytesIO
 from pathlib import Path
@@ -18,8 +19,6 @@ from typing import List
 from typing import Optional
 from typing import Tuple
 from typing import Union
-
-from datetime import datetime
 
 import geopandas as gpd
 import numpy as np
@@ -57,10 +56,10 @@ class mParallel(Parallel):
             sys.stdout.flush()
 
 
-class LRUCache: 
+class LRUCache:
     """
-    Least Recently Used (set or get) Cache    
-    
+    Least Recently Used (set or get) Cache
+
     keeps a keyd list of objects up to a maximum capacity
     removing the oldest used ones when reached max capacity
     """
@@ -68,36 +67,36 @@ class LRUCache:
     def __init__(self, max_capacity=1000):
 
         self.last_access = {}     # key: timestamp
-        self.last_access_inv = {} # timestamp: key
+        self.last_access_inv = {}  # timestamp: key
         self.data = {}            # key: object
-        
+
         self.max_capacity = max_capacity
 
     def __len__(self):
         return len(self.data)
-        
+
     def __getitem__(self, key):
-        
+
         if key in self.data.keys():
             # remove last access
             t = self.last_access[key]
             del(self.last_access_inv[t])
             del(self.last_access[key])
-        
+
             # register access time
             t = datetime.now()
             self.last_access[key] = t
             self.last_access_inv[t] = key
-            
+
             # get object
             return self.data[key]
-        
+
         else:
             return None
-        
+
     def __setitem__(self, key, obj):
-        
-        if len(self.data)>=self.max_capacity-1 and not key in self.data.keys():
+
+        if len(self.data) >= self.max_capacity-1 and key not in self.data.keys():
             # remove oldest if necessary
             for i in range(len(self.data)-self.max_capacity+1):
                 last_date = np.min(list(self.last_access_inv.keys()))
@@ -105,10 +104,9 @@ class LRUCache:
                 del(self.data[last_key])
                 del(self.last_access[last_key])
                 del(self.last_access_inv[last_date])
-        
-        
+
         t = datetime.now()
-        
+
         # remove last access for this object
         if key in self.data.keys():
             tx = self.last_access[key]
@@ -119,7 +117,7 @@ class LRUCache:
         self.data[key] = obj
         self.last_access[key] = t
         self.last_access_inv[t] = key
-        
+
 
 def get_pixel_xy_coordinate(
     utm_zone: str,
@@ -168,8 +166,11 @@ def latlon_to_utm(shape, utm_zone):
     """
     proj_wgs = pyproj.Proj('+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs')
 
+    # get the crs taking into account northern/southern hemisphere
+    utm_crs = get_utm_epsg(shape.centroid.y, shape.centroid.x, utm_zone=utm_zone)
+
     # define the UTM projection using the utm zone
-    proj_utm = pyproj.Proj(proj='utm', zone=utm_zone, ellps='WGS84')
+    proj_utm = pyproj.Proj(utm_crs)
 
     # create reprojection functions using functools.partial
     reproj_wgs_utm = partial(pyproj.transform, proj_wgs, proj_utm)
@@ -180,14 +181,14 @@ def latlon_to_utm(shape, utm_zone):
     return r
 
 
-def utm_to_latlon(shape, utm_zone):
+def utm_to_latlon(shape, utm_crs):
     """
     transforms the coordinates of a shapely shape from utm to lat/lon
     """
     proj_wgs = pyproj.Proj('+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs')
 
     # define the UTM projection using the utm zone
-    proj_utm = pyproj.Proj(proj='utm', zone=utm_zone, ellps='WGS84')
+    proj_utm = pyproj.Proj(utm_crs)
 
     # create reprojection functions using functools.partial
     reproj_utm_wgs = partial(pyproj.transform, proj_utm, proj_wgs)
