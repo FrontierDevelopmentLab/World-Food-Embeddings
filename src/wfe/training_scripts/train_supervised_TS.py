@@ -45,6 +45,8 @@ if __name__ == '__main__':
     parser.add_argument('--name', type=str, default='')
     parser.add_argument('--num_workers', default=8, type=int)
     parser.add_argument('--batch_size', default=16, type=int)
+    parser.add_argument('--cache_path', default=None, type=str)
+    parser.add_argument('--checkpoint_name', default=None, type=str)
     args = parser.parse_args()
     print(args)
     os.environ['CUDA_VISIBLE_DEVICES'] = args.visible_gpus
@@ -57,7 +59,6 @@ if __name__ == '__main__':
             wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
             wfetransforms.ComputeDaskToNumpy(['label', 'chip', 'mask'], np.int16),
             wfetransforms.ItemDropKey(['chip_start', 'patch_id']),
-            # wfetransforms.SaveCompressed(['chip'], 'cache_jupyter')
         ],
     )
 
@@ -66,9 +67,8 @@ if __name__ == '__main__':
             wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),
             wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
             wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
-            wfetransforms.SliceMonths(months=24),  # we need two years, then will be split into q and k
             wfetransforms.Permute(keys=['chip'], dims=[1, 0, 2, 3]),  # (B, C, T, H, W)
-            wfetransforms.TimeSeriesQueryAndKey(months=12),
+            wfetransforms.SliceMonths(months=12),  # we need two years, then will be split into q and k
             wfetransforms.ItemDropKey(['timestamps']),
         ],
     )
@@ -100,7 +100,7 @@ if __name__ == '__main__':
     encoder = UNet3DEncoder(in_channels=3)
     model_supervised = SegmentationModel(in_channels=3)
 
-    checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_supervised', filename='{epoch}')
+    checkpoint_callback = ModelCheckpoint(dirpath=args.checkpoint_name, filename='{epoch}')
     wandb_logger = WandbLogger(name=args.experiment_name, project='UNET3D', entity='wfe')
 
     trainer = pl.Trainer.from_argparse_args(
