@@ -8,7 +8,7 @@ from torchvision.transforms import Compose
 from tqdm import tqdm
 from wfe.datamodules.datasets.sentinel_datasets import S2_MEAN
 from wfe.datamodules.datasets.sentinel_datasets import S2_STD
-from wfe.datamodules.sentinel_datamodule import SentinelSupervisedDataModule
+from wfe.datamodules.sentinel_datamodule import SentinelDataModule
 from wfe.models.moco2_timeseries import MocoV2
 
 os.environ['CUDA_VISIBLE_DEVICES'] = '0'
@@ -34,12 +34,15 @@ transform_supervised = Compose(
     [
         wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
         wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
-        wfetransforms.SupervisedTraining(months=12),
+        wfetransforms.SliceMonths(months=24),  # we need two years, then will be split into q and k
+        wfetransforms.Permute(keys=['chip'], dims=[1, 0, 2, 3]),  # (B, C, T, H, W)
+        wfetransforms.TimeSeriesQueryAndKey(months=12),
+        wfetransforms.ItemDropKey(['timestamps']),
     ],
 )
 
 # Instantiate the DataModule
-ssdm = SentinelSupervisedDataModule(
+ssdm = SentinelDataModule(
     zarr_root_dirs=[
         'gcs://fdl2021-wfe-data-dev/datasets/04_L1_South_England__2019-01-01__2021-05-30',
     ],

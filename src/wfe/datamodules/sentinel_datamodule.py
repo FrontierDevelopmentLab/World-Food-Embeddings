@@ -47,7 +47,7 @@ class SentinelDataModule(LightningDataModule):
         max_train_size: Optional[int] = None,
         max_val_size: Optional[int] = None,
     ):
-        """Init the SentinelSupervisedDataModule
+        """Init the SentinelDataModule
 
         Args:
             zarr_root_dirs (List[str]): the zarr datasets root dirs

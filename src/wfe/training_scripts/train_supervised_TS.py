@@ -12,7 +12,7 @@ from pytorch_lightning.plugins.ddp_plugin import DDPPlugin
 from torchvision.transforms import Compose
 from wfe.datamodules.datasets.sentinel_datasets import S2_MEAN
 from wfe.datamodules.datasets.sentinel_datasets import S2_STD
-from wfe.datamodules.sentinel_datamodule import SentinelSupervisedDataModule
+from wfe.datamodules.sentinel_datamodule import SentinelDataModule
 from wfe.models.modules.unet3d_encoder import UNet3DEncoder
 from wfe.models.segmentation_model import SegmentationModel
 
@@ -66,11 +66,14 @@ if __name__ == '__main__':
             wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),
             wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
             wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
-            wfetransforms.SupervisedTraining(months=12),
+            wfetransforms.SliceMonths(months=24),  # we need two years, then will be split into q and k
+            wfetransforms.Permute(keys=['chip'], dims=[1, 0, 2, 3]),  # (B, C, T, H, W)
+            wfetransforms.TimeSeriesQueryAndKey(months=12),
+            wfetransforms.ItemDropKey(['timestamps']),
         ],
     )
 
-    ssdm = SentinelSupervisedDataModule(
+    ssdm = SentinelDataModule(
         zarr_root_dirs=[
             'gcs://fdl2021-wfe-data-dev/datasets/04_L1_South_England__2019-01-01__2021-05-30',
         ],

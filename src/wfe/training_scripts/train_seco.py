@@ -18,9 +18,7 @@ warnings.simplefilter('ignore', UserWarning)
 warnings.filterwarnings('ignore')
 
 # ------------------ example cmd line -------------------------------
-# python src/wfe/training_scripts/train_seco.py --data_dir /raid/wfe/data/04_L1_South_England__2019-01-01__2021-05-30/
-#                 --base_encoder seco_encoder_01 --chip_size 100 --sentinel_bands all --num_negatives=32
-#                 --replace_sampler_ddp True --batch_size=16 --num_workers=60 --emb_dim=1024 --max_epochs=1000 --emb_spaces=3
+# python src/wfe/training_scripts/train_seco.py --data_dir /raid/wfe/data/04_L1_South_England__2019-01-01__2021-05-30/ --base_encoder seco_encoder_01 --chip_size 100 --sentinel_bands all --num_negatives=32 --replace_sampler_ddp True --batch_size=16 --num_workers=60 --emb_dim=1024 --max_epochs=1000 --emb_spaces=3
 # -------------------------------------------------------------------
 
 
@@ -53,6 +51,7 @@ if __name__ == '__main__':
     parser.add_argument('--online_max_epochs', type=int, default=25)
     parser.add_argument('--online_val_every_n_epoch', type=int, default=25)
     parser.add_argument('--debug', action='store_true')
+    parser.add_argument('--gpus', type=int, default=1)
     args = parser.parse_args()
 
     if args.sentinel_bands == 'rgb':
@@ -93,8 +92,7 @@ if __name__ == '__main__':
     )
 
     # recommended call
-    #  python -W ignore src/wfe/training_scripts/train_seco.py --data_dir '/raid/wfe/data/03_L1_South_England__2021-01-01__2021-05-30_nofilters'
-    #          --base_encoder resnet18 --num_negatives=32 --replace_sampler_ddp True --batch_size=16 --num_workers=120
+    #  python -W ignore src/wfe/training_scripts/train_seco.py --data_dir '/raid/wfe/data/03_L1_South_England__2021-01-01__2021-05-30_nofilters' --base_encoder resnet18 --num_negatives=32 --replace_sampler_ddp True --batch_size=16 --num_workers=12 --gpus 1
 
     dm = sentinel_datamodule.SentinelDataModule(
         zarr_root_dirs=[args.data_dir],
@@ -140,7 +138,7 @@ if __name__ == '__main__':
 
     trainer = Trainer.from_argparse_args(
         args,
-        gpus=[1, 2, 3, 4],  # ,5,6,7],
+        gpus=args.gpus,  # ,5,6,7],
         logger=wandb_logger,
         limit_train_batches=1.0,
         callbacks=[

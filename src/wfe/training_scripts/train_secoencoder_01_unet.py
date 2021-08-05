@@ -66,7 +66,7 @@ if __name__ == '__main__':
         ],
     )
 
-    dm = sentinel_datamodule.SentinelSupervisedDataModule(
+    dm = sentinel_datamodule.SentinelDataModule(
         zarr_root_dirs=[args.data_dir],
         zarr_labels_root_dirs=[args.labels_dir],
         csv_file='data.csv.gz',

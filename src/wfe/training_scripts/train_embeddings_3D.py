@@ -12,7 +12,6 @@ from torchvision.transforms import Compose
 from wfe.datamodules.datasets.sentinel_datasets import S2_MEAN
 from wfe.datamodules.datasets.sentinel_datasets import S2_STD
 from wfe.datamodules.sentinel_datamodule import SentinelDataModule
-from wfe.datamodules.sentinel_datamodule import SentinelSupervisedDataModule
 from wfe.models.moco2_timeseries import MocoV2
 from wfe.models.modules.unet3d_encoder import UNet3DEncoder
 from wfe.models.ssl_online import SSLOnlineEvaluator
@@ -74,7 +73,7 @@ if __name__ == '__main__':
             wfetransforms.SliceMonths(months=24),  # we need two years, then will be split into q and k
             wfetransforms.Permute(keys=['chip'], dims=[1, 0, 2, 3]),  # (B, C, T, H, W)
             wfetransforms.TimeSeriesQueryAndKey(months=12),
-            wfetransforms.ItemDropKey(['timestamps',])
+            wfetransforms.ItemDropKey(['timestamps']),
         ],
     )
 
@@ -100,7 +99,7 @@ if __name__ == '__main__':
     )
     sdm.prepare_data()  # Create CSV. Runs only once.
     sdm.setup()  # Prepare datasets. Runs once per GPU.
-    #breakpoint()
+    # breakpoint()
 
 #     # Define preprocess (to get numpy array)
 #     preprocess_SSL_evaluator = Compose(
@@ -126,7 +125,7 @@ if __name__ == '__main__':
 #     )
 
 #     # DataModule for the SSL evaluator
-#     ssdm_SSL_evaluator = SentinelSupervisedDataModule(
+#     ssdm_SSL_evaluator = SentinelDataModule(
 #         zarr_root_dirs=[
 #             'gs://wfe-main-eu-west4/data/south_england/s2_data/04_L1_South_England__2019-01-01__2021-05-30',
 #         ],
@@ -175,7 +174,7 @@ if __name__ == '__main__':
     checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_unsupervised_3DUnet', filename='{epoch}')
 
     online_evaluator = SSLOnlineEvaluator(
-        #datamodule=ssdm_SSL_evaluator,
+        # datamodule=ssdm_SSL_evaluator,
         datamodule=sdm,
         z_dim=model.mlp_dim,
         max_epochs=args.online_max_epochs,

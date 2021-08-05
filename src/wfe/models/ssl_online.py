@@ -1,11 +1,11 @@
+from typing import List
+
 import torch
-from wfe.datamodules.sentinel_datamodule import SentinelSupervisedDataModule
 from pl_bolts.models.self_supervised.evaluator import SSLEvaluator
 from pytorch_lightning import Callback
-from sklearn.metrics import average_precision_score
 from torch import nn
-from tqdm import trange, tqdm
-
+from tqdm import tqdm
+from tqdm import trange
 
 
 class SSLOnlineEvaluator(Callback):
@@ -29,8 +29,8 @@ class SSLOnlineEvaluator(Callback):
         self.val_dataloader = self.datamodule.val_dataloader()
         self.only_device = only_device  # only this device will run the inner-loop
         self.cache_embeddings = cache_embeddings
-        self.train_cache = []
-        self.val_cache = []
+        self.train_cache: List = []
+        self.val_cache: List = []
         self.limit_train_batches = limit_train_batches
         self.limit_val_batches = limit_val_batches
 
@@ -52,12 +52,16 @@ class SSLOnlineEvaluator(Callback):
                 if limit_batches is not None and i + 1 == limit_batches:
                     break
             return cache
-        self.train_cache = _cache_dataloader(self.train_dataloader,
-                                             limit_batches=self.limit_train_batches,
-                                             desc=f'Caching train embeddings...')
-        self.val_cache = _cache_dataloader(self.val_dataloader,
-                                           limit_batches=self.limit_val_batches,
-                                           desc=f'Caching val embeddings...')
+        self.train_cache = _cache_dataloader(
+            self.train_dataloader,
+            limit_batches=self.limit_train_batches,
+            desc='Caching train embeddings...',
+        )
+        self.val_cache = _cache_dataloader(
+            self.val_dataloader,
+            limit_batches=self.limit_val_batches,
+            desc='Caching val embeddings...',
+        )
 
     def on_pretrain_routine_start(self, trainer, pl_module):
 
@@ -87,7 +91,7 @@ class SSLOnlineEvaluator(Callback):
             self.linear_probe.train()
             loss = 0
 
-            for _ in trange(self.max_epochs, unit=" epochs"):
+            for _ in trange(self.max_epochs, unit=' epochs'):
                 for i, (x, y) in enumerate(tqdm(self.train_dataloader, desc=f'{loss:.3f}')):
 
                     y = y.to(pl_module.device)
