@@ -20,6 +20,15 @@ from argparse import ArgumentParser
 import warnings
 warnings.filterwarnings("ignore")
 
+# -------------------- example cmd line ---------------------------------------
+#  python src/wfe/training_scripts/train_secoencoder_01_unet.py 
+#            --pretrained_seco /raid/wfe/models/seco_on_south_england_2021-08-03_00:02_encoder=seco_encoder_01_bands=all_embdim=1024_chip_size=100__epoch=42.ckpt 
+#            --data_dir /raid/wfe/data/04_L1_South_England__2019-01-01__2021-05-30/ 
+#            --labels_dir /raid/wfe/data/labels_se_digimap_2019_v2 
+#            --chip_size 100 --batch_size=16 --num_workers=80 --max_epochs=100 --replace_sampler_ddp True --pretrained_seco_freeze False
+# -----------------------------------------------------------------------------
+
+
 if __name__ == '__main__':
     parser = ArgumentParser()
     parser = Trainer.add_argparse_args(parser)
