@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Any
+from typing import Dict
 from typing import List
 from typing import Optional
 
@@ -11,11 +12,27 @@ from PIL import Image
 from pl_bolts.models.self_supervised.moco.transforms import GaussianBlur
 from pl_bolts.models.self_supervised.moco.transforms import imagenet_normalization
 from skimage.exposure import rescale_intensity
+from skimage.filters import gaussian
 from skimage.transform import resize
 from torchvision import transforms
 from torchvision.transforms import Normalize
 
-from skimage.filters import gaussian
+
+class ItemSouthEnglandRegroup:
+    """regroup South England labels with larger aggregate groups"""
+
+    def __init__(self, groups: Dict):
+        self._groups = groups
+
+    def __call__(self, item: dict):
+        new_labels = np.zeros(item['label'].shape, dtype=np.uint8)
+
+        for kk, vv in self._groups.items():
+            new_labels[np.isin(item['label'], np.array(vv))] = kk
+
+        item['label'] = new_labels
+
+        return item
 
 
 class ItemRandomChip:
@@ -63,6 +80,19 @@ class ItemRemoveEmptyRevisits:
         item['mask'] = item['mask'][ix_nonzero]
         item['timestamps'] = item['timestamps'][ix_nonzero]
         item['perc'] = item['perc'][ix_nonzero]
+
+        return item
+
+
+class ItemSqueeze:
+    """Squeeze dimsions of item keys"""
+
+    def __init__(self, keyslist: List[str]):
+        self._keyslist = keyslist
+
+    def __call__(self, item: dict) -> dict:
+        for kk in self._keyslist:
+            item[kk] = torch.squeeze(item[kk])
 
         return item
 
@@ -147,6 +177,7 @@ class ItemToTensor:
 
         return item
 
+
 class ItemNormalize:
     def __init__(self, mean, std):
         self.normalize = Normalize(mean=mean, std=std)
@@ -154,6 +185,7 @@ class ItemNormalize:
     def __call__(self, item: dict) -> dict:
         item['chip'] = self.normalize(item['chip'])
         return item
+
 
 class ItemTopNRevisits:
     """Extract top N less saturated revisits of a dask array considering the channel bands."""
@@ -177,6 +209,7 @@ class ItemTopNRevisits:
         item['perc'] = item['perc'][pband_gt0_sorted_idx_topn]
 
         return item
+
 
 class ItemTopNRevisitsNoZeros:
     """Extract top N less saturated revisits of a dask array considering the channel bands."""
@@ -295,6 +328,7 @@ class ItemNormalize0to255:
         item['chip'] = img
         return item
 
+
 class ItemImageNetNormalize:
     def __init__(self):
         self.imagenet_normalization = imagenet_normalization()
@@ -387,7 +421,7 @@ def normalize_to_255(chip):
     img = chip / 10000
     img = rescale_intensity(img)
     img = np.clip(img * 255.0, 0, 255).astype(np.uint8)
-    if len(img.shape)==3:
+    if len(img.shape) == 3:
         img = img.transpose(1, 2, 0)
     img = Image.fromarray(img)
     return img
@@ -466,6 +500,7 @@ class ItemDropKey:
     def __call__(self, item: dict) -> dict:
         return {k: v for k, v in item.items() if k not in self.keylist}
 
+
 class ItemTopNRevisitsWith20pctZerosAtMost:
     """Extract top N less saturated revisits with at most 20% in all bands"""
 
@@ -476,11 +511,11 @@ class ItemTopNRevisitsWith20pctZerosAtMost:
         perc = item['perc']
 
         # timesteps with at least 80% pixels non zero in all bands
-        # 4th position corresponds to the 20% percentile. 
+        # 4th position corresponds to the 20% percentile.
         # if 4th position is zero ==> at least 20% of pixels are zero
         # min(axis=1) ==> the minimum observed 20% across all bands
         # only consider timesteps where ALL bands have at most 20% zeros
-        valid_timestepsidxs = np.argwhere(perc[:,:,4].min(axis=1)!=0)[:,0]
+        valid_timestepsidxs = np.argwhere(perc[:, :, 4].min(axis=1) != 0)[:, 0]
 
         # valid timesteps with least luminosity (as mean of the percentile profile)
         sorted_valid_timestepsidxs = valid_timestepsidxs[np.mean(perc[valid_timestepsidxs], axis=(1, 2)).argsort()]
@@ -510,17 +545,17 @@ class ItemSecoPrepare_allbands:
 
         return q.copy(), [k0.copy(), k1.copy(), k2.copy()]
 
+
 class Item_Allbands_Normalize:
 
     def __call__(self, item):
 
         chip = item['chip']
-        if len(chip.shape)>3:
+        if len(chip.shape) > 3:
             chip = chip[0]
         item['chip'] = allbands_sentinel2_normalize_to_0_1(chip)
 
         return item
-
 
 
 def allbands_augment(k, prob_colorjitter=0.8, prob_grayscale=0.2, prob_gaussianblur=0.5, verbose=False):
@@ -536,11 +571,13 @@ def allbands_augment(k, prob_colorjitter=0.8, prob_grayscale=0.2, prob_gaussianb
 
 def allbands_random_grayscale(img, prob, verbose=False):
     # input and output are np arrays
-    if np.random.random()<prob:
-        if verbose: print("grayscale")
-        img = np.repeat(img.mean(axis=0)[None,:,:], repeats=img.shape[0], axis=0).astype(img.dtype)
-        
+    if np.random.random() < prob:
+        if verbose:
+            print('grayscale')
+        img = np.repeat(img.mean(axis=0)[None, :, :], repeats=img.shape[0], axis=0).astype(img.dtype)
+
     return img
+
 
 def allbands_sentinel2_normalize_to_0_1(img):
     # assumes: - a 3d structure with channels (bands) in the first dimension
@@ -550,22 +587,25 @@ def allbands_sentinel2_normalize_to_0_1(img):
     img = img.astype(np.float32)
     for i in range(img.shape[0]):
         img[i] = rescale_intensity(img[i]/10000)
-        
+
     return img
+
 
 def allbands_random_flip(img, prob, verbose=False):
     # assumes a 3d structure with channels (bands) in the first dimension
     # input and output are np arrays
-    if np.random.random()<prob:
-        if verbose: print("random flip")
-        
+    if np.random.random() < prob:
+        if verbose:
+            print('random flip')
+
         # choose to flip hor or vert
-        if np.random.random()<.5:
-            img = img[:,::-1,:]
+        if np.random.random() < .5:
+            img = img[:, ::-1, :]
         else:
-            img = img[:,:,::-1]
-            
+            img = img[:, :, ::-1]
+
     return img
+
 
 def allbands_random_colorjitter(img, prob, verbose=False):
     # assumes: - a 3d structure with channels (bands) in the first dimension
@@ -573,8 +613,9 @@ def allbands_random_colorjitter(img, prob, verbose=False):
     # performs: - color jitter independantly on each band
     # returns: - an image normalized to 0,1
     # input and output are np arrays
-    if np.random.random()<prob:
-        if verbose: print("color jitter")
+    if np.random.random() < prob:
+        if verbose:
+            print('color jitter')
         img = (img*255).astype(np.uint8)
         for i in range(img.shape[0]):
             pimg = Image.fromarray(img[i])
@@ -583,12 +624,14 @@ def allbands_random_colorjitter(img, prob, verbose=False):
 
     return img
 
+
 def allbands_random_gaussian_blur(img, prob, verbose=False):
     # assumes a 3d structure with channels (bands) in the first dimension
     # gaussian blur on each band independantly
     # input and output are np arrays
-    if np.random.random()<prob:
-        if verbose: print("gaussian blur")
+    if np.random.random() < prob:
+        if verbose:
+            print('gaussian blur')
         kg = img.copy()
         for i in range(len(kg)):
             kg[i] = gaussian(img[i], sigma=2)
