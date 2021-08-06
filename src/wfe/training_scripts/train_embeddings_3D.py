@@ -47,7 +47,7 @@ if __name__ == '__main__':
     parser.add_argument('--cache_path', default=None, type=str)
     parser.add_argument('--chip_size', default=224, type=int)
     args = parser.parse_args()
-    print(args)
+    #print(args)
 
     # Data ###################################################
 
@@ -104,17 +104,17 @@ if __name__ == '__main__':
 
     # Model ##################################################
 
-    num_gpus = len(args.gpus.split(','))
+    #num_gpus = len(args.gpus.split(','))
     encoder = UNet3DEncoder(in_channels=3)
     model = MocoV2(
         base_encoder=encoder,
         encoder_output_dim=512,
         emb_dim=128,
         num_workers=8,
-        num_negatives=(4 * args.batch_size * num_gpus),  # multiple of effective batch size (with ddp, GPUS x batch_size)
+        num_negatives=(4 * args.batch_size * 16),  # multiple of effective batch size (with ddp, GPUS x batch_size)
         encoder_momentum=0.999,
         softmax_temperature=0.07,
-        learning_rate=0.0001,  # 0.03
+        learning_rate=0.03,  #0.0001
         learning_rate_decay=0.5,
         learning_rate_patience=0.9,
         momentum=0.9,
@@ -132,7 +132,7 @@ if __name__ == '__main__':
         save_top_k=1,
         verbose=True,
         dirpath='./lightning_logs/',
-        filename=f'{args.name or wandb_logger.experiment.id}_' + '{epoch:02d}-{val/loss:.3f}',
+        filename=f'{args.name or wandb_logger.experiment.id}_' + '{epoch:02d}-{val_loss:.3f}',
         mode='min',
     )
 
