@@ -265,9 +265,9 @@ class MocoV2(LightningModule):
         parser.add_argument('--num_negatives', type=int, default=16384)
         parser.add_argument('--encoder_momentum', type=float, default=0.999)
         parser.add_argument('--softmax_temperature', type=float, default=0.07)
-        parser.add_argument('--learning_rate', type=float, default=0.03)
+        parser.add_argument('--learning_rate', type=float, default=0.0001)  # 0.03
         parser.add_argument('--learning_rate_decay', type=float, default=0.5)
-        parser.add_argument('--learning_rate_patience', type=int, default=10)
+        parser.add_argument('--learning_rate_patience', type=int, default=5)
         parser.add_argument('--momentum', type=float, default=0.9)
         parser.add_argument('--weight_decay', type=float, default=1e-4)
         parser.add_argument('--batch_size', type=int, default=256)
