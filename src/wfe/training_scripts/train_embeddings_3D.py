@@ -33,7 +33,7 @@ def main(args):
     preprocess = Compose(
         [
             wfetransforms.ItemBands([3, 2, 1]),
-            wfetransforms.ItemRandomChip(chip_size=100),
+            #wfetransforms.ItemRandomChip(chip_size=100),
             wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
             wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
             wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
