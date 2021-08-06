@@ -108,7 +108,7 @@ def main(args):
         save_top_k=1,
         verbose=True,
         dirpath='./lightning_logs/',
-        filename=f'{args.name or wandb_logger.experiment.id}_' + '{epoch:02d}-{val_loss:.3f}',
+        filename=f'{args.name or wandb_logger.experiment.id}_' + '{epoch:02d}-{val/loss:.3f}',
         mode='min',
     )
 
@@ -144,7 +144,7 @@ if __name__ == '__main__':
 
     parser = ArgumentParser()
     parser = pl.Trainer.add_argparse_args(parser)  # Trainer-specific args
-    # parser = LitModel.add_model_specific_args(parser)  # PL model-specific args
+    # parser = MocoV2.add_model_specific_args(parser)  # PL model-specific args
     parser = ArgumentParser(
         parents=[parser],
         conflict_handler='resolve',
