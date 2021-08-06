@@ -22,7 +22,8 @@ class SegmentationModel(LightningModule):
         img_stack = batch['chip']
         label = batch['label']
         pred = self(img_stack)
-        pred = pred.squeeze(1)
+        if len(pred.shape) == 4:
+            pred = pred.squeeze(1)
         loss = self.criterion(pred, label)
 
         sig_pred = torch.sigmoid(pred)
@@ -37,7 +38,8 @@ class SegmentationModel(LightningModule):
         img_stack = batch['chip']
         label = batch['label']
         pred = self(img_stack)
-        pred = pred.squeeze(1)
+        if len(pred.shape) == 4:
+            pred = pred.squeeze(1)
         loss = self.criterion(pred, label)
 
         sig_pred = torch.sigmoid(pred)
