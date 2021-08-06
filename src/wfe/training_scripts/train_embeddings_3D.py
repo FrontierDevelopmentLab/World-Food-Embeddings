@@ -1,14 +1,16 @@
 from argparse import ArgumentParser
 
 import numpy as np
-import pytorch_lightning as pl
 import torch
-import wfe.datamodules.transforms as wfetransforms
+from torchvision.transforms import Compose
+
+import pytorch_lightning as pl
 from pytorch_lightning.callbacks import LearningRateMonitor
 from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
 from pytorch_lightning.plugins.ddp_plugin import DDPPlugin
-from torchvision.transforms import Compose
+
+import wfe.datamodules.transforms as wfetransforms
 from wfe.datamodules.datasets.sentinel_datasets import S2_MEAN
 from wfe.datamodules.datasets.sentinel_datasets import S2_STD
 from wfe.datamodules.sentinel_datamodule import SentinelDataModule
@@ -20,7 +22,7 @@ from wfe.models.ssl_online import SSLOnlineEvaluator
 if __name__ == '__main__':
     '''
     ## 6 mins / patch
-    python train_embeddings_3D.py --gpus -1 --batch_size 8 --num_workers 8 --cache_path /mnt/cache --online_val_every_n_epoch 4
+    python train_embeddings_3D.py --gpus -1 --batch_size 8 --num_workers 8 --cache_path /mnt/cache --online_val_every_n_epoch 5
     '''
 
     pl.seed_everything(1337)
@@ -122,7 +124,14 @@ if __name__ == '__main__':
 
     wandb_logger = WandbLogger(name='Unsupervised Unet3d embeddings', project='UNET3D', entity='wfe')
 
-    checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_unsupervised_3DUnet', filename='{epoch}')
+    checkpoint_callback = ModelCheckpoint(
+        monitor='val/loss',
+        save_top_k=1,
+        verbose=True,
+        dirpath='./lightning_logs/',
+        filename=f'{args.name or wandb_logger.experiment.id}_' + '{epoch:02d}-{val_loss:.3f}',
+        mode='min',
+    )
 
     online_evaluator = SSLOnlineEvaluator(
         datamodule=sdm,
@@ -141,7 +150,6 @@ if __name__ == '__main__':
         logger=wandb_logger,
         callbacks=[
             checkpoint_callback,
-            # LogImagePredictions(),
             LearningRateMonitor(logging_interval='step'),
             online_evaluator,
         ],
