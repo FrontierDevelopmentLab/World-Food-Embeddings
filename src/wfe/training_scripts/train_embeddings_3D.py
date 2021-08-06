@@ -91,6 +91,8 @@ def main(args):
         encoder_momentum=0.999,
         softmax_temperature=0.07,
         learning_rate=0.03,
+        learning_rate_decay=0.5,
+        learning_rate_patience=0.9,
         momentum=0.9,
         weight_decay=1e-4,
         batch_size=args.batch_size,
