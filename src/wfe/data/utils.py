@@ -10,6 +10,8 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from dataclasses import field
+from datetime import datetime
+from functools import partial
 from io import BytesIO
 from pathlib import Path
 from typing import Dict
@@ -20,6 +22,7 @@ from typing import Union
 
 import geopandas as gpd
 import numpy as np
+import pyproj
 import rasterio
 import rioxarray
 import shapely
@@ -29,6 +32,7 @@ from joblib import Parallel
 from shapely.geometry import Point
 from shapely.geometry import Polygon
 from shapely.ops import cascaded_union
+from shapely.ops import transform
 
 
 # HOME = str(Path.home())
@@ -52,15 +56,77 @@ class mParallel(Parallel):
             sys.stdout.flush()
 
 
-def get_pixel_xy_coordinate(
-        utm_zone: str,
-        xlat: float,
-        xlon: float,
-        tile_geometry: List,
-        tile_pixels_lon: int = 10980,
-        tile_pixels_lat: int = 10980,
-    ):
+class LRUCache:
+    """
+    Least Recently Used (set or get) Cache
 
+    keeps a keyd list of objects up to a maximum capacity
+    removing the oldest used ones when reached max capacity
+    """
+
+    def __init__(self, max_capacity=1000):
+
+        self.last_access = {}     # key: timestamp
+        self.last_access_inv = {}  # timestamp: key
+        self.data = {}            # key: object
+
+        self.max_capacity = max_capacity
+
+    def __len__(self):
+        return len(self.data)
+
+    def __getitem__(self, key):
+
+        if key in self.data.keys():
+            # remove last access
+            t = self.last_access[key]
+            del(self.last_access_inv[t])
+            del(self.last_access[key])
+
+            # register access time
+            t = datetime.now()
+            self.last_access[key] = t
+            self.last_access_inv[t] = key
+
+            # get object
+            return self.data[key]
+
+        else:
+            return None
+
+    def __setitem__(self, key, obj):
+
+        if len(self.data) >= self.max_capacity-1 and key not in self.data.keys():
+            # remove oldest if necessary
+            for i in range(len(self.data)-self.max_capacity+1):
+                last_date = np.min(list(self.last_access_inv.keys()))
+                last_key = self.last_access_inv[last_date]
+                del(self.data[last_key])
+                del(self.last_access[last_key])
+                del(self.last_access_inv[last_date])
+
+        t = datetime.now()
+
+        # remove last access for this object
+        if key in self.data.keys():
+            tx = self.last_access[key]
+            del(self.last_access_inv[tx])
+            del(self.last_access[key])
+
+        # store object and access time
+        self.data[key] = obj
+        self.last_access[key] = t
+        self.last_access_inv[t] = key
+
+
+def get_pixel_xy_coordinate(
+    utm_zone: str,
+    xlat: float,
+    xlon: float,
+    tile_geometry: List,
+    tile_pixels_lon: int = 10980,
+    tile_pixels_lat: int = 10980,
+):
     """
     Retrieves the pixel coordinates of a lat/lon position within a sentinel 2 mgr_tile.
     It computes the distance in meters (euclidean) of the lat/lon position with respect
@@ -100,8 +166,11 @@ def latlon_to_utm(shape, utm_zone):
     """
     proj_wgs = pyproj.Proj('+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs')
 
+    # get the crs taking into account northern/southern hemisphere
+    utm_crs = get_utm_epsg(shape.centroid.y, shape.centroid.x, utm_zone=utm_zone)
+
     # define the UTM projection using the utm zone
-    proj_utm = pyproj.Proj(proj='utm', zone=utm_zone, ellps='WGS84')
+    proj_utm = pyproj.Proj(utm_crs)
 
     # create reprojection functions using functools.partial
     reproj_wgs_utm = partial(pyproj.transform, proj_wgs, proj_utm)
@@ -112,14 +181,14 @@ def latlon_to_utm(shape, utm_zone):
     return r
 
 
-def utm_to_latlon(shape, utm_zone):
+def utm_to_latlon(shape, utm_crs):
     """
     transforms the coordinates of a shapely shape from utm to lat/lon
     """
     proj_wgs = pyproj.Proj('+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs')
 
     # define the UTM projection using the utm zone
-    proj_utm = pyproj.Proj(proj='utm', zone=utm_zone, ellps='WGS84')
+    proj_utm = pyproj.Proj(utm_crs)
 
     # create reprojection functions using functools.partial
     reproj_utm_wgs = partial(pyproj.transform, proj_utm, proj_wgs)
@@ -128,7 +197,6 @@ def utm_to_latlon(shape, utm_zone):
     r = transform(reproj_utm_wgs, shape)
 
     return r
-
 
 
 def get_corners(upolygon):
@@ -152,7 +220,8 @@ def get_corners(upolygon):
     sw = ucoords[np.argwhere((ocoords[:, 0] < 0) & (ocoords[:, 1] < 0))[0, 0]]
 
     return nw, se, ne, sw
-            
+
+
 def get_utm_zone(lat, lon):
     """A function to grab the UTM zone number for any lat/lon location"""
     zone_str = str(int((lon + 180) / 6) + 1)
@@ -185,7 +254,8 @@ def get_utm_epsg(lat, lon, utm_zone=None):
 
 
 def sample_in_geometry(
-    geom: shapely.geometry, n_samples: int,
+    geom: shapely.geometry,
+    n_samples: int,
 ) -> List[Point]:
     """
     samples points within a shapely object
@@ -206,8 +276,10 @@ def sample_in_geometry(
 
     for _ in range(n_samples):
         # sample a point in the bounding box until it falls within the geometry
-        while (True):
-            p = Point(np.r_[p1.coords][0] + np.random.random(size=2) * np.r_[rangex, rangey])
+        while True:
+            p = Point(
+                np.r_[p1.coords][0] + np.random.random(size=2) * np.r_[rangex, rangey],
+            )
             if geom.contains(p):
                 break
 
@@ -219,14 +291,20 @@ def sample_in_geometry(
 def latlon2meters(lat, lon):
     # lat, lon to meters
     import math
+
     r_major = 6378137.000
     x = r_major * math.radians(lon)
     scale = x / lon
-    y = 180.0 / math.pi * math.log(
-        math.tan(
-            math.pi / 4.0 + lat * (math.pi / 180.0) / 2.0,
-        ),
-    ) * scale
+    y = (
+        180.0
+        / math.pi
+        * math.log(
+            math.tan(
+                math.pi / 4.0 + lat * (math.pi / 180.0) / 2.0,
+            ),
+        )
+        * scale
+    )
     return (y, x)
 
 
@@ -236,7 +314,9 @@ def meters2latlon(my, mx):
     lon = (mx / (math.pi * 6378137)) * 180.0
     lat = (my / (math.pi * 6378137)) * 180.0
 
-    lat = 180 / math.pi * (2 * math.atan(math.exp(lat * math.pi / 180.0)) - math.pi / 2.0)
+    lat = (
+        180 / math.pi * (2 * math.atan(math.exp(lat * math.pi / 180.0)) - math.pi / 2.0)
+    )
     return lat, lon
 
 
@@ -1083,10 +1163,10 @@ def open_rasterio_multiple(
     paths: List[str],
     use_xarray: bool = True,
     time: bool = False,
-    fill_value_default: Union[int, float] = 0.,
-    chunk_xy: int = 1024 * (2**0),
+    fill_value_default: Union[int, float] = 0.0,
+    chunk_xy: int = 1024 * (2 ** 0),
 ) -> xarray.DataArray:
-    '''
+    """
     Open multiple files with xarray.open_rasterio.
     Args:
         paths: files to open.
@@ -1099,7 +1179,7 @@ def open_rasterio_multiple(
         fill_value_default: value to fill areas out of the raster
     Returns:
         list of rasterio.DataReader or xarray.DataArray.
-    '''
+    """
 
     if chunk_xy is None:
         chunks = None
@@ -1111,7 +1191,9 @@ def open_rasterio_multiple(
         # opening with xarray (xarray.open_rasterio) can't read from different processes
         # because rasterio.DatasetReader is not process safe.
         # See https://rasterio.readthedocs.io/en/latest/topics/concurrency.html
-        X_iter = rioxarray.open_rasterio(p, parse_coordinates=True, chunks=chunks, cache=False, lock=False)
+        X_iter = rioxarray.open_rasterio(
+            p, parse_coordinates=True, chunks=chunks, cache=False, lock=False,
+        )
 
         # Set manually the crs as in rasterio otherwise reproject fail for LIR rasters
         with rasterio.open(p) as src:
@@ -1134,7 +1216,7 @@ def open_rasterio_multiple(
 
 
 def getresolution(data: xarray.DataArray) -> Tuple[float, float]:
-    """ Return absolution value of resolution in x and y axes """
+    """Return absolution value of resolution in x and y axes"""
     resx = float(abs(data.coords['x'][1] - data.coords['x'][0]))
     resy = float(abs(data.coords['y'][1] - data.coords['y'][0]))
     return resx, resy
@@ -1157,8 +1239,8 @@ def coords_to_bounds_transform(
 
     resx = float(abs(coords['x'][1] - coords['x'][0]))
     resy = float(abs(coords['y'][1] - coords['y'][0]))
-    resx2 = resx / 2.
-    resy2 = resy / 2.
+    resx2 = resx / 2.0
+    resy2 = resy / 2.0
 
     x_min = float(coords['x'][0] - resx2)
     x_max = float(coords['x'][-1] - resx2 + resx)  # why not + resx2
