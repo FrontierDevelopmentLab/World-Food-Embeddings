@@ -19,36 +19,13 @@ from wfe.models.modules.unet3d_encoder import UNet3DEncoder
 from wfe.models.ssl_online import SSLOnlineEvaluator
 
 
-if __name__ == '__main__':
+def main(args):
     '''
     ## 6 mins / patch
     python train_embeddings_3D.py --gpus -1 --batch_size 8 --num_workers 8 --cache_path /mnt/cache --online_val_every_n_epoch 5
     '''
 
     pl.seed_everything(1337)
-
-    # Args ###################################################
-
-    parser = ArgumentParser()
-    parser = pl.Trainer.add_argparse_args(parser)  # Trainer-specific args
-    # parser = LitModel.add_model_specific_args(parser)  # PL model-specific args
-    parser = ArgumentParser(
-        parents=[parser],
-        conflict_handler='resolve',
-        add_help=False,
-    )
-    parser.add_argument('--accelerator', type=str, default='ddp')
-    parser.add_argument('--gpus', type=str, default=None)
-    parser.add_argument('--max_epochs', type=int, default=200)
-    parser.add_argument('--name', type=str, default='')
-    parser.add_argument('--num_workers', default=0, type=int)
-    parser.add_argument('--batch_size', default=8, type=int)
-    parser.add_argument('--online_max_epochs', type=int, default=5)
-    parser.add_argument('--online_val_every_n_epoch', type=int, default=5)
-    parser.add_argument('--cache_path', default=None, type=str)
-    parser.add_argument('--chip_size', default=224, type=int)
-    args = parser.parse_args()
-    print(args)
 
     # Data ###################################################
 
@@ -157,3 +134,31 @@ if __name__ == '__main__':
     )
 
     trainer.fit(model, datamodule=sdm)
+
+
+if __name__ == '__main__':
+
+    # Args ###################################################
+
+    parser = ArgumentParser()
+    parser = pl.Trainer.add_argparse_args(parser)  # Trainer-specific args
+    # parser = LitModel.add_model_specific_args(parser)  # PL model-specific args
+    parser = ArgumentParser(
+        parents=[parser],
+        conflict_handler='resolve',
+        add_help=False,
+    )
+    parser.add_argument('--accelerator', type=str, default='ddp')
+    parser.add_argument('--gpus', type=str, default=None)
+    parser.add_argument('--max_epochs', type=int, default=200)
+    parser.add_argument('--name', type=str, default='')
+    parser.add_argument('--num_workers', default=0, type=int)
+    parser.add_argument('--batch_size', default=8, type=int)
+    parser.add_argument('--online_max_epochs', type=int, default=5)
+    parser.add_argument('--online_val_every_n_epoch', type=int, default=5)
+    parser.add_argument('--cache_path', default=None, type=str)
+    parser.add_argument('--chip_size', default=224, type=int)
+    args = parser.parse_args()
+    print(args)
+
+    main(args)
