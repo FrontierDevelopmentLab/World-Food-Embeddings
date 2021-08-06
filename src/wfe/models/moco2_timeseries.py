@@ -30,14 +30,7 @@ class MocoV2(LightningModule):
 
         # create the encoders
         self.encoder_q = base_encoder
-        # nn.Sequential(
-        #   *list(self.encoder_q.children())[:]
-        # )
-
         self.encoder_k = deepcopy(self.encoder_q)
-        # nn.Sequential(
-        #   *list(self.encoder_q.children())[:]
-        # )
 
         for param_q, param_k in zip(
             self.encoder_q.parameters(), self.encoder_k.parameters(),
@@ -236,8 +229,8 @@ class MocoV2(LightningModule):
         neg_logits = output[0][:, 1:].mean()*self.hparams.softmax_temperature
         log = {
             'val/loss': loss,
-            'val/pos_dot': pos_logits,  # mean value of the dot products of the positives  (should be close to one)
-            'val/neg_dot': neg_logits,  # mean value of the dot products of the negatives   (should be close to zero)
+            'val/pos_dot': pos_logits,  # mean dot product of positives  (should be close to one)
+            'val/neg_dot': neg_logits,  # mean dot product of negatives  (should be close to zero)
             'val/dif_dot': pos_logits - neg_logits,
         }
         for i, acc in enumerate(accuracies):
@@ -278,8 +271,6 @@ class MocoV2(LightningModule):
         parser.add_argument('--momentum', type=float, default=0.9)
         parser.add_argument('--weight_decay', type=float, default=1e-4)
         parser.add_argument('--batch_size', type=int, default=256)
-        #factor=self.hparams.learning_rate_decay,
-        #patience=self.hparams.learning_rate_patience,
         return parser
 
 
