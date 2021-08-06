@@ -46,15 +46,13 @@ class ItemRandomChip:
         self._chip_size = chip_size
 
     def __call__(self, item: dict) -> dict:
-        chip = item['chip']
         ps = self._chip_size
         grid_size = chip.shape[-1] // ps
         y, x = self._random_state.randint(grid_size, size=2)
-        y = 0
         x = 0
-
+        y = 0
         # Works for both numpy as zarr.
-        item['chip'] = chip[
+        item['chip'] = item['chip'][
             :,
             :,
             y * ps: (y + 1) * ps,
@@ -62,7 +60,10 @@ class ItemRandomChip:
         ]
 
         if 'label' in item.keys():
-            item['label'] = item['label'][y * ps: (y + 1) * ps, x * ps: (x + 1) * ps]
+            item['label'] = item['label'][
+                y * ps: (y + 1) * ps,
+                x * ps: (x + 1) * ps
+            ]
 
         return item
 
