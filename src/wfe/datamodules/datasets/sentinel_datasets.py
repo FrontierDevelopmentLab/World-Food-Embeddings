@@ -59,7 +59,10 @@ S2_STD = np.array(
 
 
 def normalize_path(path):
-    return '/'.join(path.split('//')[1].split('/')[1:-1])
+    if '//' in path:
+        return '/'.join(path.split('//')[1].split('/')[1:-1])
+    else:
+        return '/'.join(path.split('/')[1:-1])
 
 
 def save_item(item, path):
@@ -123,14 +126,16 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         self.transform = transform
 
         self._cache_dict = {}
-        logger.info(f'Populating {self._split} cache dict for df in GPU of len {len(self._df)}...')
+        logger.info(
+            f'Populating {self._split} cache dict for df in GPU of len {len(self._df)}...')
         res = {}
         for i in range(len(self._df)):
             row = self._df.iloc[i]
             path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{eval(row.chip_start)}'
             if os.path.exists(f'{path}/chip.npz'):
                 res[path] = True
-        logger.info(f'There are {len(res)} of {len(self._df)} cached chips for {self._split}.')
+        logger.info(
+            f'There are {len(res)} of {len(self._df)} cached chips for {self._split}.')
         self._cache_dict = res
 
     def per_worker_init(self, n_workers: int = 1) -> None:
@@ -184,7 +189,8 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         perc_path = 'percentiles_0to100_5incr'.join(
             df_row['chip_path'].rsplit('data', 1),
         )
-        timestamps_path = '/'.join(df_row['chip_path'].split('/')[:-2]) + '/timestamps'
+        timestamps_path = '/'.join(df_row['chip_path'].split('/')
+                                   [:-2]) + '/timestamps'
 
         item['mask'] = self.load_array(mask_path)
         item['perc'] = self.load_array(perc_path)
@@ -210,7 +216,8 @@ class SentinelTimeSeriesCSVDataset(Dataset):
             # Read from cache
             else:
                 try:
-                    sample = load_item(path=cache_path, offset_x=0, offset_y=0, size=self._chip_size)
+                    sample = load_item(
+                        path=cache_path, offset_x=0, offset_y=0, size=self._chip_size)
                 except Exception as e:
                     logger.error(f'Error loading item in {cache_path} {e}')
         else:  # no cache
@@ -296,13 +303,16 @@ class CSVDatasetBuilder:
         self._factor = self._zarr_patch_size // self._chip_size
         self._slice_indexes = list(
             itertools.product(
-                range(0, self._zarr_patch_size - self._chip_size + 1, self._chip_size),
-                range(0, self._zarr_patch_size - self._chip_size + 1, self._chip_size),
+                range(0, self._zarr_patch_size -
+                      self._chip_size + 1, self._chip_size),
+                range(0, self._zarr_patch_size -
+                      self._chip_size + 1, self._chip_size),
             ),
         )
         self._shuffle = shuffle
         self._zarr_labels_root_dirs = zarr_labels_root_dirs
-        self._groups = [open_zarr_group(root_dir, token) for root_dir in zarr_root_dirs]
+        self._groups = [open_zarr_group(root_dir, token)
+                        for root_dir in zarr_root_dirs]
         self._split = split
         self._patches = itertools.chain(*self._create_patch_gen())
 
@@ -326,7 +336,8 @@ class CSVDatasetBuilder:
             val = df.iloc[i1:i2]
             test = df.iloc[i2:]
 
-        logger.info(f'Instances split ------ train:{len(train)}, val:{len(val)}, test:{len(test)}')
+        logger.info(
+            f'Instances split ------ train:{len(train)}, val:{len(val)}, test:{len(test)}')
 
         train['split'] = 'train'
         val['split'] = 'val'
