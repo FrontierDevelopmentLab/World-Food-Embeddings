@@ -4,6 +4,10 @@ from typing import Dict
 from typing import List
 from typing import Optional
 
+import dask.array
+from datetime import datetime as dt
+from datetime import timedelta
+import kornia.augmentation as K
 import numpy as np
 import torch
 from numpy.random import RandomState
@@ -12,6 +16,48 @@ from skimage.exposure import rescale_intensity
 from skimage.filters import gaussian
 from torchvision import transforms
 from torchvision.transforms import Normalize
+
+def maybe_load(item, idxs, vis_saturation, saturation_threshold, _return='array'):
+    """
+    1. Randomly select from idxs, 
+    2. load the array and check the saturation. 
+    3. If the saturation doesn't exceed the threshold, return the array and the idx.
+    ... else: fail open
+    """
+    saturation=1
+    while (saturation>saturation_threshold):
+        
+        if len(idxs)>0:
+            ## there remains more samples to try
+        
+            select_idx = np.random.choice(idxs)
+            if type(item['chip'])==dask.array.core.Array:
+                load_arr = item['chip'][select_idx,...].compute().astype(np.float32)
+            else:
+                load_arr = item['chip'][select_idx,...]
+
+            saturation = get_saturation(load_arr, vis_saturation)
+            idxs.pop(idxs.index(select_idx))
+            
+        else:
+            ### fail wide open
+            #print ('no idx',item['patch_id'])
+            select_idx = np.random.choice(item['chip'].shape[0])
+            
+            if type(item['chip'])==dask.array.core.Array:
+                load_arr = item['chip'][select_idx,...].compute().astype(np.float32)
+            else:
+                load_arr = item['chip'][select_idx,...]
+
+            saturation = get_saturation(load_arr, vis_saturation)
+    
+    if _return=='idx':
+        return select_idx
+    else:
+        return load_arr
+    
+def get_saturation(arr, vis_threshold):
+    return arr.mean()/vis_threshold
 
 
 class ItemSouthEnglandRegroup:
@@ -29,6 +75,146 @@ class ItemSouthEnglandRegroup:
         item['label'] = new_labels
 
         return item
+    
+class ItemSelectSeco:
+    """Select the stack samples for SeCo.
+    > query (q): a random good timestamp;
+    > k0: good, but temporally different
+    > k1: naturally auged, temporally different
+    > k2: naturally auged, same time
+    Don't load them yet!
+    """
+    
+    def __init__(self,     
+        perc_channels: List[int] =[0,1], 
+        q_min_perc: int = 100, 
+        q_max_perc: int = 1000, 
+        nat_aug_max_perc: int = 1500, 
+        q_min_date: str = '2019-07-01',
+        q_max_date:str = '2020-02-01', 
+        temp_aug_min_offset_days:int =90,
+        temp_aug_max_offset_days:int =180,
+        temp_eq_pm_offset_days: int=30,
+        vis_saturation:int =3500,
+        good_saturation_threshold: int=0.6,
+        max_saturation_threshold: int=0.8,
+    ):
+        self._perc_channels = perc_channels
+        self._q_min_perc = q_min_perc
+        self._q_max_perc = q_max_perc
+        self._nat_aug_max_perc = nat_aug_max_perc
+        self._q_min_date = q_min_date
+        self._q_max_date = q_max_date
+        self._temp_aug_min_offset_days = temp_aug_min_offset_days
+        self._temp_aug_max_offset_days = temp_aug_max_offset_days
+        self._temp_eq_pm_offset_days = temp_eq_pm_offset_days
+        self._vis_saturation = vis_saturation
+        self._good_saturation_threshold = good_saturation_threshold
+        self._max_saturation_threshold = max_saturation_threshold
+        
+    def __call__(self,item):
+    
+        ### reduce the percentage means for the selected perc channels
+        perc_means = item['perc'][:,self._perc_channels,:].mean(axis=1)
+
+        ### get the potential query image idx
+        q_min_dt = dt.strptime(self._q_min_date, '%Y-%m-%d')
+        q_max_dt = dt.strptime(self._q_max_date, '%Y-%m-%d')
+
+        q_idxs = np.where(
+            (perc_means[:,0]>=self._q_min_perc) &
+            (perc_means[:,0]<self._q_max_perc) &
+            (item['timestamps']<q_max_dt) &
+            (item['timestamps']>=q_min_dt)
+        )[0]
+
+        q_idx = maybe_load(item, q_idxs.tolist(), self._vis_saturation, self._good_saturation_threshold, 'idx')
+
+        ### k0 -> temporally different, good
+        q_timestamp = item['timestamps'][q_idx]
+        k0_idxs = np.concatenate([
+            np.where(
+                (perc_means[:,0]>=self._q_min_perc) &
+                (perc_means[:,0]<self._q_max_perc) &
+                (item['timestamps']<item['timestamps'][q_idx]-timedelta(days=self._temp_aug_min_offset_days)) &
+                (item['timestamps']>=item['timestamps'][q_idx]-timedelta(days=self._temp_aug_max_offset_days))
+            )[0], # the seasonal before times
+            np.where(
+                (perc_means[:,0]>=self._q_min_perc) &
+                (perc_means[:,0]<self._q_max_perc) &
+                (item['timestamps']<item['timestamps'][q_idx]+timedelta(days=self._temp_aug_max_offset_days)) &
+                (item['timestamps']>=item['timestamps'][q_idx]+timedelta(days=self._temp_aug_min_offset_days))
+            )[0] # the seasonal after times
+        ])
+
+        ### k1 -> naturally auged, temporally different
+        k1_idxs = np.concatenate([
+            np.where(
+                (perc_means[:,0]>=self._q_max_perc) &
+                (perc_means[:,0]<self._nat_aug_max_perc) &
+                (item['timestamps']<item['timestamps'][q_idx]-timedelta(days=self._temp_aug_min_offset_days)) &
+                (item['timestamps']>=item['timestamps'][q_idx]-timedelta(days=self._temp_aug_max_offset_days))
+            )[0], # the seasonal before times
+            np.where(
+                (perc_means[:,0]>=self._q_max_perc) &
+                (perc_means[:,0]<self._nat_aug_max_perc) &
+                (item['timestamps']<item['timestamps'][q_idx]+timedelta(days=self._temp_aug_max_offset_days)) &
+                (item['timestamps']>=item['timestamps'][q_idx]+timedelta(days=self._temp_aug_min_offset_days))
+            )[0] # the seasonal after times
+        ])
+
+        ### k2 -> naturally auged, same time
+        k2_idxs = np.where(
+            (perc_means[:,0]>=self._q_max_perc) &
+            (perc_means[:,0]<self._nat_aug_max_perc) &
+            (item['timestamps']<q_timestamp-timedelta(days=self._temp_eq_pm_offset_days)) &
+            (item['timestamps']>=q_min_dt+timedelta(days=self._temp_eq_pm_offset_days))
+        )[0]
+
+
+        item['seco_idxs'] = {
+            'q':[q_idx],
+            'k0':k0_idxs.tolist(),
+            'k1':k1_idxs.tolist(),
+            'k2':k2_idxs.tolist(),
+        }
+
+        return item
+    
+class ItemLoadSeco:
+    
+    def __init__(
+        self,
+        vis_saturation:int =3500,
+        good_saturation_threshold:int =0.6,
+        max_saturation_threshold:int =0.8,
+    ):
+        
+        self._vis_saturation=vis_saturation
+        self._good_saturation_threshold = good_saturation_threshold
+        self._max_saturation_threshold=max_saturation_threshold
+        
+        
+    def __call__(self, item):
+    
+        saturation_thresholds = {
+            'q':self._good_saturation_threshold,
+            'k0':self._good_saturation_threshold,
+            'k1':self._max_saturation_threshold,
+            'k2':self._max_saturation_threshold
+        }
+
+        seco_arrs = np.stack([
+            maybe_load(
+                item,
+                vv,
+                self._vis_saturation,
+                saturation_thresholds[kk],
+                _return='array',
+            ) for kk,vv in item['seco_idxs'].items()
+        ])
+
+        return seco_arrs[0], [seco_arrs[1], seco_arrs[2], seco_arrs[3]]
 
 
 class ItemRandomChip:

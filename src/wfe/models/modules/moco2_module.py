@@ -14,14 +14,14 @@ from wfe.models.modules import seco_encoders
 
 class MocoV2(LightningModule):
 
-    def __init__(self, base_encoder_fn, emb_dim, num_negatives, 
+    def __init__(self, base_encoder_fn, base_encoder_params, emb_dim, num_negatives, 
                        emb_spaces=1, input_shape=224, elapsed_times=None, *args, **kwargs):
         super().__init__()
         self.save_hyperparameters()
 
         # create the encoders
-        self.encoder_q = base_encoder_fn(num_classes=self.hparams.emb_dim)
-        self.encoder_k = base_encoder_fn(num_classes=self.hparams.emb_dim)
+        self.encoder_q = base_encoder_fn(**base_encoder_params)
+        self.encoder_k = base_encoder_fn(**base_encoder_params)
 
         # remove fc layer )
         # WFE FIX: dont to this to have the desired embedding size
@@ -35,15 +35,16 @@ class MocoV2(LightningModule):
         # create the projection heads
         # WFE FIX: input and output dims for headings is the same: emb_dim
         # self.mlp_dim = 512 * (1 if base_encoder in ['resnet18', 'resnet34'] else 4)
-        self.mlp_dim = self.hparams.emb_dim * 2
+        self.mlp_dim = int(self.hparams.emb_dim // 4)
+        self.final_dim = int(self.mlp_dim//4)
         self.heads_q = nn.ModuleList([
             nn.Sequential(nn.Linear(self.hparams.emb_dim, self.mlp_dim), nn.ReLU(), 
-                          nn.Linear(self.mlp_dim, self.hparams.emb_dim))
+                          nn.Linear(self.mlp_dim, self.final_dim))
             for _ in range(emb_spaces)
         ])
         self.heads_k = nn.ModuleList([
             nn.Sequential(nn.Linear(self.hparams.emb_dim, self.mlp_dim), nn.ReLU(), 
-                          nn.Linear(self.mlp_dim, self.hparams.emb_dim))
+                          nn.Linear(self.mlp_dim, self.final_dim))
             for _ in range(emb_spaces)
         ])
 
@@ -52,7 +53,7 @@ class MocoV2(LightningModule):
             param_k.requires_grad = False  # not update by gradient
 
         # create the queue
-        self.register_buffer('queue', torch.randn(emb_spaces, emb_dim, num_negatives))
+        self.register_buffer('queue', torch.randn(emb_spaces, self.final_dim, num_negatives))
         self.queue = nn.functional.normalize(self.queue, dim=1)
 
         self.register_buffer('queue_ptr', torch.zeros(emb_spaces, 1, dtype=torch.long))
@@ -81,6 +82,7 @@ class MocoV2(LightningModule):
         batch_size = keys.shape[0]
 
         ptr = int(self.queue_ptr[queue_idx])
+        #print ('bs,numnegs',batch_size,self.hparams.num_negatives)
         assert self.hparams.num_negatives % batch_size == 0  # for simplicity
 
         # replace the keys at ptr (dequeue and enqueue)
