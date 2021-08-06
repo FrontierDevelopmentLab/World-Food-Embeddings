@@ -4,13 +4,14 @@ from itertools import chain
 
 import torch
 import torch.nn.functional as F
-from pl_bolts.metrics import precision_at_k
-from pytorch_lightning import LightningModule
 from torch import nn
 from torch import optim
+from torch.optim.lr_scheduler import ReduceLROnPlateau
+from torch.optim.lr_scheduler import ExponentialLR
 
-# Load our simple CNN3D model
-# import torchvision
+from pl_bolts.metrics import precision_at_k
+from pytorch_lightning import LightningModule
+
 
 
 class MocoV2(LightningModule):
@@ -254,7 +255,7 @@ class MocoV2(LightningModule):
                               momentum=self.hparams.momentum,
                               weight_decay=self.hparams.weight_decay,)
 
-        #scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, 0.95)
+        #scheduler = ExponentialLR(optimizer, 0.95)
         scheduler = ReduceLROnPlateau(optimizer, mode='min', verbose=True,
                                       factor=self.hparams.learning_rate_decay,
                                       patience=self.hparams.learning_rate_patience,)
