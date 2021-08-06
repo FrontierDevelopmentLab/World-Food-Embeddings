@@ -33,6 +33,7 @@ def main(args):
     preprocess = Compose(
         [
             wfetransforms.ItemBands([3, 2, 1]),
+            wfetransforms.ItemRandomChip(chip_size=100),
             wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
             wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
             wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
@@ -144,7 +145,6 @@ if __name__ == '__main__':
 
     parser = ArgumentParser()
     parser = pl.Trainer.add_argparse_args(parser)  # Trainer-specific args
-    # parser = MocoV2.add_model_specific_args(parser)  # PL model-specific args
     parser = ArgumentParser(
         parents=[parser],
         conflict_handler='resolve',
@@ -152,7 +152,7 @@ if __name__ == '__main__':
     )
     parser.add_argument('--accelerator', type=str, default='ddp')
     parser.add_argument('--gpus', type=str, default=None)
-    parser.add_argument('--max_epochs', type=int, default=200)
+    parser.add_argument('--max_epochs', type=int, default=1000)
     parser.add_argument('--name', type=str, default='')
     parser.add_argument('--num_workers', default=0, type=int)
     parser.add_argument('--batch_size', default=8, type=int)
