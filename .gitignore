@@ -137,3 +137,4 @@ notebooks/models/lightning_logs/
 *wandb
 */checkpoints_unsupervised_3DUnet/
 *checkpoints_unsupervised_3DUnet/
+*lightning_logs/
