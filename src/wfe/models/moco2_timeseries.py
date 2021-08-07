@@ -248,30 +248,30 @@ class MocoV2(LightningModule):
                               momentum=self.hparams.momentum,
                               weight_decay=self.hparams.weight_decay,)
 
-        #scheduler = ExponentialLR(optimizer, 0.95)
-        scheduler = ReduceLROnPlateau(optimizer, mode='min', verbose=True,
-                                      factor=self.hparams.learning_rate_decay,
-                                      patience=self.hparams.learning_rate_patience,)
+        scheduler = ExponentialLR(optimizer, 0.95)
+        #scheduler = ReduceLROnPlateau(optimizer, mode='min', verbose=True,
+        #                              factor=self.hparams.learning_rate_decay,
+        #                              patience=self.hparams.learning_rate_patience,)
 
         #return [optimizer], [scheduler]
         return {'optimizer': optimizer, 'lr_scheduler': scheduler, 'monitor': 'val/loss'}
 
-    @staticmethod
-    def add_model_specific_args(parent_parser):
-        parser = ArgumentParser(parents=[parent_parser], add_help=False)
-        parser.add_argument('--base_encoder', type=str, default='resnet18')
-        parser.add_argument('--emb_dim', type=int, default=128)
-        parser.add_argument('--num_workers', type=int, default=32)
-        parser.add_argument('--num_negatives', type=int, default=16384)
-        parser.add_argument('--encoder_momentum', type=float, default=0.999)
-        parser.add_argument('--softmax_temperature', type=float, default=0.07)
-        parser.add_argument('--learning_rate', type=float, default=0.0001)  # 0.03
-        parser.add_argument('--learning_rate_decay', type=float, default=0.5)
-        parser.add_argument('--learning_rate_patience', type=int, default=5)
-        parser.add_argument('--momentum', type=float, default=0.9)
-        parser.add_argument('--weight_decay', type=float, default=1e-4)
-        parser.add_argument('--batch_size', type=int, default=256)
-        return parser
+    #@staticmethod
+    #def add_model_specific_args(parent_parser):
+    #    parser = ArgumentParser(parents=[parent_parser], add_help=False)
+    #    parser.add_argument('--base_encoder', type=str, default='resnet18')
+    #    parser.add_argument('--emb_dim', type=int, default=128)
+    #    parser.add_argument('--num_workers', type=int, default=32)
+    #    parser.add_argument('--num_negatives', type=int, default=16384)
+    #    parser.add_argument('--encoder_momentum', type=float, default=0.999)
+    #    parser.add_argument('--softmax_temperature', type=float, default=0.07)
+    #    parser.add_argument('--learning_rate', type=float, default=0.0001)  # 0.03
+    #    parser.add_argument('--learning_rate_decay', type=float, default=0.5)
+    #    parser.add_argument('--learning_rate_patience', type=int, default=5)
+    #    parser.add_argument('--momentum', type=float, default=0.9)
+    #    parser.add_argument('--weight_decay', type=float, default=1e-4)
+    #    parser.add_argument('--batch_size', type=int, default=256)
+    #    return parser
 
 
 # utils
