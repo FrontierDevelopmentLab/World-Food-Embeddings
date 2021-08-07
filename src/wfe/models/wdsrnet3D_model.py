@@ -2,7 +2,6 @@ from collections import OrderedDict
 
 import numpy as np
 import torch
-from pytorch_lightning import LightningModule
 from torch import nn
 from wfe.models.modules.wdsrnet3D_blocks import conv2d_weightnorm
 from wfe.models.modules.wdsrnet3D_blocks import conv3d_weightnorm
@@ -10,7 +9,7 @@ from wfe.models.modules.wdsrnet3D_blocks import replicate_padding
 from wfe.models.modules.wdsrnet3D_blocks import ResBlockB
 
 
-class WDSRnet3D(LightningModule):
+class WDSRnet3D(nn.Module):
     def __init__(
         self,
         in_channels,
@@ -20,6 +19,7 @@ class WDSRnet3D(LightningModule):
         scale,
         timestamps,
         avg_pooling_size=2048,
+        classes=128,
     ):
         super().__init__()
 
@@ -32,7 +32,7 @@ class WDSRnet3D(LightningModule):
                             in_channels,
                             num_filters,
                             (3, 3, 3),
-                            padding='same',
+                            padding=(1, 1, 1),
                         ),
                     ),
                     ('relu1', nn.ReLU()),
@@ -57,7 +57,7 @@ class WDSRnet3D(LightningModule):
                     num_filters,
                     num_filters,
                     (3, 3, 3),
-                    padding='valid',
+                    padding=(0, 0, 0),
                 ),
             )
             self.reduction.add_module(f'reducer_relu_{i}', nn.ReLU())
@@ -71,7 +71,7 @@ class WDSRnet3D(LightningModule):
             num_filters,
             scale ** 2,
             (3, 3, 3),
-            padding='valid',
+            padding=(0, 0, 0),
         )
 
         # Residual path
@@ -95,7 +95,7 @@ class WDSRnet3D(LightningModule):
                             in_channels,
                             scale ** 2,
                             (3, 3),
-                            padding='valid',
+                            padding=(0, 0),
                         ),
                     ),
                     ('res_relu', nn.ReLU()),
@@ -105,23 +105,27 @@ class WDSRnet3D(LightningModule):
                             scale ** 2,
                             scale ** 2,
                             (3, 3),
-                            padding='same',
+                            padding=(1, 1),
                         ),
                     ),
                 ],
             ),
         )
         self.adaptive_avg_pool_3d = nn.AdaptiveAvgPool3d((avg_pooling_size, 1, 1))
+        self.fc = nn.Linear(avg_pooling_size, classes)
         self.flatten = nn.Flatten()
 
     def forward(self, x):
         mean_x = torch.mean(x, 2)
         m = self.main_path(x)
         m = self.reduction(m)
+
         m = self.upscale_conv(m)
+
         y = self.residual_path(mean_x)
+
         output = y + m.squeeze()
         output = self.adaptive_avg_pool_3d(output)
-        B, C = output.shape[:2]
-        output = output.view(B, C)  # Nx512
+        output = output.view(*output.shape[:2])  # Nx512
+        output = self.fc(output)
         return output

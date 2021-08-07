@@ -1,13 +1,11 @@
 from argparse import ArgumentParser
 from copy import deepcopy
-from itertools import chain
 
 import torch
 import torch.nn.functional as F
 from pl_bolts.metrics import precision_at_k
 from pytorch_lightning import LightningModule
 from torch import nn
-from torch import optim
 
 # Load our simple CNN3D model
 # import torchvision
@@ -128,17 +126,17 @@ class MocoV2(LightningModule):
 
         # compute key features
         v_k = []
-        for i in range(self.hparams.emb_spaces):
-            # shuffle for making use of BN
-            if self.use_ddp or self.use_ddp2:
-                img_k[i], idx_unshuffle = batch_shuffle_ddp(img_k[i])
+        with torch.no_grad():  # no gradient to keys
+            for i in range(self.hparams.emb_spaces):
+                # shuffle for making use of BN
+                if self.use_ddp or self.use_ddp2:
+                    img_k[i], idx_unshuffle = batch_shuffle_ddp(img_k[i])
 
-            with torch.no_grad():  # no gradient to keys
-                v_k.append(self.encoder_k(img_k[i]))
+                    v_k.append(self.encoder_k(img_k[i]))
 
-            # undo shuffle
-            if self.use_ddp or self.use_ddp2:
-                v_k[i] = batch_unshuffle_ddp(v_k[i], idx_unshuffle)
+                # undo shuffle
+                if self.use_ddp or self.use_ddp2:
+                    v_k[i] = batch_unshuffle_ddp(v_k[i], idx_unshuffle)
 
         logits = []
         for i in range(self.hparams.emb_spaces):
@@ -190,7 +188,7 @@ class MocoV2(LightningModule):
             img_q = batch['q']
             img_k = batch['k'][0]  # first item in the list of k's
         #img_q = batch[:, 0].clone()
-        #img_k = batch[:, 1:].clone().squeeze(dim=1)  # squeeze number-of-timeseries dimension
+        # img_k = batch[:, 1:].clone().squeeze(dim=1)  # squeeze number-of-timeseries dimension
         if self.hparams.emb_spaces == 1 and isinstance(img_k, torch.Tensor):
             img_k = [img_k]
 
@@ -223,7 +221,7 @@ class MocoV2(LightningModule):
             img_q = batch['q']
             img_k = batch['k'][0]  # first item in the list of k's
         #img_q = batch[:, 0].clone()
-        #img_k = batch[:, 1:].clone().squeeze(dim=1)  # squeeze number-of-timeseries dimension
+        # img_k = batch[:, 1:].clone().squeeze(dim=1)  # squeeze number-of-timeseries dimension
         if self.hparams.emb_spaces == 1 and isinstance(img_k, torch.Tensor):
             img_k = [img_k]
 
@@ -250,15 +248,14 @@ class MocoV2(LightningModule):
         return loss
 
     def configure_optimizers(self):
-        params = chain(self.encoder_q.parameters(), self.heads_q.parameters())
-        optimizer = optim.SGD(
-            params,
+
+        optimizer = torch.optim.SGD(
+            self.parameters(),
             self.hparams.learning_rate,
             momentum=self.hparams.momentum,
             weight_decay=self.hparams.weight_decay,
         )
-        scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, 0.95)
-        return [optimizer], [scheduler]
+        return optimizer
 
     @staticmethod
     def add_model_specific_args(parent_parser):

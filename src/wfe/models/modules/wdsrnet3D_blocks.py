@@ -1,10 +1,54 @@
+import torch
+import torch.nn as nn
 import torch.nn.functional as F
-from torch import nn
-from torch.nn.utils import weight_norm
+from torch.nn import Parameter
 
 
-def conv3d_weightnorm(in_channels, out_channels, kernel_size, padding='same', **kwargs):
-    return weight_norm(
+class WeightNorm(nn.Module):
+    append_g = '_g'
+    append_v = '_v'
+
+    def __init__(self, module, weights=['weight']):
+        super().__init__()
+        self.module = module
+        self.weights = weights
+        self._reset()
+
+    def _reset(self):
+        for name_w in self.weights:
+            w = getattr(self.module, name_w)
+
+            # construct g,v such that w = g/||v|| * v
+            g = torch.norm(w)
+            v = w/g.expand_as(w)
+            g = Parameter(g.data)
+            v = Parameter(v.data)
+            name_g = name_w + self.append_g
+            name_v = name_w + self.append_v
+
+            # remove w from parameter list
+            del self.module._parameters[name_w]
+
+            # add g and v as new parameters
+            self.module.register_parameter(name_g, g)
+            self.module.register_parameter(name_v, v)
+
+    def _setweights(self):
+        for name_w in self.weights:
+            name_g = name_w + self.append_g
+            name_v = name_w + self.append_v
+            g = getattr(self.module, name_g)
+            v = getattr(self.module, name_v)
+            w = v*(g/torch.norm(v)).expand_as(v)
+            setattr(self.module, name_w, w)
+
+    def forward(self, *args):
+        self._setweights()
+        return self.module.forward(*args)
+
+
+def conv3d_weightnorm(in_channels, out_channels, kernel_size, padding=(1, 1, 1), **kwargs):
+    return WeightNorm(
         nn.Conv3d(
             in_channels=in_channels,
             out_channels=out_channels,
@@ -15,8 +59,8 @@ def conv3d_weightnorm(in_channels, out_channels, kernel_size, padding='same', **
     )
 
 
-def conv2d_weightnorm(in_channels, out_channels, kernel_size, padding='same', **kwargs):
-    return weight_norm(
+def conv2d_weightnorm(in_channels, out_channels, kernel_size, padding=(1, 1), **kwargs):
+    return WeightNorm(
         nn.Conv2d(
             in_channels=in_channels,
             out_channels=out_channels,
@@ -45,13 +89,13 @@ class ResBlockB(nn.Module):
         super().__init__()
         expansion = num_filters * expansion
         self.conv3d_1 = conv3d_weightnorm(
-            in_channels, expansion, 1, padding='same',
+            in_channels, expansion, 1, padding=(0, 0, 0),
         )
         self.conv3d_2 = conv3d_weightnorm(
-            expansion, int(num_filters * linear), 1, padding='same',
+            expansion, int(num_filters * linear), 1, padding=(0, 0, 0),
         )
         self.conv3d_3 = conv3d_weightnorm(
-            int(num_filters * linear), num_filters, kernel_size, padding='same',
+            int(num_filters * linear), num_filters, kernel_size, padding=(1, 1, 1),
         )
         self.relu = nn.ReLU()
 

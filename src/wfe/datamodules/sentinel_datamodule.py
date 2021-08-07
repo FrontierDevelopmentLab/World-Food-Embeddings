@@ -46,6 +46,9 @@ class SentinelDataModule(LightningDataModule):
         cache_path: Optional[str] = None,
         max_train_size: Optional[int] = None,
         max_val_size: Optional[int] = None,
+        prefetch_factor: int = 2,
+        persistent_workers: bool = False,
+        pin_memory: bool = False,
     ):
         """Init the SentinelDataModule
 
@@ -66,6 +69,7 @@ class SentinelDataModule(LightningDataModule):
             cache_path (Optional[str], optional): Path in local disk to store preprocessed cache data.
             max_train_size (Optional[int], optional): Max size of train data (will be sampled)
             max_val_size (Optional[int], optional): Max size of val data (will be sampled)
+            prefetch_factor (int): number of batches to prefetch
         """
         super().__init__()
         self.zarr_root_dirs = zarr_root_dirs
@@ -84,6 +88,9 @@ class SentinelDataModule(LightningDataModule):
         self.cache_path = cache_path
         self.max_train_size = max_train_size
         self.max_val_size = max_val_size
+        self.prefetch_factor = prefetch_factor
+        self.persistent_workers = persistent_workers
+        self.pin_memory = pin_memory
 
     def prepare_data(self):
         if self.cache_path:
@@ -140,7 +147,9 @@ class SentinelDataModule(LightningDataModule):
             worker_init_fn=worker_init_fn,
             drop_last=True,
             shuffle=True,
-            pin_memory=True,
+            pin_memory=self.pin_memory,
+            prefetch_factor=self.prefetch_factor,
+            persistent_workers=self.persistent_workers,
         )
 
     def val_dataloader(self):
@@ -151,5 +160,7 @@ class SentinelDataModule(LightningDataModule):
             worker_init_fn=worker_init_fn,
             drop_last=True,
             shuffle=False,
-            pin_memory=True,
+            pin_memory=self.pin_memory,
+            prefetch_factor=self.prefetch_factor,
+            persistent_workers=self.persistent_workers,
         )

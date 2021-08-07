@@ -43,9 +43,6 @@ class ItemRandomChip:
         ps = self._chip_size
         grid_size = chip.shape[-1] // ps
         y, x = self._random_state.randint(grid_size, size=2)
-        y = 0
-        x = 0
-
         # Works for both numpy as zarr.
         item['chip'] = chip[
             :,
@@ -56,6 +53,35 @@ class ItemRandomChip:
 
         if 'label' in item.keys():
             item['label'] = item['label'][y * ps: (y + 1) * ps, x * ps: (x + 1) * ps]
+
+        return item
+
+
+class ItemRandomKeys:
+    """Extract a random chip of a zarr array."""
+
+    def __init__(self, chip_size, key_name, seed: int = 1337):
+        self._random_state = RandomState(seed)
+        self._chip_size = chip_size
+        self._key_name = key_name
+
+    def __call__(self, item: dict) -> dict:
+        chip = item['chip']
+        ps = self._chip_size
+        grid_size = chip.shape[-1] // ps
+        y, x = self._random_state.randint(grid_size, size=2)
+
+        # Works for both numpy as zarr.
+        item[self._key_name] = chip[
+            :,
+            :,
+            y * ps: (y + 1) * ps,
+            x * ps: (x + 1) * ps,
+        ]
+        if self._key_name == 'k':
+            item[self._key_name] = [
+                item[self._key_name],
+            ]
 
         return item
 
@@ -404,7 +430,9 @@ def allbands_random_grayscale(img, prob, verbose=False):
         if verbose:
             print('grayscale')
         img = np.repeat(
-            img.mean(axis=0)[None, :, :], repeats=img.shape[0], axis=0,
+            img.mean(axis=0)[None, :, :],
+            repeats=img.shape[0],
+            axis=0,
         ).astype(img.dtype)
 
     return img
