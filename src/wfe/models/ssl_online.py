@@ -1,27 +1,36 @@
-import torch
-from pl_bolts.models.self_supervised.evaluator import SSLEvaluator
-from pytorch_lightning import Callback
-from sklearn.metrics import average_precision_score
-from torch import nn
+from collections import OrderedDict
+from typing import Iterator
+from typing import List
+from typing import Optional
+from typing import Tuple
 from tqdm import trange, tqdm
+import torch
+from torch import nn
+from torch import Tensor
+from torch.utils.data import DataLoader
+
+import pytorch_lightning as pl
+from pl_bolts.models.self_supervised.evaluator import SSLEvaluator
+#from sklearn.metrics import average_precision_score
 
 
 
-class SSLOnlineEvaluator(Callback):
+class SSLOnlineEvaluator(pl.Callback):
 
     def __init__(
         self,
-        datamodule,
-        z_dim,
+        datamodule: pl.LightningDataModule,
+        z_dim: int,
         batch_size: int = 1,
         num_workers: int = 0,
         max_epochs: int = 10,
         check_val_every_n_epoch: int = 1,
-        only_device: str = None,
+        only_device: Optional[str] = None,
         cache_embeddings: bool = True,
-        limit_train_batches: int = None,
-        limit_val_batches: int = None,
+        limit_train_batches: Optional[int] = None,
+        limit_val_batches: Optional[int] = None,
     ) -> None:
+
         self.z_dim = z_dim
         self.max_epochs = max_epochs
         self.check_val_every_n_epoch = check_val_every_n_epoch
@@ -36,22 +45,31 @@ class SSLOnlineEvaluator(Callback):
         self.limit_val_batches = limit_val_batches
 
         self.criterion = nn.L1Loss()
+        self.metric = self.criterion
         #self.metric = lambda output, target: average_precision_score(target, output, average='micro') * 100.0
-        self.metric = lambda output, target: self.criterion(target, output)
 
-    def _cache_fn(self, pl_module):
-        def _cache_dataloader(dataloader, limit_batches, desc: str) -> list:
-            f = pl_module.encoder_q
-            cache = []
+
+    def process_batch(self, batch: dict, pl_module: pl.LightningModule) -> Tuple[Tensor, Tensor]:
+        ''' Encodes chips and moves embeddings and label to device. '''
+        x = batch['chip'].to(device)
+        y = batch['label'][:, None].to(pl_module.device)
+        with torch.no_grad():
+            z = pl_module.encoder_q(x).detach()
+        return (z, y)
+
+
+    def cache_func(self, pl_module: pl.LightningModule) -> None:
+        ''' Caches data from the train and validation dataloaders. '''
+
+        def _cache_dataloader(dataloader: DataLoader, limit_batches: Optional[int], desc: str) -> List[Tensor]:
+            cache = OrderedDict()  # order of insertion matters
             for i, batch in enumerate(tqdm(dataloader, desc=desc, total=limit_batches)):
-                x = batch['chip']
-                x = x.to(pl_module.device)
-                with torch.no_grad():
-                    z = f(x).detach()
-                cache.append(z)
+                cache[i] = self.process_batch(batch, pl_module)
                 if limit_batches is not None and i + 1 == limit_batches:
                     break
             return cache
+
+        breakpoint()
         self.train_cache = _cache_dataloader(dataloader=self.train_dataloader,
                                              limit_batches=self.limit_train_batches,
                                              desc=f'Caching train embeddings...')
@@ -59,84 +77,91 @@ class SSLOnlineEvaluator(Callback):
                                            limit_batches=self.limit_val_batches,
                                            desc=f'Caching val embeddings...')
 
-    def on_pretrain_routine_start(self, trainer, pl_module):
 
+    def on_pretrain_routine_start(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
         if self.only_device is None or pl_module.device == torch.device(self.only_device):
-
-            self.linear_probe = SSLEvaluator(
-                n_input=self.z_dim,
-                n_classes=1,  # self.datamodule.num_classes,
-                n_hidden=None,
-            ).to(pl_module.device)
+            self.linear_probe = SSLEvaluator(n_input=self.z_dim,
+                                             n_classes=1,  # self.datamodule.num_classes,
+                                             n_hidden=None).to(pl_module.device)
             self.optimizer = torch.optim.Adam(self.linear_probe.parameters(), lr=1e-3)
 
-    def on_epoch_end(self, trainer, pl_module):
 
-        if self.only_device is None or pl_module.device == torch.device(self.only_device):
+    def on_epoch_end(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
 
-            if (trainer.current_epoch + 1) % self.check_val_every_n_epoch != 0:
-                return
+        breakpoint()
+        device = pl_module.device
 
-            f = pl_module.encoder_q
+        if (self.only_device is not None) and (device != torch.device(self.only_device)):
+            return
 
+        if (trainer.current_epoch + 1) % self.check_val_every_n_epoch != 0:
+            return
+
+#         def _get_processed_batch(
+#             index: int,
+#             cache: OrderedDict,
+#             batch: dict,
+#         ) -> Tuple[Tensor, Tensor]:
+#             ''' Get processed batch (encoded chip, and its label), from cache if it exists. '''
+#             if self.cache_embeddings and (i in cache):
+#                 return cache[i]
+#             else:
+#                 return process_batch(batch, pl_module)
+
+        def _yield_processed_batch(
+            iter_dataloader: Iterator[DataLoader],
+            iter_cache: Iterator[OrderedDict],
+        ) -> Tuple[Tensor, Tensor]:
+            ''' Yields processed batch (encoded chip, and its label), from cache if it exists. '''
             if self.cache_embeddings:
-                self._cache_fn(pl_module)  # cache train and val embeddings
-                print(len(self.train_cache))
-                print(len(self.val_cache))
+                yield next(iter_cache)
+            else:
+                batch = next(iter_dataloader)
+                batch = self.process_batch(batch, pl_module)
+                yield batch
 
-            self.linear_probe.train()
+        def _epoch(dataloader: DataLoader, limit_batches: int, cache: dict, train: bool) -> None:
+            ''' Runs a train or validation epoch of the online evaluator. '''
+
             loss = 0
+            metrics = []
 
-            for _ in trange(self.max_epochs, unit=" epochs"):
+            iter_dl = iter(dataloader)
+            iter_cache = iter(cache)
+            #for i, batch in enumerate(tqdm(dataloader, desc=f'{loss:.3f}', total=limit_batches)):
+            for i in tqdm(range(len(dataloader)), desc=f'{loss:.2f}'):
+                if (limit_batches is not None) and (i == limit_batches):
+                    break
+                #z, y = _get_processed_batch(i, cache, batch)
+                z, y = _yield_processed_batch(iter_dl, iter_cache)
+                logits = self.linear_probe(z)
+                y_hat = torch.sigmoid(logits)
 
-                for i, batch in enumerate(tqdm(self.train_dataloader, desc=f'{loss:.3f}', total=self.limit_train_batches)):
+                loss = self.criterion(y_hat, y)
+                metrics.append(self.metric(y_hat, y))
 
-                    y = batch['label'].to(pl_module.device)[:, None]
-
-                    if self.cache_embeddings:
-                        z = self.train_cache[i]
-                    else:
-                        x = batch['chip'].to(pl_module.device)
-                        with torch.no_grad():
-                            z = f(x)
-                        z = z.detach()
-
-                    preds = self.linear_probe(z)
-                    loss = self.criterion(preds, y)
-
+                if train:
                     loss.backward()
                     self.optimizer.step()
                     self.optimizer.zero_grad()
 
-                    if self.limit_train_batches is not None and i + 1 == self.limit_train_batches:
-                        break
+            metric = torch.tensor(metrics).mean()
+            logged_metrics = {('train' if train else 'val') +'/online_metric': metric,}
+            trainer.logger_connector.log_metrics(logged_metrics, {})
+            trainer.logger_connector.add_progress_bar_metrics(logged_metrics)
 
-            self.linear_probe.eval()
-            metrics_per_batch = []
+        if self.cache_embeddings:
+            self.cache_func(pl_module)  # cache the train and val embeddings
 
-            for i, batch in enumerate(tqdm(self.val_dataloader, total=self.limit_val_batches)):
+        self.linear_probe.train()
+        for _ in trange(self.max_epochs, unit=" epochs"):
+            _epoch(dataloader=self.train_dataloader,
+                   limit_batches=self.limit_train_batches,
+                   cache=self.train_cache,
+                   train=True)
 
-                y = batch['label'][:, None]
-                if self.cache_embeddings:
-                    z = self.val_cache[i]
-                else:
-                    x = batch['chip'].to(pl_module.device)
-                    with torch.no_grad():
-                        z = f(x)
-                    z = z.detach()
-
-                preds = self.linear_probe(z).detach().cpu()
-                #preds = torch.sigmoid(logits).detach().cpu()
-                batch_metric = self.metric(preds, y)
-                metrics_per_batch.append(batch_metric)
-
-                if self.limit_val_batches is not None and i + 1 == self.limit_val_batches:
-                    break
-
-            total_metric = torch.mean(torch.tensor(metrics_per_batch))
-
-            metrics = {
-                'val/online_metric': total_metric,
-            }
-            trainer.logger_connector.log_metrics(metrics, {})
-            trainer.logger_connector.add_progress_bar_metrics(metrics)
+        self.linear_probe.eval()
+        _epoch(dataloader=self.val_dataloader,
+               limit_batches=self.limit_val_batches,
+               cache=self.val_cache,
+               train=False)
