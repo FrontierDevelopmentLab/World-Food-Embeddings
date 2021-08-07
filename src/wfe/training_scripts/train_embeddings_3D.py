@@ -46,6 +46,7 @@ if __name__ == '__main__':
     parser.add_argument('--online_val_every_n_epoch', type=int, default=5)
     parser.add_argument('--cache_path', default=None, type=str)
     parser.add_argument('--chip_size', default=224, type=int)
+    parser.add_argument('--learning_rate', type=float, default=0.001)  # 0.03
     args = parser.parse_args()
     #print(args)
 
@@ -110,16 +111,16 @@ if __name__ == '__main__':
         base_encoder=encoder,
         encoder_output_dim=512,
         emb_dim=128,
-        num_workers=8,
+        #num_workers=8,
         num_negatives=(4 * args.batch_size * 16),  # multiple of effective batch size (with ddp, GPUS x batch_size)
         encoder_momentum=0.999,
         softmax_temperature=0.07,
-        learning_rate=0.03,  #0.0001
+        learning_rate=args.learning_rate,  # 0.03
         learning_rate_decay=0.5,
-        learning_rate_patience=0.9,
+        learning_rate_patience=5,
         momentum=0.9,
         weight_decay=1e-4,
-        batch_size=args.batch_size,
+        #batch_size=args.batch_size,
         emb_spaces=1,
     )
 
@@ -127,14 +128,15 @@ if __name__ == '__main__':
 
     wandb_logger = WandbLogger(name='Unsupervised Unet3d embeddings', project='UNET3D', entity='wfe')
 
-    checkpoint_callback = ModelCheckpoint(
-        monitor='val/loss',
-        save_top_k=1,
-        verbose=True,
-        dirpath='./lightning_logs/',
-        filename=f'{args.name or wandb_logger.experiment.id}_' + '{epoch:02d}-{val_loss:.3f}',
-        mode='min',
-    )
+    checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_unsupervised_3DUnet', filename='{epoch}')
+    #checkpoint_callback = ModelCheckpoint(
+    #    monitor='val/loss',
+    #    save_top_k=1,
+    ##    verbose=True,
+    #    dirpath='./lightning_logs/',
+    #    filename=f'{args.name or wandb_logger.experiment.id}_' + '{epoch:02d}-{val_loss:.3f}',
+    #    mode='min',
+    #)
 
     online_evaluator = SSLOnlineEvaluator(
         datamodule=sdm,
@@ -145,7 +147,7 @@ if __name__ == '__main__':
         check_val_every_n_epoch=args.online_val_every_n_epoch,
         only_device='cuda:0',
         limit_train_batches=100//args.batch_size,
-        limit_val_batches=100//args.batch_size,
+        limit_val_batches=1000//args.batch_size,
     )
 
     trainer = pl.Trainer.from_argparse_args(
