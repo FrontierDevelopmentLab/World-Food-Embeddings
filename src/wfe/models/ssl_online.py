@@ -3,16 +3,17 @@ from typing import Iterator
 from typing import List
 from typing import Optional
 from typing import Tuple
-from tqdm import trange, tqdm
+from tqdm import tqdm
+from tqdm import trange
 import torch
 from torch import nn
 from torch import Tensor
 from torch.utils.data import DataLoader
 
 import pytorch_lightning as pl
+from pytorch_lightning import Callback
 from pl_bolts.models.self_supervised.evaluator import SSLEvaluator
 #from sklearn.metrics import average_precision_score
-
 
 
 class SSLOnlineEvaluator(pl.Callback):
@@ -39,8 +40,8 @@ class SSLOnlineEvaluator(pl.Callback):
         self.val_dataloader = self.datamodule.val_dataloader(batch_size=batch_size, num_workers=num_workers)
         self.only_device = only_device  # only this device will run the inner-loop
         self.cache_embeddings = cache_embeddings
-        self.train_cache = []
-        self.val_cache = []
+        self.train_cache: List = []
+        self.val_cache: List = []
         self.limit_train_batches = limit_train_batches
         self.limit_val_batches = limit_val_batches
 

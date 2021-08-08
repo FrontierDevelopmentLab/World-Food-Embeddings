@@ -19,9 +19,11 @@ class SegmentationModel(LightningModule):
         return res
 
     def training_step(self, batch, batch_idx):
-        img_stack = batch[0]
-        label = batch[1]
+        img_stack = batch['chip']
+        label = batch['label']
         pred = self(img_stack)
+        if len(pred.shape) == 4:
+            pred = pred.squeeze(1)
         loss = self.criterion(pred, label)
 
         sig_pred = torch.sigmoid(pred)
@@ -33,9 +35,11 @@ class SegmentationModel(LightningModule):
         return loss
 
     def validation_step(self, batch, batch_idx):
-        img_stack = batch[0]
-        label = batch[1]
+        img_stack = batch['chip']
+        label = batch['label']
         pred = self(img_stack)
+        if len(pred.shape) == 4:
+            pred = pred.squeeze(1)
         loss = self.criterion(pred, label)
 
         sig_pred = torch.sigmoid(pred)

@@ -76,7 +76,7 @@ if __name__ == '__main__':
             wfetransforms.SliceMonths(months=24),  # we need two years, then will be split into q and k
             wfetransforms.Permute(keys=['chip'], dims=[1, 0, 2, 3]),  # (B, C, T, H, W)
             wfetransforms.TimeSeriesQueryAndKey(months=12),
-            wfetransforms.ItemDropKey(['timestamps',])
+            wfetransforms.ItemDropKey(['timestamps']),
         ],
     )
 

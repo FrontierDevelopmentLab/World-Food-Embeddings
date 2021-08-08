@@ -27,7 +27,6 @@ def worker_init_fn(worker_id):
         dataset_obj.per_worker_init(n_workers=worker_info.num_workers)
 
 
-
 class SentinelDataModule(LightningDataModule):
     def __init__(
         self,
@@ -44,12 +43,15 @@ class SentinelDataModule(LightningDataModule):
         batch_size: int = 32,
         num_workers: int = 16,
         token: Optional[str] = None,
-        cache_path: str = None,
+        cache_path: Optional[str] = None,
+        max_train_size: Optional[int] = None,
+        max_val_size: Optional[int] = None,
     ):
-        """Init the SentinelSupervisedDataModule
+        """Init the SentinelDataModule
 
         Args:
             zarr_root_dirs (List[str]): the zarr datasets root dirs
+            zarr_labels_root_dirs (List[str]): the zarr datasets labels root dirs
             csv_file (str): csv file where to store/load the chip dataset
             zarr_patch_size (int): the patch size in the zarr source
             chip_size (int): the chip size to extract from zarr patches
@@ -61,28 +63,34 @@ class SentinelDataModule(LightningDataModule):
             batch_size (int, optional): batch size. Defaults to 32.
             num_workers (int, optional): num workers for dataset
             token (Optional[str], optional): GCP auth .json token file. Defaults to None.
-            cache_path (str): cache in local disk where to store processed tensor
+            cache_path (Optional[str], optional): Path in local disk to store preprocessed cache data.
+            max_train_size (Optional[int], optional): Max size of train data (will be sampled)
+            max_val_size (Optional[int], optional): Max size of val data (will be sampled)
         """
         super().__init__()
         self.zarr_root_dirs = zarr_root_dirs
-        self.zarr_patch_size = zarr_patch_size
         self.zarr_labels_root_dirs = zarr_labels_root_dirs
+        self.zarr_patch_size = zarr_patch_size
         self.chip_size = chip_size
         self.rechunk = rechunk
         self.token = token
-        self.batch_size = batch_size
-        self.split = split
         self.preprocess = preprocess
         self.transforms = transforms
+        self.batch_size = batch_size
+        self.split = split
         self.csv_file = csv_file
         self.overwrite_csv = overwrite_csv
         self.num_workers = num_workers
         self.cache_path = cache_path
+        self.max_train_size = max_train_size
+        self.max_val_size = max_val_size
 
     def prepare_data(self):
         if self.cache_path:
             os.makedirs(self.cache_path, exist_ok=True)
-        if self.rechunk:  # called only in one GPU
+
+        # this is called only in one GPU
+        if self.rechunk:
             logger.info('Rechunking dataset...')
             raise NotImplementedError
 
@@ -97,6 +105,8 @@ class SentinelDataModule(LightningDataModule):
                 token=self.token,
             )
             self._df = csv_builder.save_csv(self.csv_file)
+        else:
+            self._df = pd.read_csv(self.csv_file)
 
     def setup(self, stage=None):
         # this is called for each GPU
@@ -108,6 +118,7 @@ class SentinelDataModule(LightningDataModule):
             transform=self.transforms,
             token=self.token,
             cache_path=self.cache_path,
+            max_size=self.max_train_size,
         )
 
         self.val_dataset = SentinelTimeSeriesCSVDataset(
@@ -118,6 +129,7 @@ class SentinelDataModule(LightningDataModule):
             transform=self.transforms,
             token=self.token,
             cache_path=self.cache_path,
+            max_size=self.max_val_size,
         )
 
     def train_dataloader(self, **kws):
@@ -126,9 +138,10 @@ class SentinelDataModule(LightningDataModule):
             batch_size=kws.get('batch_size', self.batch_size),
             num_workers=kws.get('num_workers', self.num_workers),
             shuffle=True,
-            drop_last=True,
-            pin_memory=True,
             worker_init_fn=worker_init_fn,
+            drop_last=True,
+            shuffle=True,
+            pin_memory=True,
         )
 
     def val_dataloader(self, **kws):
@@ -137,7 +150,8 @@ class SentinelDataModule(LightningDataModule):
             batch_size=kws.get('batch_size', self.batch_size),
             num_workers=kws.get('num_workers', self.num_workers),
             shuffle=kws.get('shuffle', False),
-            drop_last=True,
-            pin_memory=True,
             worker_init_fn=worker_init_fn,
+            drop_last=True,
+            shuffle=False,
+            pin_memory=True,
         )
