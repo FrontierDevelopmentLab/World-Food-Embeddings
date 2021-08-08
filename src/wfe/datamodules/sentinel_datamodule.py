@@ -121,12 +121,11 @@ class SentinelDataModule(LightningDataModule):
         )
 
     def train_dataloader(self, **kws):
-        batch_size = kws.get('batch_size', self.batch_size)
-        batch_size = kws.get('batch_size', self.batch_size)
         return DataLoader(
             self.train_dataset,
             batch_size=kws.get('batch_size', self.batch_size),
             num_workers=kws.get('num_workers', self.num_workers),
+            shuffle=True,
             drop_last=True,
             pin_memory=True,
             worker_init_fn=worker_init_fn,
@@ -137,6 +136,7 @@ class SentinelDataModule(LightningDataModule):
             self.val_dataset,
             batch_size=kws.get('batch_size', self.batch_size),
             num_workers=kws.get('num_workers', self.num_workers),
+            shuffle=kws.get('shuffle', False),
             drop_last=True,
             pin_memory=True,
             worker_init_fn=worker_init_fn,
