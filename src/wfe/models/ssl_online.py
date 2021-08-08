@@ -51,7 +51,7 @@ class SSLOnlineEvaluator(pl.Callback):
 
     def process_batch(self, batch: dict, pl_module: pl.LightningModule) -> Tuple[Tensor, Tensor]:
         ''' Encodes chips and moves embeddings and label to device. '''
-        x = batch['chip'].to(device)
+        x = batch['chip'].to(pl_module.device)
         y = batch['label'][:, None].to(pl_module.device)
         with torch.no_grad():
             z = pl_module.encoder_q(x).detach()
@@ -69,7 +69,6 @@ class SSLOnlineEvaluator(pl.Callback):
                     break
             return cache
 
-        breakpoint()
         self.train_cache = _cache_dataloader(dataloader=self.train_dataloader,
                                              limit_batches=self.limit_train_batches,
                                              desc=f'Caching train embeddings...')
@@ -88,10 +87,7 @@ class SSLOnlineEvaluator(pl.Callback):
 
     def on_epoch_end(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
 
-        breakpoint()
-        device = pl_module.device
-
-        if (self.only_device is not None) and (device != torch.device(self.only_device)):
+        if (self.only_device is not None) and (pl_module.device != torch.device(self.only_device)):
             return
 
         if (trainer.current_epoch + 1) % self.check_val_every_n_epoch != 0:
@@ -109,16 +105,19 @@ class SSLOnlineEvaluator(pl.Callback):
 #                 return process_batch(batch, pl_module)
 
         def _yield_processed_batch(
-            iter_dataloader: Iterator[DataLoader],
-            iter_cache: Iterator[OrderedDict],
+            dataloader: DataLoader,
+            cache: OrderedDict,
         ) -> Tuple[Tensor, Tensor]:
             ''' Yields processed batch (encoded chip, and its label), from cache if it exists. '''
-            if self.cache_embeddings:
-                yield next(iter_cache)
-            else:
-                batch = next(iter_dataloader)
-                batch = self.process_batch(batch, pl_module)
-                yield batch
+            iter_dl = iter(dataloader)
+            iter_cache = iter(cache.values())
+            while True:
+                if self.cache_embeddings:
+                    z, y = next(iter_cache)
+                else:
+                    batch = next(iter_dataloader)
+                    z, y = self.process_batch(batch, pl_module)
+                yield z, y
 
         def _epoch(dataloader: DataLoader, limit_batches: int, cache: dict, train: bool) -> None:
             ''' Runs a train or validation epoch of the online evaluator. '''
@@ -126,14 +125,13 @@ class SSLOnlineEvaluator(pl.Callback):
             loss = 0
             metrics = []
 
-            iter_dl = iter(dataloader)
-            iter_cache = iter(cache)
             #for i, batch in enumerate(tqdm(dataloader, desc=f'{loss:.3f}', total=limit_batches)):
-            for i in tqdm(range(len(dataloader)), desc=f'{loss:.2f}'):
+            max_batches = len(dataloader) // dataloader.batch_size
+            for i in tqdm(range(max_batches), desc=f'{loss:.2f}'):
                 if (limit_batches is not None) and (i == limit_batches):
                     break
                 #z, y = _get_processed_batch(i, cache, batch)
-                z, y = _yield_processed_batch(iter_dl, iter_cache)
+                z, y = next(_yield_processed_batch(dataloader, cache))
                 logits = self.linear_probe(z)
                 y_hat = torch.sigmoid(logits)
 
