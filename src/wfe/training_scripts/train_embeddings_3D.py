@@ -125,7 +125,7 @@ if __name__ == '__main__':
 
     wandb_logger = WandbLogger(name='Unsupervised Unet3d embeddings', project='UNET3D', entity='wfe')
 
-    checkpoint_callback = ModelCheckpoint(dirpath='./checkpoints_unsupervised_3DUnet', filename='{epoch}')
+    checkpoint_callback = ModelCheckpoint(dirpath='./lightning_logs', filename='{epoch}')
     #checkpoint_callback = ModelCheckpoint(
     #    monitor='val/loss',
     #    save_top_k=1,
@@ -143,7 +143,7 @@ if __name__ == '__main__':
         max_epochs=args.online_max_epochs,
         check_val_every_n_epoch=args.online_val_every_n_epoch,
         only_device='cuda:0',
-        limit_train_batches=100//args.batch_size,
+        limit_train_batches=500//args.batch_size,
         limit_val_batches=500//args.batch_size,  # 1000
     )
 
