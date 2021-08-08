@@ -3,6 +3,7 @@ from typing import Any
 from typing import Dict
 from typing import List
 from typing import Optional
+from typing import Tuple
 
 import numpy as np
 import torch
@@ -45,43 +46,41 @@ class ItemRandomChip:
         y, x = self._random_state.randint(grid_size, size=2)
         # Works for both numpy as zarr.
         item['chip'] = chip[
-            :,
-            :,
+            ...,
             y * ps: (y + 1) * ps,
             x * ps: (x + 1) * ps,
         ]
 
         if 'label' in item.keys():
-            item['label'] = item['label'][y * ps: (y + 1) * ps, x * ps: (x + 1) * ps]
+            item['label'] = item['label'][
+                ..., y * ps: (y + 1) * ps, x * ps: (x + 1) * ps
+            ]
 
         return item
 
 
-class ItemRandomKeys:
+class ItemRandomNeighbours:
     """Extract a random chip of a zarr array."""
 
-    def __init__(self, chip_size, key_name, seed: int = 1337):
+    def __init__(self, cached_chip_size=1000, k=1, seed: int = 1337):
         self._random_state = RandomState(seed)
-        self._chip_size = chip_size
-        self._key_name = key_name
+        self._cached_chip_size = cached_chip_size
+        self._k = k
 
     def __call__(self, item: dict) -> dict:
-        chip = item['chip']
-        ps = self._chip_size
-        grid_size = chip.shape[-1] // ps
-        y, x = self._random_state.randint(grid_size, size=2)
 
-        # Works for both numpy as zarr.
-        item[self._key_name] = chip[
-            :,
-            :,
-            y * ps: (y + 1) * ps,
-            x * ps: (x + 1) * ps,
-        ]
-        if self._key_name == 'k':
-            item[self._key_name] = [
-                item[self._key_name],
-            ]
+        chip = item['chip']
+        ps = chip.shape[-1]
+        grid_size = self._cached_chip_size // ps
+
+        item['q'] = chip
+        item['k'] = []
+        for _ in range(self._k):
+            i, j = self._random_state.randint(grid_size, size=2)
+            start_i = i * ps
+            start_j = j * ps
+            path = '/'.join(item['path'].split('/')[:-1])
+            item['k'].append(np.load(f'{path}/{(start_i,start_j)}/chip.npz')['arr_0'])
 
         return item
 
@@ -141,17 +140,36 @@ class ItemToTensor:
 
     def __call__(self, item: dict):
         for key in self._keys:
-            item[key] = torch.as_tensor(item[key], dtype=self._dtype)
+            sample = item[key]
+            if isinstance(sample, list):
+                for i, _ in enumerate(sample):
+                    k_i = sample[i]
+                    sample[i] = torch.as_tensor(k_i, dtype=self._dtype)
+                    sample[i].shape
+
+            else:
+                sample = torch.as_tensor(sample, dtype=self._dtype)
+            item[key] = sample
 
         return item
 
 
 class ItemNormalize:
-    def __init__(self, mean, std):
+    def __init__(self, mean, std, keys=['chip']):
         self.normalize = Normalize(mean=mean, std=std)
+        self._keys = keys
 
     def __call__(self, item: dict) -> dict:
-        item['chip'] = self.normalize(item['chip'])
+        for key in self._keys:
+            sample = item[key]
+            if isinstance(sample, list):
+                for i, _ in enumerate(sample):
+                    sample[i] = self.normalize(sample[i])
+
+            else:
+                sample = self.normalize(sample)
+            item[key] = sample
+
         return item
 
 
@@ -247,11 +265,30 @@ class TimeSeriesQueryAndKey:
 
 
 class SliceMonths:
-    def __init__(self, months: int) -> None:
+    def __init__(self, months: int, keys: List) -> None:
         self.months = months
+        self.keys = keys
 
     def __call__(self, item: dict) -> dict:
-        item['chip'] = item['chip'][:, : self.months]  # assumes (C, T, H, W)
+        for key in self.keys:
+            item[key] = item[key][:, : self.months]  # assumes (C, T, H, W)
+        return item
+
+
+class Slice:
+    def __init__(self, slices: Tuple, keys: List) -> None:
+        self.slices = slices
+        self.keys = keys
+
+    def __call__(self, item: dict) -> dict:
+        for key in self.keys:
+            sample = item[key]
+            if isinstance(sample, list):
+                for i, _ in enumerate(sample):
+                    sample[i] = sample[i][self.slices]
+            else:
+                sample = sample[self.slices]
+            item[key] = sample
         return item
 
 
@@ -262,7 +299,13 @@ class Permute:
 
     def __call__(self, item: dict) -> dict:
         for key in self.keys:
-            item[key] = item[key].permute(*self.dims)  # (B, C, T, H, W) for the 3D-UNet
+            sample = item[key]
+            if isinstance(sample, list):
+                for i, _ in enumerate(sample):
+                    sample[i] = sample[i].permute(*self.dims)
+            else:
+                sample = sample.permute(*self.dims)
+            item[key] = sample
         return item
 
 

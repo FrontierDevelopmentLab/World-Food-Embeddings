@@ -1,9 +1,10 @@
 import torch
-import wandb
 from pytorch_lightning import Callback
 from pytorch_lightning import Trainer
 from pytorch_lightning.loggers import LoggerCollection
 from pytorch_lightning.loggers import WandbLogger
+
+import wandb
 
 
 def get_wandb_logger(trainer: Trainer) -> WandbLogger:
@@ -47,7 +48,8 @@ class LogImagePredictions(Callback):
 
             # get a validation batch from the validation dat loader
             val_samples = next(iter(trainer.datamodule.val_dataloader()))
-            val_imgs, val_labels = val_samples
+            val_imgs = val_samples['chip']
+            val_labels = val_samples['label']
             # run the batch through the network
             val_imgs = val_imgs.to(device=pl_module.device)
             logits = pl_module(val_imgs)

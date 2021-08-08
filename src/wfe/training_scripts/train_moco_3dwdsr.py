@@ -8,6 +8,7 @@ import wfe.datamodules.transforms as wfetransforms
 from pytorch_lightning.callbacks import LearningRateMonitor
 from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
+from pytorch_lightning.plugins import DDPPlugin
 from torchvision.transforms import Compose
 from wfe.datamodules.datasets.sentinel_datasets import S2_MEAN
 from wfe.datamodules.datasets.sentinel_datasets import S2_STD
@@ -42,7 +43,6 @@ if __name__ == '__main__':
     parser.add_argument('--online_max_epochs', type=int, default=5)
     parser.add_argument('--online_val_every_n_epoch', type=int, default=5)
     parser.add_argument('--cache_path', default=None, type=str)
-    parser.add_argument('--cached_chip_size', default=224, type=int)
     parser.add_argument('--chip_size', default=64, type=int)
     parser.add_argument('--prefetch_factor', default=1, type=int)
     parser.add_argument('--run', default='default', type=str)
@@ -73,7 +73,6 @@ if __name__ == '__main__':
             wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
             wfetransforms.ComputeDaskToNumpy(['label', 'chip', 'mask'], np.int16),
             wfetransforms.ItemDropKey(['chip_start', 'patch_id']),
-            # wfetransforms.SaveCompressed(['chip'], 'cache_jupyter')
         ],
     )
 
@@ -83,16 +82,16 @@ if __name__ == '__main__':
             # wfetransforms.ItemRandomChip(args.chip_size),
             wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),  # does to touch the chip
             wfetransforms.LabelsPctCrop(),  # does to touch the chip
-            wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
-            wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
-            wfetransforms.SliceMonths(
-                months=11,
-            ),  # we need two years, then will be split into q and k
-            wfetransforms.Permute(keys=['chip'], dims=[1, 0, 2, 3]),  # (B, C, T, H, W)
-            wfetransforms.ItemRandomKeys(args.chip_size, 'q'),
-            wfetransforms.ItemRandomKeys(args.chip_size, 'k', seed=42),
-            # wfetransforms.TimeSeriesQueryAndKey(months=11),
-            wfetransforms.ItemDropKey(['timestamps']),
+            wfetransforms.ItemRandomNeighbours(args.cached_chip_size, k=1),
+            wfetransforms.ItemToTensor(['q', 'k', 'label'], torch.float32),
+            wfetransforms.ItemNormalize(
+                S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]], keys=['q', 'k'],
+            ),
+            wfetransforms.Permute(
+                keys=['q', 'k'], dims=[1, 0, 2, 3],
+            ),  # (B, C, T, H, W)
+            wfetransforms.Slice((slice(None), slice(11)), keys=['q', 'k']),
+            wfetransforms.ItemDropKey(['timestamps', 'path']),
         ],
     )
 
@@ -106,7 +105,7 @@ if __name__ == '__main__':
         ],
         csv_file='south_england.csv.gz',  # csv generate to store path|chip_slices
         zarr_patch_size=1000,  # original zarr dataset patch size
-        chip_size=args.cached_chip_size,  # chip size to extract
+        chip_size=args.chip_size,
         overwrite_csv=True,  # If we want to overwrite the csv
         rechunk=False,  # Not working right now, but it'll rechunk the dataset
         preprocess=preprocess,
@@ -122,7 +121,9 @@ if __name__ == '__main__':
 
     # Model ##################################################
     pooling_size = args.emb_dim
-    encoder = WDSRnet3D(3, 32, 8, 6, 1, 11, avg_pooling_size=512, classes=args.emb_dim)
+    encoder = WDSRnet3D(
+        3, 32, 8, 6, 1, 11, avg_pooling_size=512, classes=args.emb_dim, use_fc=True,
+    )
 
     model = Moco_v2(
         learning_rate=args.learning_rate,
@@ -146,9 +147,10 @@ if __name__ == '__main__':
             # LogImagePredictions(),
             LearningRateMonitor(logging_interval='step'),
         ],
-        # plugins=[DDPPlugin(find_unused_parameters=False)],
+        plugins=[DDPPlugin(find_unused_parameters=False)],
         precision=args.precision,
         limit_train_batches=args.limit_train_batches,
+        max_epochs=args.max_epochs,
     )
 
     trainer.fit(model, datamodule=sdm)

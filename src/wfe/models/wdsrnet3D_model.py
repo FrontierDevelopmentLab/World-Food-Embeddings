@@ -20,9 +20,10 @@ class WDSRnet3D(nn.Module):
         timestamps,
         avg_pooling_size=2048,
         classes=128,
+        use_fc=False,
     ):
         super().__init__()
-
+        self.use_fc = use_fc
         self.main_path = nn.Sequential(
             OrderedDict(
                 [
@@ -124,8 +125,9 @@ class WDSRnet3D(nn.Module):
 
         y = self.residual_path(mean_x)
 
-        output = y + m.squeeze()
-        output = self.adaptive_avg_pool_3d(output)
-        output = output.view(*output.shape[:2])  # Nx512
-        output = self.fc(output)
+        output = y + m.squeeze(1)
+        if self.use_fc:
+            output = self.adaptive_avg_pool_3d(output)
+            output = output.view(*output.shape[:2])  # Nx512
+            output = self.fc(output)
         return output

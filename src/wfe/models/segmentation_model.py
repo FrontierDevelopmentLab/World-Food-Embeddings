@@ -5,14 +5,25 @@ from torch.nn import BCEWithLogitsLoss
 from wfe.models.modules.simple_cnn import CNN3D
 from wfe.models.modules.unet3d import UNet3D
 from wfe.models.modules.unet3d_encoder import UNet3DEncoder
+from wfe.models.wdsrnet3D_model import WDSRnet3D
 
 
 class SegmentationModel(LightningModule):
-    def __init__(self, in_channels, encoder=None):
+    def __init__(
+        self,
+        in_channels,
+        encoder=None,
+        learning_rate: float = 0.03,
+        momentum: float = 0.9,
+        weight_decay: float = 1e-4,
+        model_choice=None,
+        **kwargs,
+    ):
         super().__init__()
+        self.save_hyperparameters()
         self.criterion = BCEWithLogitsLoss()
         self.encoder = encoder
-        self.model = get_model(self.encoder, in_channels)
+        self.model = get_model(self.encoder, in_channels, model_choice, **kwargs)
 
     def forward(self, x):
         res = self.model(x)
@@ -21,6 +32,7 @@ class SegmentationModel(LightningModule):
     def training_step(self, batch, batch_idx):
         img_stack = batch['chip']
         label = batch['label']
+
         pred = self(img_stack)
         loss = self.criterion(pred, label)
 
@@ -35,6 +47,7 @@ class SegmentationModel(LightningModule):
     def validation_step(self, batch, batch_idx):
         img_stack = batch['chip']
         label = batch['label']
+
         pred = self(img_stack)
         loss = self.criterion(pred, label)
 
@@ -47,18 +60,31 @@ class SegmentationModel(LightningModule):
         return loss
 
     def configure_optimizers(self):
-        params = set(self.model.parameters())
-        optimizer = torch.optim.Adam(params, lr=1e-3, weight_decay=1e-4)
-        scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, 0.95)
-        return [optimizer], [scheduler]
+        if self.encoder == 'WDSRnet3D':
+            optimizer = torch.optim.SGD(
+                self.parameters(),
+                self.hparams.learning_rate,
+                momentum=self.hparams.momentum,
+                weight_decay=self.hparams.weight_decay,
+            )
+            return optimizer
+        else:
+            params = set(self.model.parameters())
+            optimizer = torch.optim.Adam(params, lr=1e-3, weight_decay=1e-4)
+            scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, 0.95)
+            return [optimizer], [scheduler]
 
     def optimizer_zero_grad(self, epoch, batch_idx, optimizer, optimizer_idx):
         optimizer.zero_grad(set_to_none=True)
 
 
-def get_model(encoder, in_channels, model_choice='UNet3D'):
+def get_model(encoder, in_channels, model_choice='UNet3D', **kwargs):
     if model_choice == 'CNN3D':
         model = CNN3D(in_channels)
+    elif model_choice == 'WDSRnet3D':
+        model = WDSRnet3D(
+            in_channels, **kwargs,
+        )  # WDSRnet3D(3, 32, 8, 6, 1, 11, avg_pooling_size=512, classes=args.emb_dim)
 
     if model_choice == 'UNet3D':
         if encoder is None:
