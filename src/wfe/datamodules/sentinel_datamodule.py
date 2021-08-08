@@ -141,7 +141,7 @@ class SentinelDataModule(LightningDataModule):
             max_size=self.max_val_size,
         )
 
-        #self.memcache()
+        self.memcache()
 
     def train_dataloader(self, **kws):
         return DataLoader(
