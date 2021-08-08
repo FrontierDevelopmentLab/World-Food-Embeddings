@@ -1,4 +1,5 @@
 import itertools
+import os
 from itertools import zip_longest
 from typing import Callable
 from typing import Iterable
@@ -7,17 +8,16 @@ from typing import Optional
 from typing import Tuple
 
 import dask.array as da
+import fsspec
 import gcsfs
 import numpy as np
 import pandas as pd
+from loguru import logger
 from torch.utils.data import Dataset
 from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
 from wfe.datamodules.datasets.utils import get_tile_from_zarr_array
 from wfe.datamodules.datasets.utils import get_zarr_arrays_by_name
 from wfe.datamodules.datasets.utils import open_zarr_group
-
-# import dask.array as da
-
 
 RGB_BANDS = ['B4', 'B3', 'B2']
 S2_MEAN = np.array(
@@ -58,15 +58,43 @@ S2_STD = np.array(
 )
 
 
+def normalize_path(path):
+    return '/'.join(path.split('//')[1].split('/')[1:-1])
+
+
+def save_item(item, path):
+    for key in item.keys():
+        array = item[key]
+        np.savez(f'{path}/{key}.npz', array)
+
+
+def load_item(path, offset_x, offset_y, size):
+    _, _, files = next(os.walk(path))
+    item = {}
+    for file in files:
+        array = np.load(f'{path}/{file}', allow_pickle=True)['arr_0']
+        name = os.path.basename(file).split('.')[0]
+        if name in ['chip', 'label']:
+            array = array[
+                ...,
+                offset_x: offset_x + size,
+                offset_y: offset_y + size,
+            ]
+        item[name] = array
+    return item
+
+
 class SentinelTimeSeriesCSVDataset(Dataset):
     def __init__(
         self,
         csv_file: str,
         chip_size: int,
         split: str,
+        preprocess: Optional[Callable] = None,
         transform: Optional[Callable] = None,
         token: Optional[str] = None,
-        max_size: Optional[int] = None
+        cache_path: str = None,
+        max_size: Optional[int] = None,
     ):
         """A dataset to read chips from a given CSV file
 
@@ -82,24 +110,44 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         self._csv_file = csv_file
         self._chip_size = chip_size
         self._df = pd.read_csv(self._csv_file)
+
         self._df = self._df[self._df['split'] == split]
-
         if max_size is not None:
-            self._df = self._df.iloc[:max_size]
+            self._df = self._df.sample(max_size)
 
-        print ("----- dataset -------", flush=True)
-        print (" - shape", self._df.shape, flush=True)
-        print (self._df.iloc[:5][['patch_id', 'chip_start']], flush=True)
-
-        self._gcs = gcsfs.GCSFileSystem(token=token)
-
+        self._split = split
+        self._token = token
+        self._gcs = gcsfs.GCSFileSystem(access='read_only', token=self._token)
+        self._cache_path = cache_path
+        self.preprocess = preprocess
         self.transform = transform
 
+        self._cache_dict = {}
+        logger.info(f'Populating {self._split} cache dict for df in GPU of len {len(self._df)}...')
+        res = {}
+        for i in range(len(self._df)):
+            row = self._df.iloc[i]
+            path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{eval(row.chip_start)}'
+            if os.path.exists(f'{path}/chip.npz'):
+                res[path] = True
+        logger.info(f'There are {len(res)} of {len(self._df)} cached chips for {self._split}.')
+        self._cache_dict = res
+
+    def per_worker_init(self, n_workers: int = 1) -> None:
+        # fsspec.asyn.iothread[0] = None
+        fsspec.asyn.loop[0] = None
+        """Called by worker_init_fn on each copy of SentinelTimeSeriesCSVDataset
+        after the worker process has been spawned."""
+        self._gcs = gcsfs.GCSFileSystem(access='read_only', token=self._token)
+
     def load_array(self, path: str):
-        if 'gcs://' in path:
-            da_array = da.from_zarr(self._gcs.get_mapper(path))
-        else:
-            da_array = da.from_zarr(path)
+        try:
+            if 'gcs://' in path or 'gs://' in path:
+                da_array = da.from_zarr(self._gcs.get_mapper(path))
+            else:
+                da_array = da.from_zarr(path)
+        except Exception:
+            logger.debug(f'FAIL LOADING {path}')
         return da_array
 
     def read_chip(self, index: int) -> dict:
@@ -122,6 +170,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
                 chip_start[0]: chip_start[0] + self._chip_size,
                 chip_start[1]: chip_start[1] + self._chip_size,
             ]
+            item['label'] = item['label'][np.newaxis]  # new dim 0 is singular
 
         chip = self.load_array(df_row['chip_path'])
         item['chip'] = chip[
@@ -132,7 +181,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         ]
 
         mask_path = 'mask'.join(df_row['chip_path'].rsplit('data', 1))
-        perc_path = 'percentiles_0to100_5incr_nochunks'.join(
+        perc_path = 'percentiles_0to100_5incr'.join(
             df_row['chip_path'].rsplit('data', 1),
         )
         timestamps_path = '/'.join(df_row['chip_path'].split('/')[:-2]) + '/timestamps'
@@ -146,9 +195,28 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         item['chip_start'] = df_row['chip_start']
         return item
 
-    def __getitem__(self, index: int):
-
-        sample = self.read_chip(index)
+    def __getitem__(self, index):
+        row = self._df.iloc[index]
+        if self._cache_path is not None:
+            cache_path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{eval(row.chip_start)}'
+            if self._cache_dict.get(cache_path) is None:
+                os.makedirs(cache_path, exist_ok=True)
+                # Read from bucket and store in cache
+                sample = self.read_chip(index)
+                if self.preprocess:
+                    sample = self.preprocess(sample)
+                save_item(sample, cache_path)
+                self._cache_dict[cache_path] = True
+            # Read from cache
+            else:
+                try:
+                    sample = load_item(path=cache_path, offset_x=0, offset_y=0, size=self._chip_size)
+                except Exception as e:
+                    logger.error(f'Error loading item in {cache_path} {e}')
+        else:  # no cache
+            sample = self.read_chip(index)
+            if self.preprocess:
+                sample = self.preprocess(sample)
 
         if self.transform:
             sample = self.transform(sample)
@@ -244,18 +312,21 @@ class CSVDatasetBuilder:
         else:
             cols = ['chip_path', 'chip_start']
         df = pd.DataFrame(self._patches, columns=cols)
-        df['patch_id'] = [i.split("/")[-2] for i in df.chip_path.values]        
+        df['patch_id'] = [i.split('/')[-2] for i in df.chip_path.values]
 
         i1 = int(self._split[0] / 100 * len(df))
-        i2 = int(1 - (self._split[2] / 100) * len(df))
+        i2 = int((1 - (self._split[2] / 100)) * len(df))
         if self._shuffle:
             train, val, test = np.split(
-                df.sample(frac=1, random_state=42),[i1, i2]
+                df.sample(frac=1, random_state=42),
+                [i1, i2],
             )
         else:
             train = df.iloc[:i1]
-            val   = df.iloc[i1:i2]
-            test  = df.iloc[i2:]
+            val = df.iloc[i1:i2]
+            test = df.iloc[i2:]
+
+        logger.info(f'Instances split ------ train:{len(train)}, val:{len(val)}, test:{len(test)}')
 
         train['split'] = 'train'
         val['split'] = 'val'

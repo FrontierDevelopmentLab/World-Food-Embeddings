@@ -77,7 +77,7 @@ if __name__ == '__main__':
             wfetransforms.ItemTopNRevisitsWith20pctZerosAtMost(topn=3),
             wfetransforms.ItemDropKey(['timestamps', 'patch_id', 'chip_start', 'mask', 'perc']),
             wfetransforms.ComputeDaskToNumpy(['chip'], np.int16),
-            wfetransforms.ItemSecoPrepare_allbands() 
+            wfetransforms.ItemSecoPrepareAllBands() 
         ])
 
     dm = sentinel_datamodule.SentinelDataModule (
