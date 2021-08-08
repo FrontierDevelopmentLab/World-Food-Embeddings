@@ -82,7 +82,7 @@ if __name__ == '__main__':
             # wfetransforms.ItemRandomChip(args.chip_size),
             wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),  # does to touch the chip
             wfetransforms.LabelsPctCrop(),  # does to touch the chip
-            wfetransforms.ItemRandomNeighbours(args.cached_chip_size, k=1),
+            wfetransforms.ItemRandomNeighbours(1000, k=1),
             wfetransforms.ItemToTensor(['q', 'k', 'label'], torch.float32),
             wfetransforms.ItemNormalize(
                 S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]], keys=['q', 'k'],
