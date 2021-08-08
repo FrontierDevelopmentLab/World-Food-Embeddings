@@ -5,13 +5,12 @@ import numpy as np
 import pytorch_lightning as pl
 import torch
 import wfe.datamodules.transforms as wfetransforms
+from loguru import logger
 from pytorch_lightning.callbacks import LearningRateMonitor
 from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
 from pytorch_lightning.plugins import DDPPlugin
 from torchvision.transforms import Compose
-from wfe.datamodules.datasets.sentinel_datasets import S2_MEAN
-from wfe.datamodules.datasets.sentinel_datasets import S2_STD
 from wfe.datamodules.sentinel_datamodule import SentinelDataModule
 from wfe.models.modules.moco2_module import Moco_v2
 from wfe.models.wdsrnet3D_model import WDSRnet3D
@@ -45,7 +44,7 @@ if __name__ == '__main__':
     parser.add_argument('--cache_path', default=None, type=str)
     parser.add_argument('--chip_size', default=64, type=int)
     parser.add_argument('--prefetch_factor', default=1, type=int)
-    parser.add_argument('--run', default='default', type=str)
+    parser.add_argument('--run', default=None, type=str)
     parser.add_argument('--project', default='default', type=str)
     parser.add_argument('--precision', default=32, type=int)
     parser.add_argument('--checkpoint', default='checkpoints', type=str)
@@ -56,6 +55,8 @@ if __name__ == '__main__':
     parser.add_argument('--limit_train_batches', type=float, default=1.0)
     parser.add_argument('--emb_dim', default=128, type=int)
     parser.add_argument('--num_negatives_factor', default=100, type=int)
+    parser.add_argument('--max_train_size', default=1.0, type=float)
+    parser.add_argument('--max_val_size', default=1.0, type=float)
     args = parser.parse_args()
     print(args)
 
@@ -86,8 +87,8 @@ if __name__ == '__main__':
             wfetransforms.ItemRandomNeighbour(1000),
             wfetransforms.ItemToTensor(['q', 'k', 'label'], torch.float32),
             wfetransforms.ItemNormalize(
-                S2_MEAN[[3, 2, 1]],
-                S2_STD[[3, 2, 1]],
+                mean=[846.8923333, 1018.39123831, 1179.93251301],
+                std=[700.13525823, 603.30089086, 655.0247928],
                 keys=['q', 'k'],
             ),
             wfetransforms.Permute(
@@ -121,16 +122,18 @@ if __name__ == '__main__':
         prefetch_factor=args.prefetch_factor,
         persistent_workers=persistent_workers,
         pin_memory=pin_memory,
+        max_train_size=args.max_train_size,
+        max_val_size=args.max_val_size,
     )
 
     # Model ##################################################
     pooling_size = args.emb_dim
     encoder = WDSRnet3D(
         in_channels=3,
-        num_filters=64,
+        num_filters=32,
         num_res_blocks=8,
         res_block_expansion=6,
-        scale=3,
+        scale=1,
         timestamps=11,
         use_head=True,
         fc_output=128,
@@ -146,7 +149,12 @@ if __name__ == '__main__':
 
     # Train ##################################################
 
-    wandb_logger = WandbLogger(name=args.run, project=args.project, entity='wfe')
+    run = args.run
+    if run is None:
+        logger.info(f'Logging run: {run}')
+        run = f'WDSRnet3D-{list(encoder.hparams.values())}'
+
+    wandb_logger = WandbLogger(name=run, project=args.project, entity='wfe')
 
     checkpoint_callback = ModelCheckpoint(dirpath=args.checkpoint, filename='{epoch}')
 

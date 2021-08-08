@@ -114,8 +114,9 @@ class SentinelTimeSeriesCSVDataset(Dataset):
 
         self._df = self._df[self._df['split'] == split]
         if max_size is not None:
-            self._df = self._df.sample(max_size)
-
+            assert 0 < max_size <= 1.0
+            logger.info(f'Using only {max_size} of the dataset')
+            self._df = self._df.iloc[:int(max_size*len(self._df))]  # it is already shuffled
         self._split = split
         self._token = token
         self._gcs = gcsfs.GCSFileSystem(access='read_only', token=self._token)

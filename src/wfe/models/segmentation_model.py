@@ -60,7 +60,7 @@ class SegmentationModel(LightningModule):
         return loss
 
     def configure_optimizers(self):
-        if self.encoder == 'WDSRnet3D':
+        if self.hparams.model_choice == 'WDSRnet3D':
             optimizer = torch.optim.SGD(
                 self.parameters(),
                 self.hparams.learning_rate,
@@ -70,7 +70,7 @@ class SegmentationModel(LightningModule):
             return optimizer
         else:
             params = set(self.model.parameters())
-            optimizer = torch.optim.Adam(params, lr=1e-3, weight_decay=1e-4)
+            optimizer = torch.optim.Adam(params, lr=self.hparams.learning_rate, weight_decay=1e-4)
             scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, 0.95)
             return [optimizer], [scheduler]
 

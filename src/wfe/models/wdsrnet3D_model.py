@@ -2,6 +2,7 @@ from collections import OrderedDict
 
 import numpy as np
 import torch
+from pytorch_lightning import LightningModule
 from torch import nn
 from torch.nn.modules.conv import Conv2d
 from wfe.models.modules.wdsrnet3D_blocks import conv2d_weightnorm
@@ -10,7 +11,7 @@ from wfe.models.modules.wdsrnet3D_blocks import replicate_padding
 from wfe.models.modules.wdsrnet3D_blocks import ResBlockB
 
 
-class WDSRnet3D(nn.Module):
+class WDSRnet3D(LightningModule):
     def __init__(
         self,
         in_channels,
@@ -23,7 +24,8 @@ class WDSRnet3D(nn.Module):
         fc_output=128,
     ):
         super().__init__()
-        self.use_head = use_head
+        self.save_hyperparameters()
+
         self.main_path = nn.Sequential(
             OrderedDict(
                 [
@@ -152,7 +154,7 @@ class WDSRnet3D(nn.Module):
         m = self.pixel_shuffle_main(m)
         y = self.pixel_shuffle_res(y)
         output = y + m
-        if self.use_head:
+        if self.hparams.use_head:
             output = self.conv_head(output)
             output = self.adaptive_avg_pool_2d(output)
             output = self.flatten(output)

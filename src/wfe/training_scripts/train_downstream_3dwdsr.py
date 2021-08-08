@@ -73,6 +73,8 @@ if __name__ == '__main__':
     parser.add_argument('--emb_dim', default=128, type=int)
     parser.add_argument('--num_negatives_factor', default=100, type=int)
     parser.add_argument('--pretrained', default=0, type=int)
+    parser.add_argument('--max_train_size', default=1.0, type=float)
+    parser.add_argument('--max_val_size', default=1.0, type=float)
     args = parser.parse_args()
     print(args)
 
@@ -87,7 +89,7 @@ if __name__ == '__main__':
         num_filters=64,
         num_res_blocks=8,
         res_block_expansion=6,
-        scale=3,
+        scale=1,
         timestamps=11,
         use_head=True,
         fc_output=128,
@@ -103,14 +105,14 @@ if __name__ == '__main__':
         encoder = deepcopy(model_pretrained[0])
 
     model_pretrained_backbone = SegmentationModel(
-        in_channels=encoder.in_channels,
-        encoder=encoder,
+        in_channels=encoder.hparams.in_channels,
+        encoder=None,
         model_choice='WDSRnet3D',
-        num_filters=encoder.num_filters,
-        num_res_blocks=encoder.num_res_blocks,
-        res_block_expansion=encoder.res_block_expansion,
-        scale=encoder.scale,
-        timestamps=encoder.timestamps,
+        num_filters=encoder.hparams.num_filters,
+        num_res_blocks=encoder.hparams.num_res_blocks,
+        res_block_expansion=encoder.hparams.res_block_expansion,
+        scale=encoder.hparams.scale,
+        timestamps=encoder.hparams.timestamps,
         use_head=False,
         learning_rate=args.learning_rate,
     )
@@ -178,6 +180,8 @@ if __name__ == '__main__':
         prefetch_factor=args.prefetch_factor,
         persistent_workers=persistent_workers,
         pin_memory=pin_memory,
+        max_train_size=args.max_train_size,
+        max_val_size=args.max_val_size,
     )
 
     # TRAIN DOWNSTREAM
@@ -191,7 +195,7 @@ if __name__ == '__main__':
             LogImagePredictions(),
             LearningRateMonitor(logging_interval='step'),
         ],
-        plugins=[DDPPlugin(find_unused_parameters=False)],
+        plugins=[DDPPlugin(find_unused_parameters=True)],
         max_epochs=args.max_epochs,
         precision=args.precision,
         limit_train_batches=args.limit_train_batches,
