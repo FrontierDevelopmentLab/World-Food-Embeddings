@@ -23,6 +23,8 @@ if __name__ == '__main__':
     '''
     # 6 mins / patch
     python train_embeddings_3D.py --gpus -1 --batch_size 8 --num_workers 8 --cache_path /mnt/cache --online_val_every_n_epoch 5
+    # from memory cache
+    python train_embeddings_3D.py --gpus -1 --batch_size 8 --num_workers 8 --cache_path /dev/shm/cache --online_val_every_n_epoch 5
     '''
 
     pl.seed_everything(1337)
@@ -42,7 +44,7 @@ if __name__ == '__main__':
     parser.add_argument('--name', type=str, default='')
     parser.add_argument('--num_workers', default=0, type=int)
     parser.add_argument('--batch_size', default=8, type=int)
-    parser.add_argument('--online_max_epochs', type=int, default=5)
+    parser.add_argument('--online_max_epochs', type=int, default=10)
     parser.add_argument('--online_val_every_n_epoch', type=int, default=5)
     parser.add_argument('--cache_path', default=None, type=str)
     parser.add_argument('--chip_size', default=224, type=int)
