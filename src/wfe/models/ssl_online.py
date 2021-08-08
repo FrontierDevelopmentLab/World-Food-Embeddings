@@ -36,8 +36,8 @@ class SSLOnlineEvaluator(pl.Callback):
         self.max_epochs = max_epochs
         self.check_val_every_n_epoch = check_val_every_n_epoch
         self.datamodule = datamodule
-        self.train_dataloader = self.datamodule.train_dataloader(batch_size=batch_size, num_workers=num_workers)
-        self.val_dataloader = self.datamodule.val_dataloader(batch_size=batch_size, num_workers=num_workers)
+        self.train_dataloader = self.datamodule.train_dataloader(batch_size=batch_size, num_workers=num_workers, shuffle=True)
+        self.val_dataloader = self.datamodule.val_dataloader(batch_size=batch_size, num_workers=num_workers, shuffle=False)
         self.only_device = only_device  # only this device will run the inner-loop
         self.cache_embeddings = cache_embeddings
         self.train_cache: List = []
