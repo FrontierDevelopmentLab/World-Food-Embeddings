@@ -30,6 +30,7 @@ warnings.filterwarnings("ignore")
 
 
 if __name__ == '__main__':
+
     parser = ArgumentParser()
     parser = Trainer.add_argparse_args(parser)
 
@@ -50,8 +51,6 @@ if __name__ == '__main__':
     parser.add_argument('--max_train_size', type=int, default=None)
     parser.add_argument('--max_val_size', type=int, default=None)
     args = parser.parse_args()    
-    
-
     print ("-- pretrained_seco_freeze", args.pretrained_seco_freeze)
     print ("-- max_train_size", args.max_train_size)
     print ("-- max_val_size", args.max_val_size)
@@ -61,7 +60,8 @@ if __name__ == '__main__':
             wfetransforms.ItemBands(bands),
             wfetransforms.ComputeDaskToNumpy(['perc'], np.int32),
             wfetransforms.ItemTopNRevisitsWith20pctZerosAtMost(topn=1),
-            wfetransforms.ItemDropKey(['timestamps', 'patch_id', 'chip_start', 'mask', 'perc']),
+            #wfetransforms.ItemDropKey(['timestamps', 'patch_id', 'chip_start', 'mask', 'perc']),
+            wfetransforms.ItemDropKey(['timestamps', 'mask', 'perc']),
             wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),
             wfetransforms.ComputeDaskToNumpy(['chip', 'label'], np.int16),
             wfetransforms.Item_Allbands_Normalize() 
@@ -82,10 +82,6 @@ if __name__ == '__main__':
                 max_val_size = args.max_val_size,
                 max_train_size = args.max_train_size,
     )
-
-    dm.prepare_data()
-    dm.setup()
-
 
     unet = seco_encoders.UNet_With_SecoEncoder_01(chip_size=args.chip_size, n_channels=11, n_classes=2, image_key='chip', mask_key='label')
 
@@ -109,8 +105,6 @@ if __name__ == '__main__':
 
 
     model = unet_model_pl.UNetLightning(backbone = unet)
-    # torchsummary.summary(model.cuda(), input_size=(11,100,100))
-
 
     from datetime import datetime
     datestr = datetime.now().strftime("%Y-%m-%d_%H:%S")
@@ -122,12 +116,14 @@ if __name__ == '__main__':
     model.use_ddp=False
     model.use_ddp2=False
 
-    wandb_logger = WandbLogger(name=f'unetseco_{datestr}_chip_size={args.chip_size}', project='seco', entity="wfe")
+    wandb_logger = WandbLogger(name=f'unetseco_{datestr}_chip_size={args.chip_size}', 
+                               project='seco', entity="wfe",
+                               config = vars(args))
     image_logger = unet_model_pl.LogImagePredictions(image_key='chip', mask_key='label')
 
     trainer = Trainer.from_argparse_args(
         args,
-        gpus = [1,2,3,4], #,5,6,7],
+        gpus = [4,5,6,7], #,5,6,7],
         logger=wandb_logger,
         limit_train_batches=1.,
         callbacks=[
@@ -135,6 +131,8 @@ if __name__ == '__main__':
             image_logger,
         ],
         max_epochs=args.max_epochs,
-        accelerator = 'ddp'
+        accelerator = 'ddp',
+        profiler='simple'
+
     )
     trainer.fit(model, datamodule=dm)

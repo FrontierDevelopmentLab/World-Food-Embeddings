@@ -37,14 +37,6 @@ class Seco_Encoder_01(nn.Module):
         return x1, x2, x3, x4, x5
 
     def forward(self, x):      
-        """
-        assert x.shape[2]==x.shape[3]==self.chip_size, f"input shape must be {self.chip_size} x {self.chip_size}"
-        x1 = self.inc(x)
-        x2 = self.down1(x1)
-        x3 = self.down2(x2)
-        x4 = self.down3(x3)
-        x5 = self.down4(x4)
-        """
 
         x1, x2, x3, x4, x5 = self.forward_features(x)
 

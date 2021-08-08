@@ -70,6 +70,7 @@ class SentinelSupervisedDataModule(LightningDataModule):
         if self.rechunk:
             logger.info('Rechunking dataset...')
             raise NotImplementedError
+        print ("------- prepare data ---------",os.path.exists(self.csv_file),  self.overwrite_csv )
 
         if not os.path.exists(self.csv_file) or self.overwrite_csv:
             logger.info('Creating CSV chip slices...')
@@ -81,9 +82,13 @@ class SentinelSupervisedDataModule(LightningDataModule):
                 self.split,
                 token=self.token,
             )
+            print ("----- created csv ------")
             self._df = csv_builder.save_csv(self.csv_file)
         else:
+            print ("----- loaded csv ------")
             self._df = pd.read_csv(self.csv_file)
+
+        print ("------ cvs shape ", self._df.shape, self._df.columns)
 
     def setup(self, stage=None):
         # this is called for each GPU

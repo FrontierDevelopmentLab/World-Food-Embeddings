@@ -14,7 +14,7 @@ from skimage.exposure import rescale_intensity
 from skimage.transform import resize
 from torchvision import transforms
 from torchvision.transforms import Normalize
-
+import pickle
 from skimage.filters import gaussian
 
 
@@ -413,6 +413,26 @@ def obtain_time_stamps_in_month(timestamps, i):
 # for images with any number of bands (channels)
 # -------------------------------------------------
 
+class ItemToFile:
+
+    def __init__(self, basepath):
+        self._basepath = basepath
+
+    def __call__(self, item: dict):
+        fname = f"{self._basepath}/{item['patch_id']}__{str(item['chip_start'])}.pkl"
+        print ("saving to", fname)
+        with open(fname, "wb") as f:
+            pickle.dump(item, f)
+
+        return item
+
+class ItemTimestampsToStr:
+
+    def __call__(self, item: dict):
+        if 'timestamps' in item.keys():
+            item['timestamps'] = [t.strftime("%Y-%m-%d_%H:%M:%S") for t in item['timestamps']]
+        return item
+
 class ComputeDaskToNumpy:
     """Compute dask arrays to numpy"""
 
@@ -515,9 +535,15 @@ class Item_Allbands_Normalize:
     def __call__(self, item):
 
         chip = item['chip']
+        # if several time steps normalize each one independantly
         if len(chip.shape)>3:
-            chip = chip[0]
-        item['chip'] = allbands_sentinel2_normalize_to_0_1(chip)
+            item['chip'] = np.r_[[allbands_sentinel2_normalize_to_0_1(i) for i in chip]]
+
+            # if ony one time step is present, extract it and reduce one dim
+            if chip.shape[0]==1:
+                item['chip'] = item['chip'][0]
+        else:
+            item['chip'] = allbands_sentinel2_normalize_to_0_1(chip)
 
         return item
 

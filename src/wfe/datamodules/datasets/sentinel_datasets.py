@@ -85,7 +85,11 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         self._df = self._df[self._df['split'] == split]
 
         if max_size is not None:
-            self._df = self._df.sample(max_size)
+            self._df = self._df.iloc[:max_size]
+
+        print ("----- dataset -------", flush=True)
+        print (" - shape", self._df.shape, flush=True)
+        print (self._df.iloc[:5][['patch_id', 'chip_start']], flush=True)
 
         self._gcs = gcsfs.GCSFileSystem(token=token)
 

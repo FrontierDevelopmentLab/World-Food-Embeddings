@@ -80,10 +80,6 @@ if __name__ == '__main__':
             wfetransforms.ItemSecoPrepare_allbands() 
         ])
 
-    # recommended call
-    #  python -W ignore src/wfe/training_scripts/train_seco.py --data_dir '/raid/wfe/data/03_L1_South_England__2021-01-01__2021-05-30_nofilters'
-    #          --base_encoder resnet18 --num_negatives=32 --replace_sampler_ddp True --batch_size=16 --num_workers=120
-
     dm = sentinel_datamodule.SentinelDataModule (
                 zarr_root_dirs = [args.data_dir],
                 csv_file="data.csv.gz",
@@ -114,7 +110,11 @@ if __name__ == '__main__':
     model.use_ddp=False
     model.use_ddp2=False
 
-    wandb_logger = WandbLogger(name=f'seco_{datestr}_encoder={args.base_encoder}_bands={args.sentinel_bands}_embdim={args.emb_dim}_chip_size={args.chip_size}', project='seco', entity="wfe")
+    wandb_logger = WandbLogger(name=f'secoken_{datestr}_encoder={args.base_encoder}_embdim={args.emb_dim}', 
+                               project='seco', 
+                               entity="wfe",
+                               config = vars(args)
+                               )
 
     trainer = Trainer.from_argparse_args(
         args,
