@@ -81,6 +81,7 @@ def load_item(path, offset_x, offset_y, size):
                 offset_y: offset_y + size,
             ]
         item[name] = array
+    item['path'] = path
     return item
 
 

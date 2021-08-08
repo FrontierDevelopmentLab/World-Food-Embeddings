@@ -55,6 +55,7 @@ if __name__ == '__main__':
     parser.add_argument('--visible_gpus', type=str, default=None)
     parser.add_argument('--limit_train_batches', type=float, default=1.0)
     parser.add_argument('--emb_dim', default=128, type=int)
+    parser.add_argument('--num_negatives_factor', default=100, type=int)
     args = parser.parse_args()
     print(args)
 
@@ -82,13 +83,16 @@ if __name__ == '__main__':
             # wfetransforms.ItemRandomChip(args.chip_size),
             wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),  # does to touch the chip
             wfetransforms.LabelsPctCrop(),  # does to touch the chip
-            wfetransforms.ItemRandomNeighbours(1000, k=1),
+            wfetransforms.ItemRandomNeighbour(1000),
             wfetransforms.ItemToTensor(['q', 'k', 'label'], torch.float32),
             wfetransforms.ItemNormalize(
-                S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]], keys=['q', 'k'],
+                S2_MEAN[[3, 2, 1]],
+                S2_STD[[3, 2, 1]],
+                keys=['q', 'k'],
             ),
             wfetransforms.Permute(
-                keys=['q', 'k'], dims=[1, 0, 2, 3],
+                keys=['q', 'k'],
+                dims=[1, 0, 2, 3],
             ),  # (B, C, T, H, W)
             wfetransforms.Slice((slice(None), slice(11)), keys=['q', 'k']),
             wfetransforms.ItemDropKey(['timestamps', 'path']),
@@ -122,13 +126,20 @@ if __name__ == '__main__':
     # Model ##################################################
     pooling_size = args.emb_dim
     encoder = WDSRnet3D(
-        3, 32, 8, 6, 1, 11, avg_pooling_size=512, classes=args.emb_dim, use_fc=True,
+        in_channels=3,
+        num_filters=64,
+        num_res_blocks=8,
+        res_block_expansion=6,
+        scale=3,
+        timestamps=11,
+        use_head=True,
+        fc_output=128,
     )
 
     model = Moco_v2(
         learning_rate=args.learning_rate,
         base_encoder=encoder,
-        num_negatives=args.batch_size * 10,
+        num_negatives=args.batch_size * args.num_negatives_factor,
         use_mlp=True,
         emb_dim=args.emb_dim,
     )

@@ -1,4 +1,6 @@
+import random
 from datetime import datetime
+from itertools import product
 from typing import Any
 from typing import Dict
 from typing import List
@@ -59,28 +61,36 @@ class ItemRandomChip:
         return item
 
 
-class ItemRandomNeighbours:
+class ItemRandomNeighbour:
     """Extract a random chip of a zarr array."""
 
-    def __init__(self, cached_chip_size=1000, k=1, seed: int = 1337):
-        self._random_state = RandomState(seed)
+    def __init__(self, cached_chip_size=1000):
         self._cached_chip_size = cached_chip_size
-        self._k = k
 
     def __call__(self, item: dict) -> dict:
-
         chip = item['chip']
         ps = chip.shape[-1]
-        grid_size = self._cached_chip_size // ps
+        patch_coords = eval(item['path'].split('/')[-1])
+
+        possible_i = [patch_coords[0] - ps, patch_coords[0] + ps]
+        possible_j = [patch_coords[1] - ps, patch_coords[1] + ps]
+        possible_positions = list(product(possible_i, possible_j))
+
+        possible_positions = list(
+            filter(
+                lambda x: x[0] >= 0
+                and x[0] <= self._cached_chip_size - ps
+                and x[1] >= 0
+                and x[1] <= self._cached_chip_size - ps,
+                possible_positions,
+            ),
+        )
 
         item['q'] = chip
         item['k'] = []
-        for _ in range(self._k):
-            i, j = self._random_state.randint(grid_size, size=2)
-            start_i = i * ps
-            start_j = j * ps
-            path = '/'.join(item['path'].split('/')[:-1])
-            item['k'].append(np.load(f'{path}/{(start_i,start_j)}/chip.npz')['arr_0'])
+        k_i, k_j = random.choice(possible_positions)
+        path = '/'.join(item['path'].split('/')[:-1])
+        item['k'].append(np.load(f'{path}/{(k_i,k_j)}/chip.npz')['arr_0'])
 
         return item
 

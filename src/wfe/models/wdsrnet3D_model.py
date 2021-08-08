@@ -3,6 +3,7 @@ from collections import OrderedDict
 import numpy as np
 import torch
 from torch import nn
+from torch.nn.modules.conv import Conv2d
 from wfe.models.modules.wdsrnet3D_blocks import conv2d_weightnorm
 from wfe.models.modules.wdsrnet3D_blocks import conv3d_weightnorm
 from wfe.models.modules.wdsrnet3D_blocks import replicate_padding
@@ -18,12 +19,11 @@ class WDSRnet3D(nn.Module):
         res_block_expansion,
         scale,
         timestamps,
-        avg_pooling_size=2048,
-        classes=128,
-        use_fc=False,
+        use_head=False,
+        fc_output=128,
     ):
         super().__init__()
-        self.use_fc = use_fc
+        self.use_head = use_head
         self.main_path = nn.Sequential(
             OrderedDict(
                 [
@@ -112,9 +112,33 @@ class WDSRnet3D(nn.Module):
                 ],
             ),
         )
-        self.adaptive_avg_pool_3d = nn.AdaptiveAvgPool3d((avg_pooling_size, 1, 1))
-        self.fc = nn.Linear(avg_pooling_size, classes)
+        self.pixel_shuffle_main = torch.nn.PixelShuffle(scale)
+        self.pixel_shuffle_res = torch.nn.PixelShuffle(scale)
+
+        self.conv_head = nn.Sequential(
+            OrderedDict(
+                [
+                    (
+                        'head_conv_1',
+                        Conv2d(in_channels=1, out_channels=64, kernel_size=3),
+                    ),
+                    ('head_relu_1', nn.ReLU()),
+                    ('head_maxpool', nn.MaxPool2d(kernel_size=3, stride=2, padding=1)),
+                    (
+                        'head_conv_2',
+                        Conv2d(
+                            in_channels=64,
+                            out_channels=128,
+                            kernel_size=3,
+                        ),
+                    ),
+                    ('head_relu_2', nn.ReLU()),
+                ],
+            ),
+        )
+        self.adaptive_avg_pool_2d = nn.AdaptiveAvgPool2d((1, 1))
         self.flatten = nn.Flatten()
+        self.fc = nn.Linear(128, fc_output)
 
     def forward(self, x):
         mean_x = torch.mean(x, 2)
@@ -124,10 +148,13 @@ class WDSRnet3D(nn.Module):
         m = self.upscale_conv(m)
 
         y = self.residual_path(mean_x)
-
-        output = y + m.squeeze(1)
-        if self.use_fc:
-            output = self.adaptive_avg_pool_3d(output)
-            output = output.view(*output.shape[:2])  # Nx512
+        m = m.squeeze(2)
+        m = self.pixel_shuffle_main(m)
+        y = self.pixel_shuffle_res(y)
+        output = y + m
+        if self.use_head:
+            output = self.conv_head(output)
+            output = self.adaptive_avg_pool_2d(output)
+            output = self.flatten(output)
             output = self.fc(output)
         return output
