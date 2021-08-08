@@ -46,7 +46,7 @@ if __name__ == '__main__':
     parser.add_argument('--online_val_every_n_epoch', type=int, default=5)
     parser.add_argument('--cache_path', default=None, type=str)
     parser.add_argument('--chip_size', default=224, type=int)
-    parser.add_argument('--learning_rate', type=float, default=0.001)  # 0.03
+    parser.add_argument('--learning_rate', type=float, default=0.01)  # 0.03
     args = parser.parse_args()
     #print(args)
 
@@ -105,22 +105,19 @@ if __name__ == '__main__':
 
     # Model ##################################################
 
-    #num_gpus = len(args.gpus.split(','))
     encoder = UNet3DEncoder(in_channels=3)
     model = MocoV2(
         base_encoder=encoder,
         encoder_output_dim=512,
         emb_dim=128,
-        #num_workers=8,
         num_negatives=(4 * args.batch_size * 16),  # multiple of effective batch size (with ddp, GPUS x batch_size)
         encoder_momentum=0.999,
         softmax_temperature=0.07,
         learning_rate=args.learning_rate,  # 0.03
-        learning_rate_decay=0.5,
-        learning_rate_patience=5,
+        learning_rate_decay=0.9,
+        learning_rate_patience=1,
         momentum=0.9,
         weight_decay=1e-4,
-        #batch_size=args.batch_size,
         emb_spaces=1,
     )
 
@@ -147,7 +144,7 @@ if __name__ == '__main__':
         check_val_every_n_epoch=args.online_val_every_n_epoch,
         only_device='cuda:0',
         limit_train_batches=100//args.batch_size,
-        limit_val_batches=1000//args.batch_size,
+        limit_val_batches=500//args.batch_size,  # 1000
     )
 
     trainer = pl.Trainer.from_argparse_args(
