@@ -58,7 +58,6 @@ if __name__ == '__main__':
     parser.add_argument('--online_max_epochs', type=int, default=5)
     parser.add_argument('--online_val_every_n_epoch', type=int, default=5)
     parser.add_argument('--cache_path', default=None, type=str)
-    parser.add_argument('--cached_chip_size', default=224, type=int)
     parser.add_argument('--chip_size', default=64, type=int)
     parser.add_argument('--prefetch_factor', default=1, type=int)
     parser.add_argument('--run', default='default', type=str)
@@ -72,6 +71,7 @@ if __name__ == '__main__':
     parser.add_argument('--visible_gpus', type=str, default=None)
     parser.add_argument('--limit_train_batches', type=float, default=1.0)
     parser.add_argument('--emb_dim', default=128, type=int)
+    parser.add_argument('--num_negatives_factor', default=100, type=int)
     parser.add_argument('--pretrained', default=0, type=int)
     args = parser.parse_args()
     print(args)
@@ -82,28 +82,36 @@ if __name__ == '__main__':
 
     os.environ['CUDA_VISIBLE_DEVICES'] = args.visible_gpus
 
-    encoder = None
+    encoder = WDSRnet3D(
+        in_channels=3,
+        num_filters=64,
+        num_res_blocks=8,
+        res_block_expansion=6,
+        scale=3,
+        timestamps=11,
+        use_head=True,
+        fc_output=128,
+    )
     if pretrained:
         ckpt_path = args.ckpt_path
         checkpoint = torch.load(args.ckpt_path)
 
-        encoder = WDSRnet3D(3, 32, 8, 6, 1, 11, avg_pooling_size=512, classes=128)
         model_pretrained = Moco_v2(
-            base_encoder=encoder, use_mlp=True, num_negatives=640,
+            base_encoder=encoder, use_mlp=True, num_negatives=args.batch_size*args.num_negatives_factor,
         )
         model_pretrained = model_pretrained.load_state_dict(checkpoint['state_dict'])
         encoder = deepcopy(model_pretrained[0])
 
     model_pretrained_backbone = SegmentationModel(
-        in_channels=3,
+        in_channels=encoder.in_channels,
         encoder=encoder,
         model_choice='WDSRnet3D',
-        num_filters=32,
-        num_res_blocks=8,
-        res_block_expansion=6,
-        scale=1,
-        timestamps=11,
-        use_fc=False,
+        num_filters=encoder.num_filters,
+        num_res_blocks=encoder.num_res_blocks,
+        res_block_expansion=encoder.res_block_expansion,
+        scale=encoder.scale,
+        timestamps=encoder.timestamps,
+        use_head=False,
         learning_rate=args.learning_rate,
     )
 
@@ -136,13 +144,17 @@ if __name__ == '__main__':
         [
             wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),  # does to touch the chip
             wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
-            wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
-            wfetransforms.Permute(keys=['chip'], dims=[1, 0, 2, 3]),  # (B, C, T, H, W)
-            wfetransforms.SliceMonths(
-                months=11,
+            wfetransforms.ItemNormalize(
+                S2_MEAN[[3, 2, 1]],
+                S2_STD[[3, 2, 1]],
+                keys=['chip'],
             ),
-            wfetransforms.ItemRandomChip(args.chip_size),
-            wfetransforms.ItemDropKey(['timestamps']),
+            wfetransforms.Permute(
+                keys=['chip'],
+                dims=[1, 0, 2, 3],
+            ),  # (B, C, T, H, W)
+            wfetransforms.Slice((slice(None), slice(11)), keys=['chip']),
+            wfetransforms.ItemDropKey(['timestamps', 'path']),
         ],
     )
 
@@ -156,7 +168,7 @@ if __name__ == '__main__':
         ],
         csv_file='south_england.csv.gz',  # csv generate to store path|chip_slices
         zarr_patch_size=1000,  # original zarr dataset patch size
-        chip_size=args.cached_chip_size,  # chip size to extract
+        chip_size=args.chip_size,  # chip size to extract
         overwrite_csv=False,  # Read the csv from the embeddings
         preprocess=preprocess,
         transforms=transform,
