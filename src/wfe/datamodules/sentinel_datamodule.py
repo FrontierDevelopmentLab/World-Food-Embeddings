@@ -3,7 +3,8 @@ from typing import Any
 from typing import List
 from typing import Optional
 from typing import Tuple
-
+from tqdm import tqdm
+from tqdm import trange
 import pandas as pd
 import torch
 from loguru import logger
@@ -86,10 +87,11 @@ class SentinelDataModule(LightningDataModule):
         self.max_val_size = max_val_size
 
     def prepare_data(self):
+        ''' Called only in one GPU. '''
+
         if self.cache_path:
             os.makedirs(self.cache_path, exist_ok=True)
 
-        # this is called only in one GPU
         if self.rechunk:
             logger.info('Rechunking dataset...')
             raise NotImplementedError
@@ -108,8 +110,15 @@ class SentinelDataModule(LightningDataModule):
         else:
             self._df = pd.read_csv(self.csv_file)
 
+    def memcache(self):
+        for _ in tqdm(self.train_dataset, desc='Mem-caching train dataset...', total=len(self.train_dataset)):
+            pass
+        for _ in tqdm(self.val_dataset, desc='Mem-caching val dataset...', total=len(self.val_dataset)):
+            pass
+
     def setup(self, stage=None):
-        # this is called for each GPU
+        ''' Called in each GPU. '''
+
         self.train_dataset = SentinelTimeSeriesCSVDataset(
             self.csv_file,
             self.chip_size,
@@ -131,6 +140,8 @@ class SentinelDataModule(LightningDataModule):
             cache_path=self.cache_path,
             max_size=self.max_val_size,
         )
+
+        self.memcache()
 
     def train_dataloader(self, **kws):
         return DataLoader(
