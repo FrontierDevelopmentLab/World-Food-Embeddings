@@ -248,10 +248,10 @@ class MocoV2(LightningModule):
                               momentum=self.hparams.momentum,
                               weight_decay=self.hparams.weight_decay,)
 
-        scheduler = ExponentialLR(optimizer, 0.95)
-        #scheduler = ReduceLROnPlateau(optimizer, mode='min', verbose=True,
-        #                              factor=self.hparams.learning_rate_decay,
-        #                              patience=self.hparams.learning_rate_patience,)
+        #scheduler = ExponentialLR(optimizer, 0.95)
+        scheduler = ReduceLROnPlateau(optimizer, mode='min', verbose=True,
+                                     factor=self.hparams.learning_rate_decay,
+                                     patience=self.hparams.learning_rate_patience,)
 
         #return [optimizer], [scheduler]
         return {'optimizer': optimizer, 'lr_scheduler': scheduler, 'monitor': 'val/loss'}
