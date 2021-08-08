@@ -1,3 +1,4 @@
+import functools
 import itertools
 import os
 from itertools import zip_longest
@@ -195,6 +196,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         item['chip_start'] = df_row['chip_start']
         return item
 
+    @functools.lru_cache(maxsize=None)
     def __getitem__(self, index):
         row = self._df.iloc[index]
         if self._cache_path is not None:
