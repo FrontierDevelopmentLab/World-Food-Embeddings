@@ -382,12 +382,17 @@ class ItemNormalizeAllbands:
     def __call__(self, item):
 
         chip = item['chip']
-        if len(chip.shape) > 3:
-            chip = chip[0]
-        item['chip'] = allbands_sentinel2_normalize_to_0_1(chip)
+        # if several time steps normalize each one independantly
+        if len(chip.shape)>3:
+            item['chip'] = np.r_[[allbands_sentinel2_normalize_to_0_1(i) for i in chip]]
+
+            # if ony one time step is present, extract it and reduce one dim
+            if chip.shape[0]==1:
+                item['chip'] = item['chip'][0]
+        else:
+            item['chip'] = allbands_sentinel2_normalize_to_0_1(chip)
 
         return item
-
 
 def allbands_augment(k, prob_colorjitter=0.8, prob_gaussianblur=0.5, verbose=False):
 

@@ -68,6 +68,12 @@ class UNetLightning(LightningModule):
         return loss
 
     def training_step(self, batch, batch_idx):
+        """
+        for pid,cid in zip (batch['patch_id'], batch['chip_start']):
+            fname = f"{pid}__{cid}"
+            with open(f"/tmp/aa/{fname}", "w") as f:
+                f.write("ok")
+        """
         return self.step(batch, batch_idx, log_prefix="train")
 
     def validation_step(self, batch, batch_idx):

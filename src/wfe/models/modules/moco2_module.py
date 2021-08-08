@@ -58,7 +58,6 @@ class MocoV2(LightningModule):
         self.register_buffer('queue_ptr', torch.zeros(emb_spaces, 1, dtype=torch.long))
 
         self.elapsed_times = elapsed_times
-        print ("XXX emb_spaces", self.hparams.emb_spaces)
 
     @torch.no_grad()
     def _momentum_update_key_encoder(self):
