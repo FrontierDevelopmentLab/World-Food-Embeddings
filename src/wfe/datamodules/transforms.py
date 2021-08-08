@@ -41,7 +41,7 @@ class ItemRandomChip:
     def __call__(self, item: dict) -> dict:
         ps = self._chip_size
         grid_size = chip.shape[-1] // ps
-        y, x = self._random_state.randint(grid_size, size=2)
+        #y, x = self._random_state.randint(grid_size, size=2)
         x = 0
         y = 0
         # Works for both numpy as zarr.
