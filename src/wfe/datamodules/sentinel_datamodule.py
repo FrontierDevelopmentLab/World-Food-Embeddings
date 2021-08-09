@@ -150,9 +150,9 @@ class SentinelDataModule(LightningDataModule):
             chip_files=self.chip_files, transform=self.transforms,
         )
 
-        self.train_dataset, self.val_dataset = torch.utils.data.random_split(
+        self.train_dataset, self.val_dataset, _ = torch.utils.data.random_split(
             self.full_dataset,
-            [int(0.8 * len(self.chip_files)), int(0.19 * len(self.chip_files))],
+            [int(0.8 * len(self.chip_files)), int(0.19 * len(self.chip_files)), int(0.01 * len(self.chip_files))],
             generator=torch.Generator().manual_seed(42),
         )
 
@@ -161,9 +161,11 @@ class SentinelDataModule(LightningDataModule):
             self.train_dataset,
             batch_size=self.batch_size,
             num_workers=self.num_workers,
+            prefetch_factor=1,
+            persistent_workers=1,
             drop_last=True,
             shuffle=True,
-            pin_memory=True,
+            pin_memory=False,
         )
 
     def val_dataloader(self):
@@ -171,7 +173,9 @@ class SentinelDataModule(LightningDataModule):
             self.val_dataset,
             batch_size=self.batch_size,
             num_workers=self.num_workers,
+            prefetch_factor=1,
+            persistent_workers=1,
             drop_last=True,
             shuffle=False,
-            pin_memory=True,
+            pin_memory=False,
         )
