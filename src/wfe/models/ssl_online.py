@@ -130,7 +130,7 @@ class SSLOnlineEvaluator(pl.Callback):
             #for i, batch in enumerate(tqdm(dataloader, desc=f'{loss:.3f}', total=limit_batches)):
             max_batches = len(dataloader) // dataloader.batch_size
             for i in tqdm(range(limit_batches or max_batches)):
-                if (limit_batches is not None) and (i == limit_balimit_batches or tches):
+                if (limit_batches is not None) and (i == limit_batches):
                     break
                 #z, y = _get_processed_batch(i, cache, batch)
                 z, y = next(_yield_processed_batch(dataloader, cache))
