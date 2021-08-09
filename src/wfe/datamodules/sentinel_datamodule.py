@@ -53,6 +53,8 @@ class SentinelDataModule(LightningDataModule):
         self.cache_chip_size = cache_chip_size
         self.cache_jobs = cache_jobs
         self.chip_files = None  # to be populated in prepare
+        if not self.generate_cache:
+            self.chip_files = glob(f'{self.cache_path}/**/chip.npz', recursive=True)
 
     def normalize_path(self, path):
         return '/'.join(path.split('//')[1].split('/')[1:])
@@ -138,8 +140,7 @@ class SentinelDataModule(LightningDataModule):
             logger.info(f'Correct patches: {res[res==1].sum()}')
             logger.info(f'Filtered patches: {res[res==0].sum()}')
             logger.info(f'Discarded by loading error patches: {res[res==-1].sum()}')
-
-        self.chip_files = glob(f'{self.cache_path}/**/chip.npz', recursive=True)
+            self.chip_files = glob(f'{self.cache_path}/**/chip.npz', recursive=True)
 
     def setup(self, stage=None):
         # this is called for each GPU

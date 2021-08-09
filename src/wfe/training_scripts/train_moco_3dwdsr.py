@@ -105,7 +105,7 @@ if __name__ == '__main__':
         batch_size=args.batch_size,
         num_workers=args.num_workers,
         cache_path=args.cache_path,
-        generate_cache=True,
+        generate_cache=False,
         cache_chip_size=100,
         cache_preprocess=cache_preprocess,
         cache_zero_filter=0.99,
@@ -113,7 +113,6 @@ if __name__ == '__main__':
         zarr_root='gcs://wfe-main-eu-west4/data/south_england/s2_data/04_L1_South_England__2019-01-01__2021-05-30',
         zarr_labels_root='gcs://wfe-main-eu-west4/data/south_england/labels/labels_se_digimap_2019_v2',
     )
-    sdm.prepare_data()
 
     # Model ##################################################
     pooling_size = args.emb_dim
