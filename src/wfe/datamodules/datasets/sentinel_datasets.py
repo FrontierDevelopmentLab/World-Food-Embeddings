@@ -151,7 +151,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
             logger.debug(f'FAIL LOADING {path}')
         return da_array
 
-    @functools.lru_cache(maxsize=None)
+    #@functools.lru_cache(maxsize=None)
     def read_chip(self, index: int) -> dict:
         """Read a chip (including mask, labels, perc and timestamps)
            from a zarr file at a given position
