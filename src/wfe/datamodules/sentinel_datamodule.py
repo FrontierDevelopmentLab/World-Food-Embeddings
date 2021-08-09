@@ -55,7 +55,7 @@ class SentinelDataModule(LightningDataModule):
         self.chip_files = None  # to be populated in prepare
 
     def normalize_path(self, path):
-        return '/'.join(path.split('//')[1].split('/')[1:-1])
+        return '/'.join(path.split('//')[1].split('/')[1:])
 
     def store_slices(self, path):
         try:
@@ -76,20 +76,18 @@ class SentinelDataModule(LightningDataModule):
             return -1
 
     def create_item_from_zarr(self, path):
-        chip = da.from_zarr(path)
+        chip = da.from_zarr(f'{path}/data')
         item = {}
         item['chip'] = chip
 
-        label_path = f"{self.zarr_labels_root}/{path.split('/')[-2]}"
+        label_path = f"{self.zarr_labels_root}/{path.split('/')[-1]}"
 
         label = da.from_zarr(label_path)
         item['label'] = label[np.newaxis]
 
-        mask_path = 'mask'.join(path.rsplit('data', 1))
-        perc_path = 'percentiles_0to100_5incr'.join(
-            path.rsplit('data', 1),
-        )
-        timestamps_path = '/'.join(path.split('/')[:-2]) + '/timestamps'
+        mask_path = f'{path}/mask'
+        perc_path = f'{path}/percentiles_0to100_5incr'
+        timestamps_path = '/'.join(path.split('/')[:-1]) + '/timestamps'
         item['mask'] = da.from_zarr(mask_path)
         item['perc'] = da.from_zarr(perc_path)
         item['timestamps'] = convert_timestamps_to_dates(
@@ -125,10 +123,9 @@ class SentinelDataModule(LightningDataModule):
             for key in group.keys():
                 paths.extend(
                     [
-                        f'{self.zarr_root}/{key}/{patch}/{array}'
+                        f'{self.zarr_root}/{key}/{patch}'
                         for patch in group[key].keys()
                         if patch != 'timestamps'
-                        for array in group[key][patch].array_keys()
                     ],
                 )
             logger.info(

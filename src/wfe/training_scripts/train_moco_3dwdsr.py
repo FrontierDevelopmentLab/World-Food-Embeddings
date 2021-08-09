@@ -67,14 +67,13 @@ if __name__ == '__main__':
     # Data ###################################################
 
     # Define preprocess (to get numpy array)
-    preprocess = Compose(
+    cache_preprocess = Compose(
         [
             wfetransforms.ItemBands([3, 2, 1]),
             wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
             wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
             wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
             wfetransforms.ComputeDaskToNumpy(['label', 'chip', 'mask'], np.int16),
-            wfetransforms.ItemDropKey(['chip_start', 'patch_id']),
         ],
     )
 
@@ -106,13 +105,13 @@ if __name__ == '__main__':
         batch_size=args.batch_size,
         num_workers=args.num_workers,
         cache_path=args.cache_path,
-        # generate_cache = True,
-        # cache_chip_size = 64,
-        # cache_preprocess = cache_preprocess,
-        # cache_zero_filter = 0.99,
-        # cache_jobs = 32,
-        # zarr_root = "gcs://wfe-main-eu-west4/data/south_england/s2_data/04_L1_South_England__2019-01-01__2021-05-30",
-        # zarr_labels_root = "gcs://wfe-main-eu-west4/data/south_england/labels/labels_se_digimap_2019_v2"
+        generate_cache=True,
+        cache_chip_size=100,
+        cache_preprocess=cache_preprocess,
+        cache_zero_filter=0.99,
+        cache_jobs=32,
+        zarr_root='gcs://wfe-main-eu-west4/data/south_england/s2_data/04_L1_South_England__2019-01-01__2021-05-30',
+        zarr_labels_root='gcs://wfe-main-eu-west4/data/south_england/labels/labels_se_digimap_2019_v2',
     )
     sdm.prepare_data()
 
@@ -125,7 +124,7 @@ if __name__ == '__main__':
         res_block_expansion=6,
         scale=1,
         timestamps=11,
-        avg_pooling=512,
+        avg_pooling=1024,
         fc_output=pooling_size,
     )
 
