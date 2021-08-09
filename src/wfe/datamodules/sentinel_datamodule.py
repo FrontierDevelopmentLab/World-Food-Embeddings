@@ -151,7 +151,8 @@ class SentinelDataModule(LightningDataModule):
             worker_init_fn=worker_init_fn,
             drop_last=True,
             shuffle=True,
-            pin_memory=True,
+            pin_memory=False,  # True
+            prefetch_factor=1,  # 2
         )
 
     def val_dataloader(self, **kws):
@@ -162,5 +163,6 @@ class SentinelDataModule(LightningDataModule):
             worker_init_fn=worker_init_fn,
             drop_last=True,
             shuffle=kws.get('shuffle', False),
-            pin_memory=True,
+            pin_memory=False,  # True
+            prefetch_factor=1,  # 2
         )
