@@ -99,7 +99,7 @@ if __name__ == '__main__':
         rechunk=False,  # Not working right now, but it'll rechunk the dataset
         preprocess=preprocess,
         transforms=transform,
-        split=(80, 19, 1),  # train, val, test split
+        split=(90, 5, 5),  # train, val, test split
         batch_size=args.batch_size,  # this is the batch size that counts
         num_workers=args.num_workers,
         cache_path=args.cache_path,
