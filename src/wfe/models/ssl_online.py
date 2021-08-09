@@ -139,7 +139,7 @@ class SSLOnlineEvaluator(pl.Callback):
 
                 loss = self.criterion(y_hat, y)
                 metrics.append(self.metric(y_hat, y))
-                print(f'loss={loss:.2f}')
+                print(f' loss={loss:.2f}')
 
                 if train:
                     loss.backward()
