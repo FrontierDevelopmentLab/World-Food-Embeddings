@@ -4,7 +4,6 @@ import numpy as np
 import torch
 from pytorch_lightning import LightningModule
 from torch import nn
-from torch.nn.modules.conv import Conv2d
 from wfe.models.modules.wdsrnet3D_blocks import conv2d_weightnorm
 from wfe.models.modules.wdsrnet3D_blocks import conv3d_weightnorm
 from wfe.models.modules.wdsrnet3D_blocks import replicate_padding
@@ -20,12 +19,11 @@ class WDSRnet3D(LightningModule):
         res_block_expansion,
         scale,
         timestamps,
-        use_head=False,
+        avg_pooling=512,
         fc_output=128,
     ):
         super().__init__()
         self.save_hyperparameters()
-
         self.main_path = nn.Sequential(
             OrderedDict(
                 [
@@ -117,30 +115,9 @@ class WDSRnet3D(LightningModule):
         self.pixel_shuffle_main = torch.nn.PixelShuffle(scale)
         self.pixel_shuffle_res = torch.nn.PixelShuffle(scale)
 
-        self.conv_head = nn.Sequential(
-            OrderedDict(
-                [
-                    (
-                        'head_conv_1',
-                        Conv2d(in_channels=1, out_channels=64, kernel_size=3),
-                    ),
-                    ('head_relu_1', nn.ReLU()),
-                    ('head_maxpool', nn.MaxPool2d(kernel_size=3, stride=2, padding=1)),
-                    (
-                        'head_conv_2',
-                        Conv2d(
-                            in_channels=64,
-                            out_channels=128,
-                            kernel_size=3,
-                        ),
-                    ),
-                    ('head_relu_2', nn.ReLU()),
-                ],
-            ),
-        )
-        self.adaptive_avg_pool_2d = nn.AdaptiveAvgPool2d((1, 1))
+        self.adaptive_avg_pool_2d = nn.AdaptiveAvgPool2d((avg_pooling, 1))
         self.flatten = nn.Flatten()
-        self.fc = nn.Linear(128, fc_output)
+        self.fc = nn.Linear(avg_pooling, fc_output)
 
     def forward(self, x):
         mean_x = torch.mean(x, 2)
@@ -154,9 +131,7 @@ class WDSRnet3D(LightningModule):
         m = self.pixel_shuffle_main(m)
         y = self.pixel_shuffle_res(y)
         output = y + m
-        if self.hparams.use_head:
-            output = self.conv_head(output)
-            output = self.adaptive_avg_pool_2d(output)
-            output = self.flatten(output)
-            output = self.fc(output)
+        output = self.adaptive_avg_pool_2d(output)
+        output = self.flatten(output)
+        output = self.fc(output)
         return output

@@ -120,13 +120,13 @@ if __name__ == '__main__':
     pooling_size = args.emb_dim
     encoder = WDSRnet3D(
         in_channels=3,
-        num_filters=32,
+        num_filters=64,
         num_res_blocks=8,
         res_block_expansion=6,
         scale=1,
         timestamps=11,
-        use_head=True,
-        fc_output=128,
+        avg_pooling=512,
+        fc_output=pooling_size,
     )
 
     model = Moco_v2(
