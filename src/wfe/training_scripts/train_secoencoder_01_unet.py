@@ -9,7 +9,7 @@ from pytorch_lightning.loggers import WandbLogger
 from pytorch_lightning import Trainer
 
 import wfe.datamodules.transforms as wfetransforms 
-from wfe.datamodules import sentinel_datamodule
+from wfe.datamodules import xsentinel_datamodule 
 from wfe.models.modules.moco2_module import MocoV2
 from wfe.models.modules import seco_encoders
 from wfe.models.unet import unet_model, unet_model_pl, unet_parts
@@ -67,7 +67,7 @@ if __name__ == '__main__':
             wfetransforms.ItemNormalizeAllbands() 
         ])
 
-    dm = sentinel_datamodule.SentinelDataModule (
+    dm = xsentinel_datamodule.SentinelSupervisedDataModule (
                 zarr_root_dirs = [args.data_dir],
                 zarr_labels_root_dirs = [args.labels_dir],
                 csv_file="data.csv.gz",
@@ -123,7 +123,7 @@ if __name__ == '__main__':
 
     trainer = Trainer.from_argparse_args(
         args,
-        gpus = [4,5,6,7], #,5,6,7],
+        gpus = [6], #[4,5,6,7], #,5,6,7],
         logger=wandb_logger,
         limit_train_batches=1.,
         callbacks=[

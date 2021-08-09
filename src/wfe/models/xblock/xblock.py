@@ -41,7 +41,7 @@ class Block(nn.Module):
 
 class XBlockWFE(nn.Module):
 
-    def __init__(self, in_channels, out_channels, bypass_channels, stem_channels, block_channels, block_n_channels):
+    def __init__(self, in_channels, out_channels, bypass_channels, stem_channels, block_channels, block_n_channels, pool=None, flatten=False):
         super().__init__()
 
         # build the stem and bypass
@@ -66,6 +66,12 @@ class XBlockWFE(nn.Module):
         # build the header
         self.header = nn.Conv2d(block_n_channels, out_channels, padding=0, kernel_size=1)
         #print ('n_blocks',len(self.blocks))
+        self.pool=pool
+        
+        if pool is not None:
+            self.pooler=nn.AvgPool2d(pool)
+            
+        self.flatten=flatten
 
     def forward(self, x):
 
@@ -80,5 +86,11 @@ class XBlockWFE(nn.Module):
         x = self.block_n(x)
 
         logits = self.header(x)
-
+        
+        if self.pool is not None:
+            logits = self.pooler(logits)
+            
+        if self.flatten:
+            logits = logits.view(logits.shape[0],-1)
+            
         return logits

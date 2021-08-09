@@ -123,6 +123,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         self.transform = transform
 
         self._cache_dict = {}
+        logger.info(f'Using cache path {self._cache_path}')
         logger.info(f'Populating {self._split} cache dict for df in GPU of len {len(self._df)}...')
         res = {}
         for i in range(len(self._df)):

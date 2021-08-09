@@ -12,7 +12,7 @@ from pytorch_lightning.loggers import TensorBoardLogger
 from pytorch_lightning.plugins import DDPPlugin
 from pytorch_lightning.loggers import WandbLogger
 
-from wfe.datamodules import sentinel_datamodule
+from wfe.datamodules import xsentinel_datamodule
 from wfe.models.modules.moco2_module import MocoV2
 #from wfe.seco.models.moco2_module import MocoV2
 import wfe.datamodules.transforms as wfetransforms 
@@ -48,6 +48,7 @@ if __name__ == '__main__':
     parser.add_argument('--sentinel_bands', type=str, choices=['rgb', 'all'], default='rgb')
     parser.add_argument('--chip_size', type=int, default=224)
     parser.add_argument('--max_epochs', type=int, default=200)
+    parser.add_argument('--transition_fc_dim', type=int, default=128)
     parser.add_argument('--schedule', type=int, nargs='*', default=[120, 160])
     parser.add_argument('--online_data_dir', type=str)
     parser.add_argument('--online_max_epochs', type=int, default=25)
@@ -65,9 +66,24 @@ if __name__ == '__main__':
         assert args.sentinel_bands == 'rgb', "can only use 'sentinel_bands=rgb' if using torchvision models"
         base_encoder_fn = getattr(torchvision.models, args.base_encoder)
     elif args.base_encoder == 'seco_encoder_01':
-        base_encoder_fn = lambda num_classes: seco_encoders.Seco_Encoder_01(n_channels=len(bands), 
-                                                                            chip_size=args.chip_size,
-                                                                            num_classes=num_classes)
+        base_encoder_fn = lambda num_classes: \
+                            seco_encoders.Seco_Encoder_01(
+                                n_channels=len(bands), 
+                                chip_size=args.chip_size,
+                                num_classes=num_classes,
+                                transition_fc_dim = args.transition_fc_dim
+                            )
+    elif args.base_encoder == 'seco_encoder_xblock':
+        base_encoder_fn = lambda num_classes: \
+                            seco_encoders.Seco_Encoder_XBlockWFE(
+                                n_channels=len(bands), 
+                                chip_size=args.chip_size,
+                                output_size=num_classes,
+                                transition_fc_dim = args.transition_fc_dim
+                            )
+
+    else:
+        raise ValueError(f'unrecognized base_encoder {args.base_encoder}')
 
     print ("args emb_dim", args.emb_dim)
 
@@ -80,7 +96,7 @@ if __name__ == '__main__':
             wfetransforms.ItemSecoPrepareAllBands() 
         ])
 
-    dm = sentinel_datamodule.SentinelDataModule (
+    dm = xsentinel_datamodule.SentinelDataModule (
                 zarr_root_dirs = [args.data_dir],
                 csv_file="data.csv.gz",
                 zarr_patch_size=1000,
@@ -101,7 +117,10 @@ if __name__ == '__main__':
     if args.debug:
         checkpoint_callback = None
     else:
-        checkpoint_callback = ModelCheckpoint(dirpath='./seco_checkpoints', filename=f'seco_{datestr}_encoder={args.base_encoder}_bands={args.sentinel_bands}_embdim={args.emb_dim}_chip_size={args.chip_size}__{{epoch}}')
+        checkpoint_callback = ModelCheckpoint(
+            dirpath='./seco_checkpoints', 
+            filename=f'seco_{datestr}_encoder={args.base_encoder}_bands={args.sentinel_bands}_embdim={args.emb_dim}_chip_size={args.chip_size}__{{epoch}}'
+        )
 
     scheduler = MocoLRScheduler(initial_lr=args.learning_rate, schedule=args.schedule, max_epochs=args.max_epochs)
 
@@ -110,15 +129,16 @@ if __name__ == '__main__':
     model.use_ddp=False
     model.use_ddp2=False
 
-    wandb_logger = WandbLogger(name=f'secoken_{datestr}_encoder={args.base_encoder}_embdim={args.emb_dim}', 
-                               project='seco', 
-                               entity="wfe",
-                               config = vars(args)
-                               )
+    wandb_logger = WandbLogger(
+        name=f'seco_kenya_{datestr}_encoder={args.base_encoder}_embdim={args.emb_dim}', 
+        project='seco', 
+        entity="wfe",
+        config = vars(args)
+    )
 
     trainer = Trainer.from_argparse_args(
         args,
-        gpus = [1,2,3,4], #,5,6,7],
+        gpus = [2,3,4],
         logger=wandb_logger,
         limit_train_batches=1.,
         callbacks=[

@@ -188,13 +188,16 @@ class MocoV2(LightningModule):
             log[f"{log_prefix}_posneg_diff/subspace{i}"] = posneg_diffs[i]
 
         if log_prefix == 'train':
-            self.log_dict(log, on_step=True, on_epoch=False, prog_bar=False)
+           self.log_dict(log, on_step=True, on_epoch=False, prog_bar=False)
         else:
-            self.log_dict(log, on_step=False, on_epoch=True, prog_bar=False)
+           self.log_dict(log, on_step=True, on_epoch=True, prog_bar=False)
         return loss
 
     def configure_optimizers(self):
         params = chain(self.encoder_q.parameters(), self.heads_q.parameters())
+        print ("x---------------------xxxxxxxxxxxxxxxxxxxxxxxxxxx---------------------")
+        print (self.hparams.learning_rate)
+        print ("x---------------------xxxxxxxxxxxxxxxxxxxxxxxxxxx---------------------")
         optimizer = optim.SGD(
             params, self.hparams.learning_rate,
             momentum=self.hparams.momentum,
