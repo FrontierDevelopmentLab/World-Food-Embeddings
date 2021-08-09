@@ -115,6 +115,7 @@ if __name__ == '__main__':
         num_negatives=(4 * args.batch_size * 16),  # multiple of effective batch size (with ddp, GPUS x batch_size)
         encoder_momentum=0.999,
         softmax_temperature=0.07,
+        max_epochs=args.max_epochs,
         learning_rate=args.learning_rate,  # 0.03
         learning_rate_decay=0.9,
         learning_rate_patience=1,
