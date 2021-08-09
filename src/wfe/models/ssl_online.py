@@ -83,7 +83,8 @@ class SSLOnlineEvaluator(pl.Callback):
             self.linear_probe = SSLEvaluator(n_input=self.z_dim,
                                              n_classes=1,  # self.datamodule.num_classes,
                                              n_hidden=None).to(pl_module.device)
-            self.optimizer = torch.optim.Adam(self.linear_probe.parameters(), lr=1e-3)
+            #self.optimizer = torch.optim.Adam(self.linear_probe.parameters(), lr=1e-3)
+            self.optimizer = torch.optim.SGD(self.linear_probe.parameters(), lr=1e-3, momentum=0.9, weight_decay=1e-4)
 
 
     def on_epoch_end(self, trainer: pl.Trainer, pl_module: pl.LightningModule) -> None:
