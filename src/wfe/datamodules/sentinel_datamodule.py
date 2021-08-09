@@ -95,6 +95,7 @@ class SentinelDataModule(LightningDataModule):
         item['timestamps'] = convert_timestamps_to_dates(
             da.from_zarr(timestamps_path).compute(),
         )
+
         return item
 
     def save_slices(self, cached_chip_size, chip_size, item, patch_path):
@@ -133,13 +134,14 @@ class SentinelDataModule(LightningDataModule):
             logger.info(
                 f'Creating cache with {self.cache_jobs} jobs from {len(paths)} patches.',
             )
+            logger.debug(f'Showing 5 paths samples: {paths[:5]}')
             res = mParallel(n_jobs=self.cache_jobs, verbose=30)(
                 delayed(self.store_slices)(p) for p in paths
             )
             res = np.array(res)
-            logger.info(f'Correct patches: {res[res==1].sum()}')
-            logger.info(f'Filtered patches: {res[res==0].sum()}')
-            logger.info(f'Discarded by loading error patches: {res[res==-1].sum()}')
+            logger.info(f'Correct patches: {(res==1).sum()}')
+            logger.info(f'Filtered patches: {(res==0).sum()}')
+            logger.info(f'Discarded by loading error patches: {(res==-1).sum()}')
             self.chip_files = glob(f'{self.cache_path}/**/chip.npz', recursive=True)
 
     def setup(self, stage=None):

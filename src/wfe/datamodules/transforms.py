@@ -253,6 +253,7 @@ class ItemBestRevisitsPerMonth:
         item['mask'] = item['mask'][best_images_per_month]
         item['timestamps'] = item['timestamps'][best_images_per_month]
         item['perc'] = item['perc'][best_images_per_month]
+
         return item
 
 
@@ -353,6 +354,7 @@ class ItemBands:
         chip = item['chip']
         mask = item['mask']
         perc = item['perc']
+
         # Assuming patch is zarr
         item['chip'] = chip[:, self._bands]
         item['mask'] = mask[:, self._bands]
