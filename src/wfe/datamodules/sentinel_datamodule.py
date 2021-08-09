@@ -152,7 +152,8 @@ class SentinelDataModule(LightningDataModule):
 
         self.train_dataset, self.val_dataset = torch.utils.data.random_split(
             self.full_dataset,
-            [int(0.9 * len(self.chip_files)), int(0.1 * len(self.chip_files))],
+            [int(0.8 * len(self.chip_files)), int(0.19 * len(self.chip_files))],
+            generator=torch.Generator().manual_seed(42),
         )
 
     def train_dataloader(self):

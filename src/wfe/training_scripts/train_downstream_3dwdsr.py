@@ -1,22 +1,17 @@
 import os
 from argparse import ArgumentParser
-from copy import deepcopy
 
-import numpy as np
 import pytorch_lightning as pl
 import torch
 import wfe.datamodules.transforms as wfetransforms
+from loguru import logger
 from pytorch_lightning.callbacks import LearningRateMonitor
 from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
 from pytorch_lightning.plugins import DDPPlugin
 from torchvision.transforms import Compose
-from wfe.callbacks.wandb_callbacks import LogImagePredictions
-from wfe.datamodules.datasets.sentinel_datasets import S2_MEAN
-from wfe.datamodules.datasets.sentinel_datasets import S2_STD
 from wfe.datamodules.sentinel_datamodule import SentinelDataModule
 from wfe.models.modules.moco2_module import Moco_v2
-from wfe.models.segmentation_model import SegmentationModel
 from wfe.models.wdsrnet3D_model import WDSRnet3D
 
 # GET THE BACKBONE
@@ -24,19 +19,6 @@ from wfe.models.wdsrnet3D_model import WDSRnet3D
 
 
 if __name__ == '__main__':
-    """
-    ## 6 mins / patch
-    python train_downstream.py --gpus -1 --batch_size 4 --num_workers 3 --cache_path /raid/cache_supervised/
-    --visible_gpus '5,6,7' --run 'embeddings+DS Unet3d 10%'
-    --limit_train_batches 0.1 --limit_val_batches 0.1 --precision 16
-    --checkpoint_name '01perc_prec16'
-
-    python train_downstream.py --gpus -1 --batch_size 4 --num_workers 3
-    --cache_path /mnt/cache/cache_supervised/  --visible_gpus '8,9,10,11,12,13,14,15'
-    --run 'embeddings+DS Unet3d' --limit_train_batches 0.1 --limit_val_batches 0.1
-    --precision 16 --checkpoint_name '01perc_prec16'
-    """
-
     pl.seed_everything(1337)
 
     # Args ###################################################
@@ -84,122 +66,104 @@ if __name__ == '__main__':
 
     os.environ['CUDA_VISIBLE_DEVICES'] = args.visible_gpus
 
+    # Define some transforms
+    transform = Compose(
+        [
+            # wfetransforms.ItemRandomChip(args.chip_size),
+            wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),  # does to touch the chip
+            wfetransforms.LabelsPctCrop(),  # does to touch the chip
+            wfetransforms.ItemRandomNeighbour(1000),
+            wfetransforms.ItemToTensor(['q', 'k', 'label'], torch.float32),
+            wfetransforms.ItemNormalize(
+                mean=[
+                    780.0,
+                    988.0,
+                    1163.0,
+                    1456.0,
+                    1040.0,
+                    1889.0,
+                    2253.0,
+                    2179.0,
+                    771.0,
+                    1332.0,
+                    745.0,
+                ],
+                std=[
+                    730.0,
+                    637.0,
+                    648.0,
+                    613.0,
+                    649.0,
+                    834.0,
+                    1029.0,
+                    1315.0,
+                    473.0,
+                    751.0,
+                    577.0,
+                ],
+                keys=['q', 'k'],
+            ),
+            wfetransforms.Permute(
+                keys=['q', 'k'],
+                dims=[1, 0, 2, 3],
+            ),  # (B, C, T, H, W)
+            wfetransforms.Slice((slice(None), slice(11)), keys=['q', 'k']),
+            wfetransforms.ItemDropKey(['timestamps', 'path']),
+        ],
+    )
+
+    # Instantiate it (we are using here the Embeddings data module, without labels)
+    sdm = SentinelDataModule(
+        transforms=transform,
+        batch_size=args.batch_size,
+        num_workers=args.num_workers,
+        cache_path=args.cache_path,
+    )
+
+    # Model ##################################################
+    pooling_size = args.emb_dim
     encoder = WDSRnet3D(
-        in_channels=3,
+        in_channels=11,
         num_filters=64,
         num_res_blocks=8,
         res_block_expansion=6,
         scale=1,
         timestamps=11,
-        use_head=True,
-        fc_output=128,
+        avg_pooling=1024,
+        fc_output=pooling_size,
     )
-    if pretrained:
-        ckpt_path = args.ckpt_path
-        checkpoint = torch.load(args.ckpt_path)
 
-        model_pretrained = Moco_v2(
-            base_encoder=encoder, use_mlp=True, num_negatives=args.batch_size*args.num_negatives_factor,
-        )
-        model_pretrained = model_pretrained.load_state_dict(checkpoint['state_dict'])
-        encoder = deepcopy(model_pretrained[0])
-
-    model_pretrained_backbone = SegmentationModel(
-        in_channels=encoder.hparams.in_channels,
-        encoder=None,
-        model_choice='WDSRnet3D',
-        num_filters=encoder.hparams.num_filters,
-        num_res_blocks=encoder.hparams.num_res_blocks,
-        res_block_expansion=encoder.hparams.res_block_expansion,
-        scale=encoder.hparams.scale,
-        timestamps=encoder.hparams.timestamps,
-        use_head=False,
+    model = Moco_v2(
         learning_rate=args.learning_rate,
+        base_encoder=encoder,
+        num_negatives=args.batch_size * args.num_negatives_factor,
+        use_mlp=True,
+        emb_dim=args.emb_dim,
     )
 
-    # ADD IT TO THE FULL UNET
+    # Train ##################################################
 
-    checkpoint_callback = ModelCheckpoint(
-        dirpath=args.checkpoint,
-        filename='{epoch}-{val_loss:.2f}',
-    )  # train supervised model with froozen unet
+    run = args.run
+    if run is None:
+        logger.info(f'Logging run: {run}')
+        run = f'WDSRnet3D-{list(encoder.hparams.values())}'
 
-    wandb_logger = WandbLogger(name=args.run, project=args.project, entity='wfe')
+    wandb_logger = WandbLogger(name=run, project=args.project, entity='wfe')
 
-    # DATASET FOR DOWNSTREAM
+    checkpoint_callback = ModelCheckpoint(dirpath=args.checkpoint, filename='{epoch}')
 
-    # Define preprocess (to get numpy array)
-    # Define preprocess (to get numpy array)
-    preprocess = Compose(
-        [
-            wfetransforms.ItemBands([3, 2, 1]),
-            wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
-            wfetransforms.ItemRemoveEmptyRevisits(channels=[0, 1, 2]),
-            wfetransforms.ItemBestRevisitsPerMonth(channels=[0, 1, 2]),
-            wfetransforms.ComputeDaskToNumpy(['label', 'chip', 'mask'], np.int16),
-            wfetransforms.ItemDropKey(['chip_start', 'patch_id']),
-        ],
-    )
-
-    # Define some transforms
-    transform = Compose(
-        [
-            wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),  # does to touch the chip
-            wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
-            wfetransforms.ItemNormalize(
-                S2_MEAN[[3, 2, 1]],
-                S2_STD[[3, 2, 1]],
-                keys=['chip'],
-            ),
-            wfetransforms.Permute(
-                keys=['chip'],
-                dims=[1, 0, 2, 3],
-            ),  # (B, C, T, H, W)
-            wfetransforms.Slice((slice(None), slice(11)), keys=['chip']),
-            wfetransforms.ItemDropKey(['timestamps', 'path']),
-        ],
-    )
-
-    # Instantiate the DataModule
-    ssdm = SentinelDataModule(
-        zarr_root_dirs=[
-            'gs://wfe-main-eu-west4/data/south_england/s2_data/04_L1_South_England__2019-01-01__2021-05-30',
-        ],
-        zarr_labels_root_dirs=[
-            'gcs://wfe-main-eu-west4/data/south_england/labels/labels_se_digimap_2019_v2',
-        ],
-        csv_file='south_england.csv.gz',  # csv generate to store path|chip_slices
-        zarr_patch_size=1000,  # original zarr dataset patch size
-        chip_size=args.chip_size,  # chip size to extract
-        overwrite_csv=False,  # Read the csv from the embeddings
-        preprocess=preprocess,
-        transforms=transform,
-        batch_size=args.batch_size,  # this is the batch size that counts
-        num_workers=args.num_workers,
-        cache_path=args.cache_path,
-        prefetch_factor=args.prefetch_factor,
-        persistent_workers=persistent_workers,
-        pin_memory=pin_memory,
-        max_train_size=args.max_train_size,
-        max_val_size=args.max_val_size,
-    )
-
-    # TRAIN DOWNSTREAM
-    trainer_downstream = pl.Trainer.from_argparse_args(
+    trainer = pl.Trainer.from_argparse_args(
         args,
-        gpus=args.gpus,
-        accelerator=args.accelerator,
         logger=wandb_logger,
         callbacks=[
             checkpoint_callback,
-            LogImagePredictions(),
+            # LogImagePredictions(),
             LearningRateMonitor(logging_interval='step'),
         ],
-        plugins=[DDPPlugin(find_unused_parameters=True)],
-        max_epochs=args.max_epochs,
+        plugins=[DDPPlugin(find_unused_parameters=False)],
         precision=args.precision,
         limit_train_batches=args.limit_train_batches,
-        profiler='simple',
+        max_epochs=args.max_epochs,
     )
 
-    trainer_downstream.fit(model_pretrained_backbone, datamodule=ssdm)
+    trainer.fit(model, datamodule=sdm)

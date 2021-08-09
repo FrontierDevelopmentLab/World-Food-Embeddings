@@ -57,6 +57,9 @@ class UNet(nn.Module):
             with torch.no_grad():
                 x = self.backone(x)
 
+        if len(x.shape) == 5:  # (B, C, T, H, W)
+            x = torch.median(x, 2)
+
         xi = [self.layers[0](x)]
         # Down path
         for layer in self.layers[1: self.num_layers]:
