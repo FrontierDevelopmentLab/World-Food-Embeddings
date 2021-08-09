@@ -128,8 +128,8 @@ class SSLOnlineEvaluator(pl.Callback):
 
             #for i, batch in enumerate(tqdm(dataloader, desc=f'{loss:.3f}', total=limit_batches)):
             max_batches = len(dataloader) // dataloader.batch_size
-            for i in tqdm(range(max_batches), desc=f'{loss:.2f}'):
-                if (limit_batches is not None) and (i == limit_batches):
+            for i in tqdm(range(limit_batches or max_batches)):
+                if (limit_batches is not None) and (i == limit_balimit_batches or tches):
                     break
                 #z, y = _get_processed_batch(i, cache, batch)
                 z, y = next(_yield_processed_batch(dataloader, cache))
@@ -138,6 +138,7 @@ class SSLOnlineEvaluator(pl.Callback):
 
                 loss = self.criterion(y_hat, y)
                 metrics.append(self.metric(y_hat, y))
+                print(f'loss={loss:.2f}')
 
                 if train:
                     loss.backward()
