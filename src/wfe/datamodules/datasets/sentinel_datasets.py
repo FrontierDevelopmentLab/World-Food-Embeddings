@@ -15,7 +15,6 @@ import pandas as pd
 from loguru import logger
 from torch.utils.data import Dataset
 from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
-from wfe.datamodules.datasets.utils import get_tile_from_zarr_array
 from wfe.datamodules.datasets.utils import get_zarr_arrays_by_name
 from wfe.datamodules.datasets.utils import open_zarr_group
 
@@ -116,7 +115,9 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         if max_size is not None:
             assert 0 < max_size <= 1.0
             logger.info(f'Using only {max_size} of the dataset')
-            self._df = self._df.iloc[:int(max_size*len(self._df))]  # it is already shuffled
+            self._df = self._df.iloc[
+                : int(max_size * len(self._df))
+            ]  # it is already shuffled
         self._split = split
         self._token = token
         self._gcs = gcsfs.GCSFileSystem(access='read_only', token=self._token)
@@ -125,14 +126,18 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         self.transform = transform
 
         self._cache_dict = {}
-        logger.info(f'Populating {self._split} cache dict for df in GPU of len {len(self._df)}...')
+        logger.info(
+            f'Populating {self._split} cache dict for df in GPU of len {len(self._df)}...',
+        )
         res = {}
         for i in range(len(self._df)):
             row = self._df.iloc[i]
             path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{eval(row.chip_start)}'
             if os.path.exists(f'{path}/chip.npz'):
                 res[path] = True
-        logger.info(f'There are {len(res)} of {len(self._df)} cached chips for {self._split}.')
+        logger.info(
+            f'There are {len(res)} of {len(self._df)} cached chips for {self._split}.',
+        )
         self._cache_dict = res
 
     def per_worker_init(self, n_workers: int = 1) -> None:
@@ -212,7 +217,9 @@ class SentinelTimeSeriesCSVDataset(Dataset):
             # Read from cache
             else:
                 try:
-                    sample = load_item(path=cache_path, offset_x=0, offset_y=0, size=self._chip_size)
+                    sample = load_item(
+                        path=cache_path, offset_x=0, offset_y=0, size=self._chip_size,
+                    )
                 except Exception as e:
                     logger.error(f'Error loading item in {cache_path} {e}')
         else:  # no cache
@@ -229,47 +236,29 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         return len(self._df)
 
 
-class SentinelTimeSeriesDataset(Dataset):
-    """A dataset that returns a dask time-cube."""
+class SentinelTimeSeriesCacheDataset(Dataset):
+    """A dataset that reads from cache in local disk."""
 
     def __init__(
         self,
-        root_dir: str,
+        chip_files: List[str],
         transform: Optional[Callable] = None,
-        token: Optional[str] = None,
     ):
         super().__init__()
-        self.root_dir = root_dir
-        self.zarr_root = open_zarr_group(self.root_dir, token)
-
-        self.patches = get_zarr_arrays_by_name('data', self.zarr_root)
-        self.percentiles = get_zarr_arrays_by_name(
-            'percentiles_0to100_5incr_nochunks',
-            self.zarr_root,
-        )
-        self.masks = get_zarr_arrays_by_name('mask', self.zarr_root)
         self.transform = transform
-
-        # Creates a tile timestamps dict {tile_name: [ time1, time2, ..., timeN]}
-        self.timestamps_dict = {
-            get_tile_from_zarr_array(item[1]): pd.DatetimeIndex(
-                convert_timestamps_to_dates(item[1][:]),
-            )
-            for item in get_zarr_arrays_by_name('timestamps', self.zarr_root)
-        }
+        self.chip_files = chip_files
 
     def __getitem__(self, index: int):
-        patch = self.patches[index][1]
-        mask = self.masks[index][1]
-        percentile = self.percentiles[index][1]
-        tile = get_tile_from_zarr_array(patch)
-        timestamps = self.timestamps_dict[tile]
+        chip_path = self.chip_files[index]
+        chip = np.load(chip_path)['arr_0']
+        label = np.load(chip_path.replace('chip', 'label'))['arr_0']
+        timestamps = np.load(chip_path.replace('chip', 'timestamps'))['arr_0']
 
         sample = {
-            'chip': da.from_zarr(patch),
-            'perc': da.from_zarr(percentile),
-            'mask': da.from_zarr(mask),
-            'timestamps': timestamps,  # numpy
+            'chip': chip,
+            'label': label,
+            'path': chip_path,
+            'timestamps': timestamps,
         }
 
         if self.transform:
@@ -278,7 +267,7 @@ class SentinelTimeSeriesDataset(Dataset):
         return sample
 
     def __len__(self):
-        return len(self.patches)
+        return len(self.chip_files)
 
 
 class CSVDatasetBuilder:
@@ -328,7 +317,9 @@ class CSVDatasetBuilder:
             val = df.iloc[i1:i2]
             test = df.iloc[i2:]
 
-        logger.info(f'Instances split ------ train:{len(train)}, val:{len(val)}, test:{len(test)}')
+        logger.info(
+            f'Instances split ------ train:{len(train)}, val:{len(val)}, test:{len(test)}',
+        )
 
         train['split'] = 'train'
         val['split'] = 'val'

@@ -102,29 +102,19 @@ if __name__ == '__main__':
 
     # Instantiate it (we are using here the Embeddings data module, without labels)
     sdm = SentinelDataModule(
-        zarr_root_dirs=[
-            'gs://wfe-main-eu-west4/data/south_england/s2_data/04_L1_South_England__2019-01-01__2021-05-30',
-        ],
-        zarr_labels_root_dirs=[
-            'gcs://wfe-main-eu-west4/data/south_england/labels/labels_se_digimap_2019_v2',
-        ],
-        csv_file='south_england.csv.gz',  # csv generate to store path|chip_slices
-        zarr_patch_size=1000,  # original zarr dataset patch size
-        chip_size=args.chip_size,
-        overwrite_csv=True,  # If we want to overwrite the csv
-        rechunk=False,  # Not working right now, but it'll rechunk the dataset
-        preprocess=preprocess,
         transforms=transform,
-        split=(90, 5, 5),  # train, val, test split
-        batch_size=args.batch_size,  # this is the batch size that counts
+        batch_size=args.batch_size,
         num_workers=args.num_workers,
         cache_path=args.cache_path,
-        prefetch_factor=args.prefetch_factor,
-        persistent_workers=persistent_workers,
-        pin_memory=pin_memory,
-        max_train_size=args.max_train_size,
-        max_val_size=args.max_val_size,
+        # generate_cache = True,
+        # cache_chip_size = 64,
+        # cache_preprocess = cache_preprocess,
+        # cache_zero_filter = 0.99,
+        # cache_jobs = 32,
+        # zarr_root = "gcs://wfe-main-eu-west4/data/south_england/s2_data/04_L1_South_England__2019-01-01__2021-05-30",
+        # zarr_labels_root = "gcs://wfe-main-eu-west4/data/south_england/labels/labels_se_digimap_2019_v2"
     )
+    sdm.prepare_data()
 
     # Model ##################################################
     pooling_size = args.emb_dim

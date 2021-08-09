@@ -70,7 +70,8 @@ class ItemRandomNeighbour:
     def __call__(self, item: dict) -> dict:
         chip = item['chip']
         ps = chip.shape[-1]
-        patch_coords = eval(item['path'].split('/')[-1])
+        patch_coords = item['path'].split('/')[-2]
+        patch_coords = eval(patch_coords)
 
         possible_i = [patch_coords[0] - ps, patch_coords[0] + ps]
         possible_j = [patch_coords[1] - ps, patch_coords[1] + ps]
@@ -89,7 +90,7 @@ class ItemRandomNeighbour:
         item['q'] = chip
         item['k'] = []
         k_i, k_j = random.choice(possible_positions)
-        path = '/'.join(item['path'].split('/')[:-1])
+        path = '/'.join(item['path'].split('/')[:-2])
         item['k'].append(np.load(f'{path}/{(k_i,k_j)}/chip.npz')['arr_0'])
 
         return item

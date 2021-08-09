@@ -1,142 +1,158 @@
 import os
+from glob import glob
+from itertools import product
 from typing import Any
-from typing import List
 from typing import Optional
-from typing import Tuple
 
-import pandas as pd
+import dask.array as da
+import numpy as np
 import torch
+import zarr
+from joblib import delayed
 from loguru import logger
 from pytorch_lightning import LightningDataModule
 from torch.utils.data import DataLoader
-from wfe.datamodules.datasets.sentinel_datasets import CSVDatasetBuilder
-from wfe.datamodules.datasets.sentinel_datasets import SentinelTimeSeriesCSVDataset
-
-
-def worker_init_fn(worker_id):
-    """Configures each dataset worker process.
-
-    Just has one job!  To call SatelliteDataset.per_worker_init().
-    """
-    # get_worker_info returns information specific to each worker process.
-    worker_info = torch.utils.data.get_worker_info()
-    if worker_info is None:
-        print('worker_info is None!')
-    else:
-        dataset_obj = worker_info.dataset  # The Dataset copy in this worker process.
-        dataset_obj.per_worker_init(n_workers=worker_info.num_workers)
+from wfe.data.utils import mParallel
+from wfe.datamodules.datasets.sentinel_datasets import SentinelTimeSeriesCacheDataset
+from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
 
 
 class SentinelDataModule(LightningDataModule):
     def __init__(
         self,
-        zarr_root_dirs: List[str],
-        zarr_labels_root_dirs: List[str] = None,
-        csv_file: str = None,
-        zarr_patch_size: int = 1000,
-        chip_size: int = 224,
-        overwrite_csv: bool = True,
-        rechunk: bool = False,
-        split: Tuple[int, int, int] = (70, 20, 10),
-        preprocess: Any = None,
         transforms: Any = None,
         batch_size: int = 32,
         num_workers: int = 16,
-        token: Optional[str] = None,
         cache_path: Optional[str] = None,
-        max_train_size: Optional[int] = None,
-        max_val_size: Optional[int] = None,
-        prefetch_factor: int = 2,
-        persistent_workers: bool = False,
-        pin_memory: bool = False,
+        generate_cache: bool = False,
+        cache_chip_size: Optional[int] = None,
+        cache_preprocess: Optional[Any] = None,
+        cache_zero_filter: Optional[float] = 0.95,
+        cache_jobs: Optional[int] = 10,
+        zarr_root: Optional[str] = None,
+        zarr_labels_root: Optional[str] = None,
     ):
         """Init the SentinelDataModule
 
         Args:
-            zarr_root_dirs (List[str]): the zarr datasets root dirs
-            zarr_labels_root_dirs (List[str]): the zarr datasets labels root dirs
-            csv_file (str): csv file where to store/load the chip dataset
-            zarr_patch_size (int): the patch size in the zarr source
-            chip_size (int): the chip size to extract from zarr patches
-            labels_base_path (str): labels patch_size
-            overwrite_csv (bool, optional): If csv should be overwritten. Defaults to True.
-            rechunk (bool, optional): Rechunk dataset to chip sizes. Defaults to False.
-            split (Tuple[int, int, int], optional): Split percentages fro train, val, test
             transforms (Any): transforms to apply to dataset
             batch_size (int, optional): batch size. Defaults to 32.
             num_workers (int, optional): num workers for dataset
-            token (Optional[str], optional): GCP auth .json token file. Defaults to None.
             cache_path (Optional[str], optional): Path in local disk to store preprocessed cache data.
-            max_train_size (Optional[int], optional): Max size of train data (will be sampled)
-            max_val_size (Optional[int], optional): Max size of val data (will be sampled)
-            prefetch_factor (int): number of batches to prefetch
         """
         super().__init__()
-        self.zarr_root_dirs = zarr_root_dirs
-        self.zarr_labels_root_dirs = zarr_labels_root_dirs
-        self.zarr_patch_size = zarr_patch_size
-        self.chip_size = chip_size
-        self.rechunk = rechunk
-        self.token = token
-        self.preprocess = preprocess
         self.transforms = transforms
         self.batch_size = batch_size
-        self.split = split
-        self.csv_file = csv_file
-        self.overwrite_csv = overwrite_csv
         self.num_workers = num_workers
         self.cache_path = cache_path
-        self.max_train_size = max_train_size
-        self.max_val_size = max_val_size
-        self.prefetch_factor = prefetch_factor
-        self.persistent_workers = persistent_workers
-        self.pin_memory = pin_memory
+        self.zarr_root = zarr_root
+        self.zarr_labels_root = zarr_labels_root
+        self.generate_cache = generate_cache
+        self.cache_preprocess = cache_preprocess
+        self.cache_zero_filter = cache_zero_filter
+        self.cache_chip_size = cache_chip_size
+        self.cache_jobs = cache_jobs
+        self.chip_files = None  # to be populated in prepare
+
+    def normalize_path(self, path):
+        return '/'.join(path.split('//')[1].split('/')[1:-1])
+
+    def store_slices(self, path):
+        try:
+            patch_path = f'{self.cache_path}/{self.normalize_path(path)}'
+            sample = self.cache_preprocess(self.create_item_from_zarr(path))
+            array = sample['chip']
+            if np.all(
+                np.count_nonzero(array, axis=(2, 3))
+                / (array.shape[-1] * array.shape[-1])
+                > self.cache_zero_filter,
+            ):
+                self.save_slices(1000, self.cache_chip_size, sample, patch_path)
+                return 1
+            else:
+                return 0
+        except Exception as e:
+            logger.error(f'Error while getting slices from {path} with error {e}')
+            return -1
+
+    def create_item_from_zarr(self, path):
+        chip = da.from_zarr(path)
+        item = {}
+        item['chip'] = chip
+
+        label_path = f"{self.zarr_labels_root}/{path.split('/')[-2]}"
+
+        label = da.from_zarr(label_path)
+        item['label'] = label[np.newaxis]
+
+        mask_path = 'mask'.join(path.rsplit('data', 1))
+        perc_path = 'percentiles_0to100_5incr'.join(
+            path.rsplit('data', 1),
+        )
+        timestamps_path = '/'.join(path.split('/')[:-2]) + '/timestamps'
+        item['mask'] = da.from_zarr(mask_path)
+        item['perc'] = da.from_zarr(perc_path)
+        item['timestamps'] = convert_timestamps_to_dates(
+            da.from_zarr(timestamps_path).compute(),
+        )
+        return item
+
+    def save_slices(self, cached_chip_size, chip_size, item, patch_path):
+        grid_size = cached_chip_size // chip_size
+        indexes = list(product(range(grid_size), range(grid_size)))
+        for key in item.keys():
+            array = item[key]
+            for i, j in indexes:
+                start_i = i * chip_size
+                start_j = j * chip_size
+                dst = f'{patch_path}/{(start_i,start_j)}'
+                os.makedirs(dst, exist_ok=True)
+                if key in ['chip', 'label']:
+                    patch_slice = array[
+                        ...,
+                        start_i: start_i + chip_size,
+                        start_j: start_j + chip_size,
+                    ]
+                np.savez(f'{dst}/{key}.npz', patch_slice)
 
     def prepare_data(self):
-        if self.cache_path:
-            os.makedirs(self.cache_path, exist_ok=True)
-
-        # this is called only in one GPU
-        if self.rechunk:
-            logger.info('Rechunking dataset...')
-            raise NotImplementedError
-
-        if not os.path.exists(self.csv_file) or self.overwrite_csv:
-            logger.info('Creating CSV chip slices...')
-            csv_builder = CSVDatasetBuilder(
-                zarr_root_dirs=self.zarr_root_dirs,
-                zarr_labels_root_dirs=self.zarr_labels_root_dirs,
-                zarr_patch_size=self.zarr_patch_size,
-                chip_size=self.chip_size,
-                split=self.split,
-                token=self.token,
+        if self.generate_cache:
+            logger.info(
+                f'Getting files from zarr to create cache for chips of size {self.cache_chip_size}',
             )
-            self._df = csv_builder.save_csv(self.csv_file)
-        else:
-            self._df = pd.read_csv(self.csv_file)
+            group = zarr.open_consolidated(self.zarr_root)
+            paths = []
+            for key in group.keys():
+                paths.extend(
+                    [
+                        f'{self.zarr_root}/{key}/{patch}/{array}'
+                        for patch in group[key].keys()
+                        if patch != 'timestamps'
+                        for array in group[key][patch].array_keys()
+                    ],
+                )
+            logger.info(
+                f'Creating cache with {self.cache_jobs} jobs from {len(paths)} patches.',
+            )
+            res = mParallel(n_jobs=self.cache_jobs, verbose=30)(
+                delayed(self.store_slices)(p) for p in paths
+            )
+            res = np.array(res)
+            logger.info(f'Correct patches: {res[res==1].sum()}')
+            logger.info(f'Filtered patches: {res[res==0].sum()}')
+            logger.info(f'Discarded by loading error patches: {res[res==-1].sum()}')
+
+        self.chip_files = glob(f'{self.cache_path}/**/chip.npz', recursive=True)
 
     def setup(self, stage=None):
         # this is called for each GPU
-        self.train_dataset = SentinelTimeSeriesCSVDataset(
-            self.csv_file,
-            self.chip_size,
-            split='train',
-            preprocess=self.preprocess,
-            transform=self.transforms,
-            token=self.token,
-            cache_path=self.cache_path,
-            max_size=self.max_train_size,
+        self.full_dataset = SentinelTimeSeriesCacheDataset(
+            chip_files=self.chip_files, transform=self.transforms,
         )
 
-        self.val_dataset = SentinelTimeSeriesCSVDataset(
-            self.csv_file,
-            self.chip_size,
-            split='val',
-            preprocess=self.preprocess,
-            transform=self.transforms,
-            token=self.token,
-            cache_path=self.cache_path,
-            max_size=self.max_val_size,
+        self.train_dataset, self.val_dataset = torch.utils.data.random_split(
+            self.full_dataset,
+            [int(0.9 * len(self.chip_files)), int(0.1 * len(self.chip_files))],
         )
 
     def train_dataloader(self):
@@ -144,12 +160,9 @@ class SentinelDataModule(LightningDataModule):
             self.train_dataset,
             batch_size=self.batch_size,
             num_workers=self.num_workers,
-            worker_init_fn=worker_init_fn,
             drop_last=True,
             shuffle=True,
-            pin_memory=self.pin_memory,
-            prefetch_factor=self.prefetch_factor,
-            persistent_workers=self.persistent_workers,
+            pin_memory=True,
         )
 
     def val_dataloader(self):
@@ -157,10 +170,7 @@ class SentinelDataModule(LightningDataModule):
             self.val_dataset,
             batch_size=self.batch_size,
             num_workers=self.num_workers,
-            worker_init_fn=worker_init_fn,
             drop_last=True,
             shuffle=False,
-            pin_memory=self.pin_memory,
-            prefetch_factor=self.prefetch_factor,
-            persistent_workers=self.persistent_workers,
+            pin_memory=True,
         )
