@@ -49,6 +49,7 @@ if __name__ == '__main__':
     parser.add_argument('--cache_path', default=None, type=str)
     parser.add_argument('--chip_size', default=224, type=int)
     parser.add_argument('--learning_rate', type=float, default=0.01)  # 0.03
+    parser.add_argument('--log_every_n_steps', type=int, default=10)
     args = parser.parse_args()
     #print(args)
 
@@ -72,9 +73,10 @@ if __name__ == '__main__':
     transform = Compose(
         [
             wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),  # does to touch the chip
-            wfetransforms.LabelsPctCrop(),  # does to touch the chip
+            wfetransforms.LabelsPctCrop(),  # does not touch the chip
             wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
             wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
+            #wfetransforms.ItemNormalize(S2_MEAN, S2_STD),
             wfetransforms.SliceMonths(months=24),  # we need two years, then will be split into q and k
             wfetransforms.Permute(keys=['chip'], dims=[1, 0, 2, 3]),  # (B, C, T, H, W)
             wfetransforms.TimeSeriesQueryAndKey(months=12),
