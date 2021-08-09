@@ -1,5 +1,6 @@
 import warnings
 from argparse import ArgumentParser
+from datetime import datetime
 
 import numpy as np
 import torchvision
@@ -18,9 +19,10 @@ warnings.simplefilter('ignore', UserWarning)
 warnings.filterwarnings('ignore')
 
 # ------------------ example cmd line -------------------------------
-# python src/wfe/training_scripts/train_seco.py --data_dir /raid/wfe/data/04_L1_South_England__2019-01-01__2021-05-30/ --base_encoder seco_encoder_01 --chip_size 100 --sentinel_bands all --num_negatives=32 --replace_sampler_ddp True --batch_size=16 --num_workers=60 --emb_dim=1024 --max_epochs=1000 --emb_spaces=3
+# python src/wfe/training_scripts/train_seco.py --data_dir /home/jsgot/data-mozambique/s2_data/01_L1_MZ-Tete-Gaza__2020-01-01__2021-05-30/ --base_encoder seco_encoder_01 --chip_size 100 --sentinel_bands all --num_negatives=32 --replace_sampler_ddp True --batch_size=16 --num_workers=60 --emb_dim=1024 --max_epochs=1000 --emb_spaces=3
 # -------------------------------------------------------------------
 
+#  python src/wfe/training_scripts/train_seco.py --data_dir /home/jsgot/data-mozambique/s2_data/01_L1_MZ-Tete-Gaza__2020-01-01__2021-05-30/ --base_encoder seco_encoder_01 --chip_size 100 --sentinel_bands all --num_negatives=32 --replace_sampler_ddp True --batch_size=16 --num_workers=60 --emb_dim=1024 --max_epochs=1000 --emb_spaces=3
 
 if __name__ == '__main__':
 
@@ -109,8 +111,6 @@ if __name__ == '__main__':
 
     model = MocoV2(**vars(args), base_encoder_fn=base_encoder_fn)
 
-    from datetime import datetime
-
     datestr = datetime.now().strftime('%Y-%m-%d_%H:%S')
 
     if args.debug:
@@ -131,7 +131,7 @@ if __name__ == '__main__':
     model.use_ddp2 = False
 
     wandb_logger = WandbLogger(
-        name=f'seco_{datestr}_encoder={args.base_encoder}_bands={args.sentinel_bands}_embdim={args.emb_dim}_chip_size={args.chip_size}',
+        name=f'seco-mozambique_{datestr}_encoder={args.base_encoder}_bands={args.sentinel_bands}_embdim={args.emb_dim}_chip_size={args.chip_size}',
         project='seco',
         entity='wfe',
     )
