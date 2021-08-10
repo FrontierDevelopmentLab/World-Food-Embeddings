@@ -8,12 +8,13 @@ from wfe.models.modules.unet3d_encoder import UNet3DEncoder
 
 
 class SegmentationModel(LightningModule):
-    def __init__(self, in_channels, encoder=None):
+    def __init__(self, in_channels, encoder=None, freeze_encoder = False):
         super().__init__()
         self.criterion = BCEWithLogitsLoss()
         self.encoder = encoder
-        self.model = get_model(self.encoder, in_channels)
-
+        self.freeze_encoder = freeze_encoder
+        self.model = get_model(self.encoder, in_channels, self.freeze_encoder)
+        
     def forward(self, x):
         res = self.model(x)
         return res
@@ -24,6 +25,7 @@ class SegmentationModel(LightningModule):
         pred = self(img_stack)
         if len(pred.shape) == 4:
             pred = pred.squeeze(1)
+            label = label.squeeze(1)
         loss = self.criterion(pred, label)
 
         sig_pred = torch.sigmoid(pred)
@@ -40,6 +42,7 @@ class SegmentationModel(LightningModule):
         pred = self(img_stack)
         if len(pred.shape) == 4:
             pred = pred.squeeze(1)
+            label = label.squeeze(1)
         loss = self.criterion(pred, label)
 
         sig_pred = torch.sigmoid(pred)
@@ -60,7 +63,7 @@ class SegmentationModel(LightningModule):
         optimizer.zero_grad(set_to_none=True)
 
 
-def get_model(encoder, in_channels, model_choice='UNet3D'):
+def get_model(encoder, in_channels, freeze_encoder_emb, model_choice='UNet3D'):
     if model_choice == 'CNN3D':
         model = CNN3D(in_channels)
 
@@ -69,5 +72,5 @@ def get_model(encoder, in_channels, model_choice='UNet3D'):
             encoder = UNet3DEncoder(in_channels=3)
             model = UNet3D(encoder, time_window=12, freeze_encoder=False)
         else:
-            model = UNet3D(encoder, time_window=12, freeze_encoder=True)
+            model = UNet3D(encoder, time_window=12, freeze_encoder=freeze_encoder_emb)
     return model
