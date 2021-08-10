@@ -48,7 +48,7 @@ if __name__ == '__main__':
     parser.add_argument('--online_val_every_n_epoch', type=int, default=10)
     parser.add_argument('--cache_path', default=None, type=str)
     parser.add_argument('--chip_size', default=224, type=int)
-    parser.add_argument('--learning_rate', type=float, default=0.01)  # 0.03
+    parser.add_argument('--learning_rate', type=float, default=0.01)
     parser.add_argument('--log_every_n_steps', type=int, default=10)
     args = parser.parse_args()
     #print(args)
@@ -108,7 +108,8 @@ if __name__ == '__main__':
 
     # Model ##################################################
 
-    encoder = UNet3DEncoder(in_channels=3)
+    bands = len(preprocess.transforms[0]._bands)
+    encoder = UNet3DEncoder(in_channels=bands)
     model = MocoV2(
         base_encoder=encoder,
         encoder_output_dim=512,
@@ -117,7 +118,7 @@ if __name__ == '__main__':
         encoder_momentum=0.999,
         softmax_temperature=0.07,
         max_epochs=args.max_epochs,
-        learning_rate=args.learning_rate,  # 0.03
+        learning_rate=args.learning_rate,
         learning_rate_decay=0.9,
         learning_rate_patience=1,
         momentum=0.9,
