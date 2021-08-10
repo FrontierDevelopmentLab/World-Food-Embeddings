@@ -162,10 +162,10 @@ class SentinelDataModule(LightningDataModule):
             batch_size=self.batch_size,
             num_workers=self.num_workers,
             prefetch_factor=1,
-            persistent_workers=False,
+            persistent_workers=True,
             drop_last=True,
             shuffle=True,
-            pin_memory=True,
+            pin_memory=False,
         )
 
     def val_dataloader(self):
@@ -174,8 +174,8 @@ class SentinelDataModule(LightningDataModule):
             batch_size=self.batch_size,
             num_workers=self.num_workers,
             prefetch_factor=1,
-            persistent_workers=False,
+            persistent_workers=True,
             drop_last=True,
             shuffle=False,
-            pin_memory=True,
+            pin_memory=False,
         )

@@ -52,7 +52,14 @@ class LogImagePredictions(Callback):
             val_labels = val_samples['label']
             # run the batch through the network
             val_imgs = val_imgs.to(device=pl_module.device)
-            logits = pl_module(val_imgs)
+
+            if not pl_module.pre_model:
+                val_imgs = torch.median(val_imgs, 2)[0]
+                logits = pl_module(val_imgs)
+            else:
+                logits = pl_module(val_imgs)
+                val_imgs = pl_module.pre_model(val_imgs)
+
             preds = torch.sigmoid(logits)
 
             # log the images as wandb Image
@@ -60,7 +67,7 @@ class LogImagePredictions(Callback):
                 {
                     'inputs': [
                         wandb.Image(x, caption='input')
-                        for x in val_imgs[: self.num_samples, :, 0, :, :].squeeze(2)
+                        for x in val_imgs[: self.num_samples, :3, :, :]
                     ],
                     'y_preds': [
                         wandb.Image(x.float(), caption='y_pred')

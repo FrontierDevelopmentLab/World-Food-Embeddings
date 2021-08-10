@@ -11,7 +11,30 @@ from pytorch_lightning.plugins import DDPPlugin
 from torchvision.transforms import Compose
 from wfe.callbacks.wandb_callbacks import LogImagePredictions
 from wfe.datamodules.sentinel_datamodule import SentinelDataModule
+from wfe.models.modules.moco2_module import Moco_v2
 from wfe.models.sem_segmentation_2d import SemSegment
+from wfe.models.wdsrnet3D_model import WDSRnet3D
+
+
+class WDSRnetEncoder(torch.nn.Module):
+    def __init__(self, wdsr_model):
+        super().__init__()
+        self.wdsr_model = wdsr_model
+
+    def forward(self, x):
+        mean_x = torch.mean(x, 2)
+        m = self.wdsr_model.main_path(x)
+        m = self.wdsr_model.reduction(m)
+
+        m = self.wdsr_model.upscale_conv(m)
+
+        y = self.wdsr_model.residual_path(mean_x)
+        m = m.squeeze(2)
+        m = self.wdsr_model.pixel_shuffle_main(m)
+        y = self.wdsr_model.pixel_shuffle_res(y)
+        output = y + m
+        return output
+
 
 if __name__ == '__main__':
     """
@@ -35,11 +58,29 @@ if __name__ == '__main__':
     parser.add_argument('--visible_gpus', type=str, default=None)
     parser.add_argument('--checkpoint_dir', default='checkpoints', type=str)
     parser.add_argument('--input_channels', default=3, type=int)
+    parser.add_argument('--premodel_ckpt', default=None, type=str)
 
+    seg_encoder = None
     args = parser.parse_args()
+    if args.premodel_ckpt:
+        encoder = WDSRnet3D(
+            in_channels=11,
+            num_filters=64,
+            num_res_blocks=8,
+            res_block_expansion=6,
+            scale=1,
+            timestamps=11,
+            avg_pooling=1024,
+            fc_output=128,
+        )
+        state = torch.load(args.premodel_ckpt)['state_dict']
+        premodel = Moco_v2(base_encoder=encoder, num_negatives=40, use_mlp=True)
+        premodel.load_state_dict(state)
 
+        seg_encoder = WDSRnetEncoder(premodel.encoder_q)
+        input_channels = 1
     # model
-    model = SemSegment(num_classes=1, **args.__dict__)
+    model = SemSegment(num_classes=1, pre_model=seg_encoder, **args.__dict__)
 
     print(args)
 

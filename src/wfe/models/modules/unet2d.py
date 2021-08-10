@@ -22,19 +22,18 @@ class UNet(nn.Module):
     def __init__(
         self,
         num_classes: int,
-        backbone: nn.Module = None,
         input_channels: int = 3,
         num_layers: int = 5,
         features_start: int = 64,
         bilinear: bool = False,
+        pre_model: nn.Module = None,
     ):
 
         if num_layers < 1:
             raise ValueError(f'num_layers = {num_layers}, expected: num_layers > 0')
 
         super().__init__()
-
-        self.backbone = backbone
+        self.pre_model = pre_model
         self.num_layers = num_layers
 
         layers = [DoubleConv(input_channels, features_start)]
@@ -53,9 +52,9 @@ class UNet(nn.Module):
         self.layers = nn.ModuleList(layers)
 
     def forward(self, x):
-        if self.backbone:
+        if self.pre_model:
             with torch.no_grad():
-                x = self.backone(x)
+                x = self.pre_model(x)
 
         if len(x.shape) == 5:  # (B, C, T, H, W)
             x = torch.median(x, 2)
