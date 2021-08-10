@@ -213,6 +213,7 @@ class ItemLoadSeco:
                 _return='array',
             ) for kk,vv in item['seco_idxs'].items()
         ])
+        
 
         return seco_arrs[0], [seco_arrs[1], seco_arrs[2], seco_arrs[3]]
 

@@ -121,17 +121,19 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         self._cache_path = cache_path
         self.preprocess = preprocess
         self.transform = transform
+        
+        if self._cache_path is not None:
 
-        self._cache_dict = {}
-        logger.info(f'Populating {self._split} cache dict for df in GPU of len {len(self._df)}...')
-        res = {}
-        for i in range(len(self._df)):
-            row = self._df.iloc[i]
-            path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{eval(row.chip_start)}'
-            if os.path.exists(f'{path}/chip.npz'):
-                res[path] = True
-        logger.info(f'There are {len(res)} of {len(self._df)} cached chips for {self._split}.')
-        self._cache_dict = res
+            self._cache_dict = {}
+            logger.info(f'Populating {self._split} cache dict for df in GPU of len {len(self._df)}...')
+            res = {}
+            for i in range(len(self._df)):
+                row = self._df.iloc[i]
+                path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{eval(row.chip_start)}'
+                if os.path.exists(f'{path}/chip.npz'):
+                    res[path] = True
+            logger.info(f'There are {len(res)} of {len(self._df)} cached chips for {self._split}.')
+            self._cache_dict = res
 
     def per_worker_init(self, n_workers: int = 1) -> None:
         # fsspec.asyn.iothread[0] = None
@@ -181,7 +183,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         ]
 
         mask_path = 'mask'.join(df_row['chip_path'].rsplit('data', 1))
-        perc_path = 'percentiles_0to100_5incr'.join(
+        perc_path = 'percentiles_0to100_5incr_nochunks'.join(
             df_row['chip_path'].rsplit('data', 1),
         )
         timestamps_path = '/'.join(df_row['chip_path'].split('/')[:-2]) + '/timestamps'

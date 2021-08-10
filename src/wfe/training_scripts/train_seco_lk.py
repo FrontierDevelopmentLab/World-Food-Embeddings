@@ -9,7 +9,7 @@ from pl_bolts.models.self_supervised.moco.callbacks import MocoLRScheduler
 from pytorch_lightning import Trainer
 from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.loggers import TensorBoardLogger
-#from pytorch_lightning.plugins import DDPPlugin
+from pytorch_lightning.plugins import DDPPlugin
 
 from wfe.datamodules import sentinel_datamodule
 from wfe.models.modules.moco2_module import MocoV2
@@ -37,12 +37,12 @@ if __name__ == '__main__':
     
     config = dict(
         in_channels=11,
-        out_channels=64,
+        out_channels=8,
         bypass_channels=48,
         stem_channels=64,
         block_channels=[64, 64, 64, 64, 64],
         block_n_channels=32,
-        pool=16,
+        pool=8,
         flatten=True,
     )
 
@@ -63,7 +63,7 @@ if __name__ == '__main__':
     # recommended call
     #  python -W ignore src/wfe/training_scripts/train_seco.py --data_dir '/raid/wfe/data/03_L1_South_England__2021-01-01__2021-05-30_nofilters'
     #          --base_encoder resnet18 --num_negatives=32 --replace_sampler_ddp True --batch_size=16 --num_workers=120
-    BATCH_SIZE=32
+    BATCH_SIZE=64
 
     dm = sentinel_datamodule.SentinelDataModule (
                 zarr_root_dirs = [
@@ -77,16 +77,15 @@ if __name__ == '__main__':
                 transforms=transform,
                 split=(80,19,1), #70%, 30%, 10% splits
                 batch_size= BATCH_SIZE,
-                num_workers= 48
+                num_workers=40
     )
 
     model = MocoV2(
         base_encoder_fn=XBlockWFE,
         base_encoder_params=config,
-        emb_dim=1024, 
+        emb_dim=512, 
         num_negatives=BATCH_SIZE*2*4, 
         emb_spaces=3, 
-        input_shape=64, 
         elapsed_times=None,
         learning_rate = 0.001,
         momentum=0.9,
@@ -116,15 +115,16 @@ if __name__ == '__main__':
         gpus = [0],
         logger=logger,
         num_sanity_val_steps=0,
-        limit_train_batches=0.01,
-        limit_val_batches=0.01,
+        limit_train_batches=1.,
+        limit_val_batches=1.,
         callbacks=[
             scheduler,
             checkpoint_callback
         ],
-        max_epochs=1,
-        accelerator = 'ddp',
-        profiler='simple'
+        max_epochs=10,
+        #accelerator = 'ddp',
+        profiler='simple',
+        #plugins=DDPPlugin(find_unused_parameters=False),
     )
     
     trainer.fit(model, datamodule=dm)

@@ -8,14 +8,15 @@ from pl_bolts.metrics import precision_at_k
 from pytorch_lightning import LightningModule
 from torch import nn
 from torch import optim
-
 from wfe.models.modules import seco_encoders
 
 
 class MocoV2(LightningModule):
 
-    def __init__(self, base_encoder_fn, base_encoder_params, emb_dim, num_negatives, 
-                       emb_spaces=1, input_shape=224, elapsed_times=None, *args, **kwargs):
+    def __init__(
+        self, base_encoder_fn, base_encoder_params, emb_dim, num_negatives,
+        emb_spaces=1, input_shape=224, elapsed_times=None, *args, **kwargs,
+    ):
         super().__init__()
         self.save_hyperparameters()
 
@@ -38,13 +39,17 @@ class MocoV2(LightningModule):
         self.mlp_dim = int(self.hparams.emb_dim // 4)
         self.final_dim = int(self.mlp_dim//4)
         self.heads_q = nn.ModuleList([
-            nn.Sequential(nn.Linear(self.hparams.emb_dim, self.mlp_dim), nn.ReLU(), 
-                          nn.Linear(self.mlp_dim, self.final_dim))
+            nn.Sequential(
+                nn.Linear(self.hparams.emb_dim, self.mlp_dim), nn.ReLU(),
+                nn.Linear(self.mlp_dim, self.final_dim),
+            )
             for _ in range(emb_spaces)
         ])
         self.heads_k = nn.ModuleList([
-            nn.Sequential(nn.Linear(self.hparams.emb_dim, self.mlp_dim), nn.ReLU(), 
-                          nn.Linear(self.mlp_dim, self.final_dim))
+            nn.Sequential(
+                nn.Linear(self.hparams.emb_dim, self.mlp_dim), nn.ReLU(),
+                nn.Linear(self.mlp_dim, self.final_dim),
+            )
             for _ in range(emb_spaces)
         ])
 
@@ -59,7 +64,7 @@ class MocoV2(LightningModule):
         self.register_buffer('queue_ptr', torch.zeros(emb_spaces, 1, dtype=torch.long))
 
         self.elapsed_times = elapsed_times
-        print ("XXX emb_spaces", self.hparams.emb_spaces)
+        print('XXX emb_spaces', self.hparams.emb_spaces)
 
     @torch.no_grad()
     def _momentum_update_key_encoder(self):
@@ -102,12 +107,10 @@ class MocoV2(LightningModule):
 
         # update the key encoder
         self._momentum_update_key_encoder()
-        
 
         # compute query features
         v_q = self.encoder_q(img_q)
 
-        
         # compute key features
         v_k = []
         for i in range(self.hparams.emb_spaces):
@@ -122,7 +125,6 @@ class MocoV2(LightningModule):
             if self.use_ddp or self.use_ddp2:
                 v_k[i] = batch_unshuffle_ddp(v_k[i], idx_unshuffle)
 
-                
         logits = []
 
         posneg_diffs = {}
@@ -165,10 +167,10 @@ class MocoV2(LightningModule):
         return logits, targets, posneg_diffs
 
     def training_step(self, batch, batch_idx):
-        return self.step(batch, batch_idx, log_prefix="train")
+        return self.step(batch, batch_idx, log_prefix='train')
 
     def validation_step(self, batch, batch_idx):
-        return self.step(batch, batch_idx, log_prefix="val")
+        return self.step(batch, batch_idx, log_prefix='val')
 
     def step(self, batch, batch_idx, log_prefix):
         assert log_prefix in ['train', 'val']
@@ -188,7 +190,7 @@ class MocoV2(LightningModule):
         log = {f'{log_prefix}_loss': loss}
         for i, acc in enumerate(accuracies):
             log[f'{log_prefix}_acc/subspace{i}'] = acc
-            log[f"{log_prefix}_posneg_diff/subspace{i}"] = posneg_diffs[i]
+            log[f'{log_prefix}_posneg_diff/subspace{i}'] = posneg_diffs[i]
 
         if log_prefix == 'train':
             self.log_dict(log, on_step=True, on_epoch=False, prog_bar=False)
