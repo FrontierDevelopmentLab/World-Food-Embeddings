@@ -1,0 +1,126 @@
+import os
+from argparse import ArgumentParser
+
+import pytorch_lightning as pl
+import torch
+import wfe.datamodules.transforms as wfetransforms
+from pytorch_lightning.callbacks import LearningRateMonitor
+from pytorch_lightning.callbacks import ModelCheckpoint
+from pytorch_lightning.loggers import WandbLogger
+from pytorch_lightning.plugins import DDPPlugin
+from torchvision.transforms import Compose
+from wfe.callbacks.wandb_callbacks import LogImagePredictions
+from wfe.datamodules.sentinel_datamodule import SentinelDataModule
+from wfe.models.sem_segmentation_2d import SemSegment
+
+if __name__ == '__main__':
+    """
+    ## 6 mins / patch
+    python train_embeddings_3D.py --gpus -1 --batch_size 8 --num_workers 8 --cache_path /mnt/cache --online_val_every_n_epoch 4
+    """
+
+    pl.seed_everything(1337)
+
+    # Args ###################################################
+    parser = ArgumentParser()
+    # trainer args
+    parser = pl.Trainer.add_argparse_args(parser)
+    # model args
+    parser = SemSegment.add_model_specific_args(parser)
+
+    parser = SentinelDataModule.add_argparse_args(parser)
+
+    parser.add_argument('--run', default=None, type=str)
+    parser.add_argument('--project', default='default', type=str)
+    parser.add_argument('--visible_gpus', type=str, default=None)
+    parser.add_argument('--checkpoint_dir', default='checkpoints', type=str)
+    parser.add_argument('--input_channels', default=3, type=int)
+
+    args = parser.parse_args()
+
+    # model
+    model = SemSegment(num_classes=1, **args.__dict__)
+
+    print(args)
+
+    os.environ['CUDA_VISIBLE_DEVICES'] = args.visible_gpus
+    # Data ###################################################
+
+    # Define some transforms
+    transform = Compose(
+        [
+            # wfetransforms.ItemRandomChip(args.chip_size),
+            wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),  # does to touch the chip
+            wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
+            wfetransforms.ItemNormalize(
+                mean=[
+                    780.0,
+                    988.0,
+                    1163.0,
+                    1456.0,
+                    1040.0,
+                    1889.0,
+                    2253.0,
+                    2179.0,
+                    771.0,
+                    1332.0,
+                    745.0,
+                ],
+                std=[
+                    730.0,
+                    637.0,
+                    648.0,
+                    613.0,
+                    649.0,
+                    834.0,
+                    1029.0,
+                    1315.0,
+                    473.0,
+                    751.0,
+                    577.0,
+                ],
+                keys=['chip'],
+            ),
+            wfetransforms.Permute(
+                keys=['chip'],
+                dims=[1, 0, 2, 3],
+            ),  # (B, C, T, H, W)
+            wfetransforms.Slice((slice(None), slice(11)), keys=['chip']),
+            wfetransforms.ItemDropKey(['timestamps', 'path']),
+        ],
+    )
+
+    # Instantiate it (we are using here the Embeddings data module, without labels)
+    sdm = SentinelDataModule(
+        transforms=transform,
+        batch_size=args.batch_size,
+        num_workers=args.num_workers,
+        cache_path=args.cache_path,
+    )
+
+    # Train ##################################################
+
+    run = args.run
+
+    wandb_logger = WandbLogger(name=run, project=args.project, entity='wfe')
+
+    checkpoint_callback = ModelCheckpoint(
+        dirpath=args.checkpoint_dir, filename='{epoch}',
+    )
+
+    trainer = pl.Trainer.from_argparse_args(
+        args,
+        accelerator='ddp',
+        logger=wandb_logger,
+        callbacks=[
+            checkpoint_callback,
+            LogImagePredictions(),
+            LearningRateMonitor(logging_interval='step'),
+        ],
+        plugins=[DDPPlugin(find_unused_parameters=False)],
+        precision=args.precision,
+        limit_train_batches=args.limit_train_batches,
+        max_epochs=args.max_epochs,
+    )
+
+    trainer.fit(model, datamodule=sdm)
