@@ -103,7 +103,7 @@ class SouthEnglandLabelsDigimapCropNoCrop:
 
 class LabelsPctCrop:
     def __call__(self, item: dict, pos_class: int = 1) -> dict:
-        item['label'] = (item['label'] == pos_class).mean()
+        item['label'] = ((item['label'] == pos_class) / 1.0).mean()
         return item
 
 
