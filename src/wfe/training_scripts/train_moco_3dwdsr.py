@@ -141,7 +141,7 @@ if __name__ == '__main__':
     # Model ##################################################
     pooling_size = args.emb_dim
     encoder = WDSRnet3D(
-        in_channels=3,
+        in_channels=11,
         num_filters=64,
         num_res_blocks=8,
         res_block_expansion=6,
