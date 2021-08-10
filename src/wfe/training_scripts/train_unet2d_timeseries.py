@@ -59,9 +59,9 @@ if __name__ == '__main__':
     parser.add_argument('--checkpoint_dir', default='checkpoints', type=str)
     parser.add_argument('--input_channels', default=3, type=int)
     parser.add_argument('--premodel_ckpt', default=None, type=str)
-
     seg_encoder = None
     args = parser.parse_args()
+    os.environ['CUDA_VISIBLE_DEVICES'] = args.visible_gpus
     if args.premodel_ckpt:
         encoder = WDSRnet3D(
             in_channels=11,
@@ -84,7 +84,6 @@ if __name__ == '__main__':
 
     print(args)
 
-    os.environ['CUDA_VISIBLE_DEVICES'] = args.visible_gpus
     # Data ###################################################
 
     # Define some transforms
@@ -158,7 +157,7 @@ if __name__ == '__main__':
             LogImagePredictions(),
             LearningRateMonitor(logging_interval='step'),
         ],
-        plugins=[DDPPlugin(find_unused_parameters=False)],
+        plugins=[DDPPlugin(find_unused_parameters=True)],
         precision=args.precision,
         limit_train_batches=args.limit_train_batches,
         max_epochs=args.max_epochs,
