@@ -59,11 +59,12 @@ class UNet3D(nn.Module):
         self.upsample = nn.Upsample(
             scale_factor=(2, 2), mode='bicubic', align_corners=True,
         )
-        if self.freeze_encoder:
-            print('freezing encoder')
+        if self.freeze_encoder== True:
+            print('freezing encoder', self.freeze_encoder)
             for param_k in self.encoder.parameters():
                 param_k.requires_grad = False  # not update by gradient
-
+        else:
+            print('not freezing encoder')
     def forward(self, x):
         conv_1 = self.encoder.down_conv1(x)
         x = self.encoder.max_pool1(conv_1)
