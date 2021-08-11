@@ -142,6 +142,24 @@ class LabelsPctCrop:
         return item
 
 
+class CreateLRandHR:
+    def __init__(self, size=32, scale=3):
+        self._size = size
+        self._scale = scale
+
+    def __call__(self, item: dict):
+        chip = item['chip']
+        lr = torch.nn.functional.interpolate(
+            chip, size=self._size, mode='bicubic', align_corners=True,
+        )
+
+        hr = torch.median(chip, axis=0)[0]
+        hr = hr[..., : self._size * self._scale, : self._size * self._scale]
+        item['lr'] = lr
+        item['hr'] = hr
+        return item
+
+
 class ItemToTensor:
     """Converts numpy arrays to tensors all with the same type."""
 

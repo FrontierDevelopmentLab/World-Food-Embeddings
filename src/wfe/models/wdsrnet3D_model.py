@@ -2,12 +2,69 @@ from collections import OrderedDict
 
 import numpy as np
 import torch
+from kornia.enhance import Denormalize
+from kornia.enhance import Normalize
 from pytorch_lightning import LightningModule
 from torch import nn
 from wfe.models.modules.wdsrnet3D_blocks import conv2d_weightnorm
 from wfe.models.modules.wdsrnet3D_blocks import conv3d_weightnorm
 from wfe.models.modules.wdsrnet3D_blocks import replicate_padding
 from wfe.models.modules.wdsrnet3D_blocks import ResBlockB
+
+
+MEAN = np.array([
+    780.0,
+    988.0,
+    1163.0,
+    1456.0,
+    1040.0,
+    1889.0,
+    2253.0,
+    2179.0,
+    771.0,
+    1332.0,
+    745.0,
+])
+STD = np.array([
+    730.0,
+    637.0,
+    648.0,
+    613.0,
+    649.0,
+    834.0,
+    1029.0,
+    1315.0,
+    473.0,
+    751.0,
+    577.0,
+])
+
+
+class WDSRnetEncoder(LightningModule):
+    def __init__(self, wdsr_model):
+        super().__init__()
+        self.save_hyperparameters()
+        self.wdsr_model = wdsr_model
+
+    def forward(self, x):
+
+        mean_x = torch.median(x, 2)[0]
+        mean_x = self.wdsr_model.normalize(mean_x)
+        x = self.wdsr_model.normalize(x)
+
+        m = self.wdsr_model.main_path(x)
+        m = self.wdsr_model.reduction(m)
+
+        m = self.wdsr_model.upscale_conv(m)
+
+        y = self.wdsr_model.residual_path(mean_x)
+        m = m.squeeze(2)
+        m = self.wdsr_model.pixel_shuffle_main(m)
+        y = self.wdsr_model.pixel_shuffle_res(y)
+        output = y + m
+        output = self.wdsr_model.last_conv(output)
+        output = self.wdsr_model.denormalize(output)
+        return output
 
 
 class WDSRnet3D(LightningModule):
@@ -24,6 +81,8 @@ class WDSRnet3D(LightningModule):
     ):
         super().__init__()
         self.save_hyperparameters()
+        self.normalize = Normalize(mean=MEAN, std=STD)
+        self.denormalize = Denormalize(mean=torch.as_tensor(MEAN), std=torch.as_tensor(STD))
         self.main_path = nn.Sequential(
             OrderedDict(
                 [
@@ -114,13 +173,16 @@ class WDSRnet3D(LightningModule):
         )
         self.pixel_shuffle_main = torch.nn.PixelShuffle(scale)
         self.pixel_shuffle_res = torch.nn.PixelShuffle(scale)
+        self.last_conv = torch.nn.Conv2d(1, 11, 3, padding=(1, 1))
 
         self.adaptive_avg_pool_2d = nn.AdaptiveAvgPool2d((avg_pooling, 1))
         self.flatten = nn.Flatten()
         self.fc = nn.Linear(avg_pooling, fc_output)
 
     def forward(self, x):
-        mean_x = torch.mean(x, 2)
+        mean_x = torch.median(x, 2)[0]
+        x = self.normalize(x)
+        mean_x = self.normalize(mean_x)
         m = self.main_path(x)
         m = self.reduction(m)
 
@@ -131,6 +193,8 @@ class WDSRnet3D(LightningModule):
         m = self.pixel_shuffle_main(m)
         y = self.pixel_shuffle_res(y)
         output = y + m
+        output = self.last_conv(output)
+        output = self.denormalize(output)
         output = self.adaptive_avg_pool_2d(output)
         output = self.flatten(output)
         output = self.fc(output)

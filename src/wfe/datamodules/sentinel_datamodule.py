@@ -63,7 +63,7 @@ class SentinelDataModule(LightningDataModule):
         try:
             patch_path = f'{self.cache_path}/{self.normalize_path(path)}'
             sample = self.cache_preprocess(self.create_item_from_zarr(path))
-            array = sample['chip']
+            array = sample['lr']
             if np.all(
                 np.count_nonzero(array, axis=(2, 3))
                 / (array.shape[-1] * array.shape[-1])
@@ -108,7 +108,7 @@ class SentinelDataModule(LightningDataModule):
                 start_j = j * chip_size
                 dst = f'{patch_path}/{(start_i,start_j)}'
                 os.makedirs(dst, exist_ok=True)
-                if key in ['chip', 'label']:
+                if key in ['chip', 'label', 'lr', 'hr']:
                     patch_slice = array[
                         ...,
                         start_i: start_i + chip_size,
@@ -161,11 +161,11 @@ class SentinelDataModule(LightningDataModule):
             self.train_dataset,
             batch_size=self.batch_size,
             num_workers=self.num_workers,
-            prefetch_factor=1,
-            persistent_workers=True,
+            # prefetch_factor=2,
+            persistent_workers=False,
             drop_last=True,
             shuffle=True,
-            pin_memory=False,
+            pin_memory=True,
         )
 
     def val_dataloader(self):
@@ -173,9 +173,9 @@ class SentinelDataModule(LightningDataModule):
             self.val_dataset,
             batch_size=self.batch_size,
             num_workers=self.num_workers,
-            prefetch_factor=1,
-            persistent_workers=True,
+            # prefetch_factor=1,
+            persistent_workers=False,
             drop_last=True,
             shuffle=False,
-            pin_memory=False,
+            pin_memory=True,
         )

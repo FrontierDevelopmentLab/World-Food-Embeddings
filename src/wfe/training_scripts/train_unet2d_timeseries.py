@@ -14,26 +14,7 @@ from wfe.datamodules.sentinel_datamodule import SentinelDataModule
 from wfe.models.modules.moco2_module import Moco_v2
 from wfe.models.sem_segmentation_2d import SemSegment
 from wfe.models.wdsrnet3D_model import WDSRnet3D
-
-
-class WDSRnetEncoder(torch.nn.Module):
-    def __init__(self, wdsr_model):
-        super().__init__()
-        self.wdsr_model = wdsr_model
-
-    def forward(self, x):
-        mean_x = torch.mean(x, 2)
-        m = self.wdsr_model.main_path(x)
-        m = self.wdsr_model.reduction(m)
-
-        m = self.wdsr_model.upscale_conv(m)
-
-        y = self.wdsr_model.residual_path(mean_x)
-        m = m.squeeze(2)
-        m = self.wdsr_model.pixel_shuffle_main(m)
-        y = self.wdsr_model.pixel_shuffle_res(y)
-        output = y + m
-        return output
+from wfe.models.wdsrnet3D_model import WDSRnetEncoder
 
 
 if __name__ == '__main__':
