@@ -138,7 +138,7 @@ if __name__ == '__main__':
 
     trainer = Trainer.from_argparse_args(
         args,
-        gpus = [2,3,4],
+        gpus = [5,6,7],
         logger=wandb_logger,
         limit_train_batches=1.,
         callbacks=[

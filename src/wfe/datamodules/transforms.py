@@ -377,7 +377,13 @@ class ItemSecoPrepareAllBands:
 
         return q.copy(), [k0.copy(), k1.copy(), k2.copy()]
 
+class ItemTimestampsToStr:
 
+    def __call__(self, item: dict):
+        if 'timestamps' in item.keys():
+            item['timestamps'] = [t.strftime("%Y-%m-%d_%H:%M:%S") for t in item['timestamps']]
+        return item
+        
 class ItemNormalizeAllbands:
     def __call__(self, item):
 

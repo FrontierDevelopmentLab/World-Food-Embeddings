@@ -73,8 +73,7 @@ class XBlockWFE(nn.Module):
             
         self.flatten=flatten
 
-    def forward(self, x):
-
+    def forward_xblock(self, x):
         x = self.stem(x)
 
         x_bypass = self.bypass(x)
@@ -86,6 +85,12 @@ class XBlockWFE(nn.Module):
         x = self.block_n(x)
 
         logits = self.header(x)
+
+        return logits        
+
+    def forward(self, x):
+
+        logits = self.forward_xblock(x)
         
         if self.pool is not None:
             logits = self.pooler(logits)
