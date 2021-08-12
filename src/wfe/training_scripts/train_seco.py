@@ -12,7 +12,8 @@ from pytorch_lightning.loggers import TensorBoardLogger
 from pytorch_lightning.plugins import DDPPlugin
 from pytorch_lightning.loggers import WandbLogger
 
-from wfe.datamodules import xsentinel_datamodule
+#from wfe.datamodules import xsentinel_datamodule
+from wfe.datamodules import sentinel_datamodule as xsentinel_datamodule
 from wfe.models.modules.moco2_module import MocoV2
 #from wfe.seco.models.moco2_module import MocoV2
 import wfe.datamodules.transforms as wfetransforms 
