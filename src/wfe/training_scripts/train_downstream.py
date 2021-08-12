@@ -56,7 +56,7 @@ if __name__ == '__main__':
     parser.add_argument('--batch_size', default=8, type=int)
     parser.add_argument('--cache_path', default=None, type=str)
     parser.add_argument('--chip_size', default=224, type=int)
-    parser.add_argument('--freeze_encoder', default=False)
+    parser.add_argument('--freeze_encoder', default=True)
     parser.add_argument('--chip_size', default=224, type=int)
     args = parser.parse_args()
     print(args)
@@ -67,7 +67,7 @@ if __name__ == '__main__':
     model_pretrained = MocoV2.load_from_checkpoint(ckpt_path)
     backbone = deepcopy(model_pretrained.encoder_q)
     # load 3d unet with pretrained backbone
-    model_pretrained_backbone = SegmentationModel(in_channels=3, encoder=backbone, freeze_encoder=args.freeze_encoder)
+    model_pretrained_backbone = SegmentationModel(in_channels=9, encoder=backbone, freeze_encoder= bool(args.freeze_encoder))
 
     # ADD IT TO THE FULL UNET
 
@@ -117,7 +117,7 @@ if __name__ == '__main__':
     # Instantiate the DataModule
     ssdm = SentinelDataModule(
         zarr_root_dirs=[
-            'gcs://fdl2021-wfe-data-dev/datasets/04_L1_South_England__2019-01-01__2021-05-30',
+            'gs://wfe-main-eu-west4/data/south_england/s2_data/04_L1_South_England__2019-01-01__2021-05-30',
         ],
         zarr_labels_root_dirs=['gcs://wfe-main-eu-west4/data/south_england/labels/labels_se_digimap_2019_v2'],
         csv_file='south_england.csv.gz',
@@ -128,7 +128,7 @@ if __name__ == '__main__':
         preprocess=preprocess,
         transforms=transform_supervised,
 
-        split=(80, 10, 10),  # 70%, 30%, 10% splits
+        split=(80, 19, 1),  # 70%, 30%, 10% splits
         batch_size=args.batch_size,  # this is the batch size that counts
         num_workers=args.num_workers,
         cache_path=args.cache_path,
