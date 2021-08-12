@@ -10,6 +10,8 @@ from pytorch_lightning.loggers import WandbLogger
 from pytorch_lightning.plugins import DDPPlugin
 from torchvision.transforms import Compose
 from wfe.callbacks.wandb_callbacks import LogImagePredictions
+from wfe.datamodules.datasets.sentinel_datasets import MEAN
+from wfe.datamodules.datasets.sentinel_datasets import STD
 from wfe.datamodules.sentinel_datamodule import SentinelDataModule
 from wfe.models.modules.moco2_module import Moco_v2
 from wfe.models.sem_segmentation_2d import SemSegment
@@ -74,32 +76,8 @@ if __name__ == '__main__':
             wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),  # does to touch the chip
             wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
             wfetransforms.ItemNormalize(
-                mean=[
-                    780.0,
-                    988.0,
-                    1163.0,
-                    1456.0,
-                    1040.0,
-                    1889.0,
-                    2253.0,
-                    2179.0,
-                    771.0,
-                    1332.0,
-                    745.0,
-                ],
-                std=[
-                    730.0,
-                    637.0,
-                    648.0,
-                    613.0,
-                    649.0,
-                    834.0,
-                    1029.0,
-                    1315.0,
-                    473.0,
-                    751.0,
-                    577.0,
-                ],
+                MEAN,
+                STD,
                 keys=['chip'],
             ),
             wfetransforms.Permute(
@@ -126,7 +104,8 @@ if __name__ == '__main__':
     wandb_logger = WandbLogger(name=run, project=args.project, entity='wfe')
 
     checkpoint_callback = ModelCheckpoint(
-        dirpath=args.checkpoint_dir, filename='{epoch}',
+        dirpath=args.checkpoint_dir,
+        filename='{epoch}',
     )
 
     trainer = pl.Trainer.from_argparse_args(

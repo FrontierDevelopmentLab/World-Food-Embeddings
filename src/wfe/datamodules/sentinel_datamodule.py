@@ -3,6 +3,7 @@ from glob import glob
 from itertools import product
 from typing import Any
 from typing import Optional
+from typing import Tuple
 
 import dask.array as da
 import numpy as np
@@ -13,7 +14,7 @@ from loguru import logger
 from pytorch_lightning import LightningDataModule
 from torch.utils.data import DataLoader
 from wfe.data.utils import mParallel
-from wfe.datamodules.datasets.sentinel_datasets import SentinelTimeSeriesCacheDataset
+from wfe.datamodules.datasets.sentinel_datasets import SentinelTimeSeriesDataset
 from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
 
 
@@ -27,18 +28,29 @@ class SentinelDataModule(LightningDataModule):
         generate_cache: bool = False,
         cache_chip_size: Optional[int] = None,
         cache_preprocess: Optional[Any] = None,
-        cache_zero_filter: Optional[float] = 0.95,
+        cache_zero_filter: Optional[float] = 0.99,
         cache_jobs: Optional[int] = 10,
         zarr_root: Optional[str] = None,
         zarr_labels_root: Optional[str] = None,
+        split: Tuple[int, int, int] = (80, 20, 0),
     ):
-        """Init the SentinelDataModule
+        """Sentinel 2 data module.
+        It creates a cache from bucket using prepare_data() method.
 
         Args:
-            transforms (Any): transforms to apply to dataset
-            batch_size (int, optional): batch size. Defaults to 32.
-            num_workers (int, optional): num workers for dataset
-            cache_path (Optional[str], optional): Path in local disk to store preprocessed cache data.
+            transforms (Any, optional): Transforms to apply after loading from cache. Defaults to None.
+            batch_size (int, optional): dm batch size. Defaults to 32.
+            num_workers (int, optional): Num of workers for the dm. Defaults to 16.
+            cache_path (Optional[str], optional): cache path. Defaults to None.
+            generate_cache (bool, optional): Set to true if you want to generarte new cache. Defaults to False.
+            cache_chip_size (Optional[int], optional): The target chip size to store in cache (ex: 100). Defaults to None.
+            cache_preprocess (Optional[Any], optional): The preprocess transforms to apply before caching. Defaults to None.
+            cache_zero_filter (Optional[float], optional): A filter to discard bucket patches with perc of zeros
+                                                         0.95 means discard all patches that has more than 5% of zero values. Defaults to 0.95.
+            cache_jobs (Optional[int], optional): Number of joblib jobs to use at cache creation time. Defaults to 10.
+            zarr_root (Optional[str], optional): The zarr root in bucket the patche are. Defaults to None.
+            zarr_labels_root (Optional[str], optional): The zarr labels root. Defaults to None.
+            split (Tuple[int,int,int]): The dataset split in train,val,test.
         """
         super().__init__()
         self.transforms = transforms
@@ -53,15 +65,36 @@ class SentinelDataModule(LightningDataModule):
         self.cache_chip_size = cache_chip_size
         self.cache_jobs = cache_jobs
         self.chip_files = None  # to be populated in prepare
+        self.split = split
         if not self.generate_cache:
             self.chip_files = glob(f'{self.cache_path}/**/chip.npz', recursive=True)
 
-    def normalize_path(self, path):
+    def normalize_path(self, path: str) -> str:
+        """Normalize a bucket path
+
+        Args:
+            path (str): the bucket pat. ex: gs://bucket/foo/bar
+
+        Returns:
+            [str]: the normalized path ex: foo/bar
+        """
+
         return '/'.join(path.split('//')[1].split('/')[1:])
 
-    def store_slices(self, path):
+    def store_slices(self, path: str):
+        """Apply zeros filter and store slices from a given patch bucket path
+
+        Args:
+            path (str): the bucket path for that patch
+
+        Returns:
+            [type]: 1 if correctly stored slices
+                    0 if filtered by zeros
+                    -1 if errors
+        """
         try:
             patch_path = f'{self.cache_path}/{self.normalize_path(path)}'
+            assert self.cache_preprocess is not None
             sample = self.cache_preprocess(self.create_item_from_zarr(path))
             array = sample['lr']
             if np.all(
@@ -77,7 +110,43 @@ class SentinelDataModule(LightningDataModule):
             logger.error(f'Error while getting slices from {path} with error {e}')
             return -1
 
-    def create_item_from_zarr(self, path):
+    def save_slices(self, patch_size, chip_size, item, patch_path):
+        """Performs the actual slices of chip_size from the given patch
+        and store every single slice in the local cache as npz compressed
+
+        Args:
+            patch_size ([type]): the original patch size. Ex:1000
+            chip_size ([type]): the cache chip size. Ex: 100
+            item ([type]): the item that will be sliced
+            patch_path ([type]): the normalized patch path where to store the slices
+        """
+        grid_size = patch_size // chip_size
+        indexes = list(product(range(grid_size), range(grid_size)))
+        for key in item.keys():
+            array = item[key]
+            for i, j in indexes:
+                start_i = i * chip_size
+                start_j = j * chip_size
+                dst = f'{patch_path}/{(start_i,start_j)}'
+                os.makedirs(dst, exist_ok=True)
+                if key in ['chip', 'label', 'lr', 'hr']:
+                    patch_slice = array[
+                        ...,
+                        start_i: start_i + chip_size,
+                        start_j: start_j + chip_size,
+                    ]
+                np.savez_compressed(f'{dst}/{key}.npz', patch_slice)
+
+    def create_item_from_zarr(self, path: str) -> dict:
+        """Given a patch path in bucket create an item
+        including mask, perc, labels and chip
+
+        Args:
+            path (str): patch bucket path
+
+        Returns:
+            [dict]: a dictionary of dask arrays
+        """
         chip = da.from_zarr(f'{path}/data')
         item = {}
         item['chip'] = chip
@@ -98,25 +167,11 @@ class SentinelDataModule(LightningDataModule):
 
         return item
 
-    def save_slices(self, cached_chip_size, chip_size, item, patch_path):
-        grid_size = cached_chip_size // chip_size
-        indexes = list(product(range(grid_size), range(grid_size)))
-        for key in item.keys():
-            array = item[key]
-            for i, j in indexes:
-                start_i = i * chip_size
-                start_j = j * chip_size
-                dst = f'{patch_path}/{(start_i,start_j)}'
-                os.makedirs(dst, exist_ok=True)
-                if key in ['chip', 'label', 'lr', 'hr']:
-                    patch_slice = array[
-                        ...,
-                        start_i: start_i + chip_size,
-                        start_j: start_j + chip_size,
-                    ]
-                np.savez(f'{dst}/{key}.npz', patch_slice)
-
     def prepare_data(self):
+        """This method is run only once. If generate_cache is set
+        to True, it will create a cache on local disk, otherwise it will do
+        nothing.
+        """
         if self.generate_cache:
             logger.info(
                 f'Getting files from zarr to create cache for chips of size {self.cache_chip_size}',
@@ -145,14 +200,23 @@ class SentinelDataModule(LightningDataModule):
             self.chip_files = glob(f'{self.cache_path}/**/chip.npz', recursive=True)
 
     def setup(self, stage=None):
-        # this is called for each GPU
-        self.full_dataset = SentinelTimeSeriesCacheDataset(
-            chip_files=self.chip_files, transform=self.transforms,
+        """This method is called N times (N being the number of GPUS)
+
+        Args:
+            stage ([type], optional): pl stage. Defaults to None.
+        """
+        self.full_dataset = SentinelTimeSeriesDataset(
+            chip_files=self.chip_files,
+            transform=self.transforms,
         )
 
         self.train_dataset, self.val_dataset, _ = torch.utils.data.random_split(
             self.full_dataset,
-            [int(0.8 * len(self.chip_files)), int(0.19 * len(self.chip_files)), int(0.01 * len(self.chip_files))],
+            [
+                int(self.split[0] / 100 * len(self.chip_files)),
+                int(self.split[1] / 100 * len(self.chip_files)),
+                int(self.split[2] / 100 * len(self.chip_files)),
+            ],
             generator=torch.Generator().manual_seed(42),
         )
 
