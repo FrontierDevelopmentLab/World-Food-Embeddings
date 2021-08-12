@@ -8,7 +8,7 @@ from wfe.models.modules.unet3d_encoder import UNet3DEncoder
 
 
 class SegmentationModel(LightningModule):
-    def __init__(self, in_channels, encoder=None, freeze_encoder = False):
+    def __init__(self, in_channels, encoder=None, freeze_encoder=False):
         super().__init__()
         self.criterion = BCEWithLogitsLoss()
         self.encoder = encoder
@@ -69,8 +69,10 @@ def get_model(encoder, in_channels, freeze_encoder_emb, model_choice='UNet3D'):
 
     if model_choice == 'UNet3D':
         if encoder is None:
+            print('something would be wrong',freeze_encoder_emb)
             encoder = UNet3DEncoder(in_channels=3)
             model = UNet3D(encoder, time_window=12, freeze_encoder=False)
         else:
+            print('encoder is not none',freeze_encoder_emb)
             model = UNet3D(encoder, time_window=12, freeze_encoder=freeze_encoder_emb)
     return model
