@@ -96,7 +96,7 @@ class SentinelDataModule(LightningDataModule):
             patch_path = f'{self.cache_path}/{self.normalize_path(path)}'
             assert self.cache_preprocess is not None
             sample = self.cache_preprocess(self.create_item_from_zarr(path))
-            array = sample['lr']
+            array = sample['chip']
             if np.all(
                 np.count_nonzero(array, axis=(2, 3))
                 / (array.shape[-1] * array.shape[-1])
