@@ -1,8 +1,11 @@
+import random
 from datetime import datetime
+from itertools import product
 from typing import Any
 from typing import Dict
 from typing import List
 from typing import Optional
+from typing import Tuple
 
 import numpy as np
 import torch
@@ -43,19 +46,52 @@ class ItemRandomChip:
         ps = self._chip_size
         grid_size = chip.shape[-1] // ps
         y, x = self._random_state.randint(grid_size, size=2)
-        y = 0
-        x = 0
-
         # Works for both numpy as zarr.
         item['chip'] = chip[
-            :,
-            :,
+            ...,
             y * ps: (y + 1) * ps,
             x * ps: (x + 1) * ps,
         ]
 
         if 'label' in item.keys():
-            item['label'] = item['label'][y * ps: (y + 1) * ps, x * ps: (x + 1) * ps]
+            item['label'] = item['label'][
+                ..., y * ps: (y + 1) * ps, x * ps: (x + 1) * ps
+            ]
+
+        return item
+
+
+class ItemRandomNeighbour:
+    """Extract a random chip of a zarr array."""
+
+    def __init__(self, cached_chip_size=1000):
+        self._cached_chip_size = cached_chip_size
+
+    def __call__(self, item: dict) -> dict:
+        chip = item['chip']
+        ps = chip.shape[-1]
+        patch_coords = item['path'].split('/')[-2]
+        patch_coords = eval(patch_coords)
+
+        possible_i = [patch_coords[0] - ps, patch_coords[0] + ps]
+        possible_j = [patch_coords[1] - ps, patch_coords[1] + ps]
+        possible_positions = list(product(possible_i, possible_j))
+
+        possible_positions = list(
+            filter(
+                lambda x: x[0] >= 0
+                and x[0] <= self._cached_chip_size - ps
+                and x[1] >= 0
+                and x[1] <= self._cached_chip_size - ps,
+                possible_positions,
+            ),
+        )
+
+        item['q'] = chip
+        item['k'] = []
+        k_i, k_j = random.choice(possible_positions)
+        path = '/'.join(item['path'].split('/')[:-2])
+        item['k'].append(np.load(f'{path}/{(k_i,k_j)}/chip.npz')['arr_0'])
 
         return item
 
@@ -106,6 +142,24 @@ class LabelsPctCrop:
         return item
 
 
+class CreateLRandHR:
+    def __init__(self, size=32, scale=3):
+        self._size = size
+        self._scale = scale
+
+    def __call__(self, item: dict):
+        chip = item['chip']
+        lr = torch.nn.functional.interpolate(
+            chip, size=self._size, mode='bicubic', align_corners=True,
+        )
+
+        hr = torch.median(chip, axis=0)[0]
+        hr = hr[..., : self._size * self._scale, : self._size * self._scale]
+        item['lr'] = lr
+        item['hr'] = hr
+        return item
+
+
 class ItemToTensor:
     """Converts numpy arrays to tensors all with the same type."""
 
@@ -115,17 +169,36 @@ class ItemToTensor:
 
     def __call__(self, item: dict):
         for key in self._keys:
-            item[key] = torch.as_tensor(item[key], dtype=self._dtype)
+            sample = item[key]
+            if isinstance(sample, list):
+                for i, _ in enumerate(sample):
+                    k_i = sample[i]
+                    sample[i] = torch.as_tensor(k_i, dtype=self._dtype)
+                    sample[i].shape
+
+            else:
+                sample = torch.as_tensor(sample, dtype=self._dtype)
+            item[key] = sample
 
         return item
 
 
 class ItemNormalize:
-    def __init__(self, mean, std):
+    def __init__(self, mean, std, keys=['chip']):
         self.normalize = Normalize(mean=mean, std=std)
+        self._keys = keys
 
     def __call__(self, item: dict) -> dict:
-        item['chip'] = self.normalize(item['chip'])
+        for key in self._keys:
+            sample = item[key]
+            if isinstance(sample, list):
+                for i, _ in enumerate(sample):
+                    sample[i] = self.normalize(sample[i])
+
+            else:
+                sample = self.normalize(sample)
+            item[key] = sample
+
         return item
 
 
@@ -198,6 +271,7 @@ class ItemBestRevisitsPerMonth:
         item['mask'] = item['mask'][best_images_per_month]
         item['timestamps'] = item['timestamps'][best_images_per_month]
         item['perc'] = item['perc'][best_images_per_month]
+
         return item
 
 
@@ -221,11 +295,30 @@ class TimeSeriesQueryAndKey:
 
 
 class SliceMonths:
-    def __init__(self, months: int) -> None:
+    def __init__(self, months: int, keys: List) -> None:
         self.months = months
+        self.keys = keys
 
     def __call__(self, item: dict) -> dict:
-        item['chip'] = item['chip'][:, : self.months]  # assumes (C, T, H, W)
+        for key in self.keys:
+            item[key] = item[key][:, : self.months]  # assumes (C, T, H, W)
+        return item
+
+
+class Slice:
+    def __init__(self, slices: Tuple, keys: List) -> None:
+        self.slices = slices
+        self.keys = keys
+
+    def __call__(self, item: dict) -> dict:
+        for key in self.keys:
+            sample = item[key]
+            if isinstance(sample, list):
+                for i, _ in enumerate(sample):
+                    sample[i] = sample[i][self.slices]
+            else:
+                sample = sample[self.slices]
+            item[key] = sample
         return item
 
 
@@ -236,7 +329,13 @@ class Permute:
 
     def __call__(self, item: dict) -> dict:
         for key in self.keys:
-            item[key] = item[key].permute(*self.dims)  # (B, C, T, H, W) for the 3D-UNet
+            sample = item[key]
+            if isinstance(sample, list):
+                for i, _ in enumerate(sample):
+                    sample[i] = sample[i].permute(*self.dims)
+            else:
+                sample = sample.permute(*self.dims)
+            item[key] = sample
         return item
 
 
@@ -273,6 +372,7 @@ class ItemBands:
         chip = item['chip']
         mask = item['mask']
         perc = item['perc']
+
         # Assuming patch is zarr
         item['chip'] = chip[:, self._bands]
         item['mask'] = mask[:, self._bands]
@@ -383,16 +483,17 @@ class ItemNormalizeAllbands:
 
         chip = item['chip']
         # if several time steps normalize each one independantly
-        if len(chip.shape)>3:
+        if len(chip.shape) > 3:
             item['chip'] = np.r_[[allbands_sentinel2_normalize_to_0_1(i) for i in chip]]
 
             # if ony one time step is present, extract it and reduce one dim
-            if chip.shape[0]==1:
+            if chip.shape[0] == 1:
                 item['chip'] = item['chip'][0]
         else:
             item['chip'] = allbands_sentinel2_normalize_to_0_1(chip)
 
         return item
+
 
 def allbands_augment(k, prob_colorjitter=0.8, prob_gaussianblur=0.5, verbose=False):
 
@@ -409,7 +510,9 @@ def allbands_random_grayscale(img, prob, verbose=False):
         if verbose:
             print('grayscale')
         img = np.repeat(
-            img.mean(axis=0)[None, :, :], repeats=img.shape[0], axis=0,
+            img.mean(axis=0)[None, :, :],
+            repeats=img.shape[0],
+            axis=0,
         ).astype(img.dtype)
 
     return img

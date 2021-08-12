@@ -1,63 +1,141 @@
+"""
+Adapted from: https://github.com/facebookresearch/moco
+
+Original work is: Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
+This implementation is: Copyright (c) PyTorch Lightning, Inc. and its affiliates. All Rights Reserved
+
+This implementation is licensed under Attribution-NonCommercial 4.0 International;
+You may not use this file except in compliance with the License.
+
+You may obtain a copy of the License from the LICENSE file present in this folder.
+"""
 from argparse import ArgumentParser
-from itertools import chain
+from copy import deepcopy
+from typing import Any
+from typing import Union
 
+import pytorch_lightning as pl
 import torch
-import torch.nn.functional as F
-import torchvision
+from pl_bolts.metrics import mean
 from pl_bolts.metrics import precision_at_k
-from pytorch_lightning import LightningModule
+from pl_bolts.models.self_supervised.moco.transforms import Moco2EvalCIFAR10Transforms
+from pl_bolts.models.self_supervised.moco.transforms import Moco2EvalImagenetTransforms
+from pl_bolts.models.self_supervised.moco.transforms import Moco2EvalSTL10Transforms
+from pl_bolts.models.self_supervised.moco.transforms import Moco2TrainCIFAR10Transforms
+from pl_bolts.models.self_supervised.moco.transforms import Moco2TrainImagenetTransforms
+from pl_bolts.models.self_supervised.moco.transforms import Moco2TrainSTL10Transforms
+from pl_bolts.utils import _TORCHVISION_AVAILABLE
+from pl_bolts.utils.warnings import warn_missing_pkg
 from torch import nn
-from torch import optim
+from torch.nn import functional as F
 
-from wfe.models.modules import seco_encoders
+if _TORCHVISION_AVAILABLE:
+    import torchvision
+else:  # pragma: no cover
+    warn_missing_pkg('torchvision')
 
 
-class MocoV2(LightningModule):
+class Moco_v2(pl.LightningModule):
+    """
+    PyTorch Lightning implementation of `Moco <https://arxiv.org/abs/2003.04297>`_
 
-    def __init__(self, base_encoder_fn, emb_dim, num_negatives, 
-                       emb_spaces=1, input_shape=224, elapsed_times=None, *args, **kwargs):
+    Paper authors: Xinlei Chen, Haoqi Fan, Ross Girshick, Kaiming He.
+
+    Code adapted from `facebookresearch/moco <https://github.com/facebookresearch/moco>`_ to Lightning by:
+
+        - `William Falcon <https://github.com/williamFalcon>`_
+
+    Example::
+        from pl_bolts.models.self_supervised import Moco_v2
+        model = Moco_v2()
+        trainer = Trainer()
+        trainer.fit(model)
+
+    CLI command::
+
+        # cifar10
+        python moco2_module.py --gpus 1
+
+        # imagenet
+        python moco2_module.py
+            --gpus 8
+            --dataset imagenet2012
+            --data_dir /path/to/imagenet/
+            --meta_dir /path/to/folder/with/meta.bin/
+            --batch_size 32
+    """
+
+    def __init__(
+        self,
+        base_encoder: Union[str, torch.nn.Module] = 'resnet18',
+        emb_dim: int = 128,
+        num_negatives: int = 65536,
+        encoder_momentum: float = 0.999,
+        softmax_temperature: float = 0.07,
+        learning_rate: float = 0.03,
+        momentum: float = 0.9,
+        weight_decay: float = 1e-4,
+        data_dir: str = './',
+        batch_size: int = 256,
+        use_mlp: bool = False,
+        num_workers: int = 8,
+        *args,
+        **kwargs,
+    ):
+        """
+        Args:
+            base_encoder: torchvision model name or torch.nn.Module
+            emb_dim: feature dimension (default: 128)
+            num_negatives: queue size; number of negative keys (default: 65536)
+            encoder_momentum: moco momentum of updating key encoder (default: 0.999)
+            softmax_temperature: softmax temperature (default: 0.07)
+            learning_rate: the learning rate
+            momentum: optimizer momentum
+            weight_decay: optimizer weight decay
+            datamodule: the DataModule (train, val, test dataloaders)
+            data_dir: the directory to store data
+            batch_size: batch size
+            use_mlp: add an mlp to the encoders
+            num_workers: workers for the loaders
+        """
+
         super().__init__()
         self.save_hyperparameters()
 
         # create the encoders
-        self.encoder_q = base_encoder_fn(num_classes=self.hparams.emb_dim)
-        self.encoder_k = base_encoder_fn(num_classes=self.hparams.emb_dim)
+        # num_classes is the output fc dimension
+        self.encoder_q, self.encoder_k = self.init_encoders(base_encoder)
 
-        # remove fc layer )
-        # WFE FIX: dont to this to have the desired embedding size
-        #self.encoder_q = nn.Sequential(*list(self.encoder_q.children())[:-1], nn.Flatten())
-        #self.encoder_k = nn.Sequential(*list(self.encoder_k.children())[:-1], nn.Flatten())
+        if use_mlp:  # hack: brute-force replacement
+            dim_mlp = self.encoder_q.fc.weight.shape[1]
+            self.encoder_q.fc = nn.Sequential(nn.Linear(dim_mlp, dim_mlp), nn.ReLU(), self.encoder_q.fc)
+            self.encoder_k.fc = nn.Sequential(nn.Linear(dim_mlp, dim_mlp), nn.ReLU(), self.encoder_k.fc)
 
         for param_q, param_k in zip(self.encoder_q.parameters(), self.encoder_k.parameters()):
             param_k.data.copy_(param_q.data)  # initialize
             param_k.requires_grad = False  # not update by gradient
 
-        # create the projection heads
-        # WFE FIX: input and output dims for headings is the same: emb_dim
-        # self.mlp_dim = 512 * (1 if base_encoder in ['resnet18', 'resnet34'] else 4)
-        self.mlp_dim = self.hparams.emb_dim * 2
-        self.heads_q = nn.ModuleList([
-            nn.Sequential(nn.Linear(self.hparams.emb_dim, self.mlp_dim), nn.ReLU(), 
-                          nn.Linear(self.mlp_dim, self.hparams.emb_dim))
-            for _ in range(emb_spaces)
-        ])
-        self.heads_k = nn.ModuleList([
-            nn.Sequential(nn.Linear(self.hparams.emb_dim, self.mlp_dim), nn.ReLU(), 
-                          nn.Linear(self.mlp_dim, self.hparams.emb_dim))
-            for _ in range(emb_spaces)
-        ])
-
-        for param_q, param_k in zip(self.heads_q.parameters(), self.heads_k.parameters()):
-            param_k.data.copy_(param_q.data)  # initialize
-            param_k.requires_grad = False  # not update by gradient
-
         # create the queue
-        self.register_buffer('queue', torch.randn(emb_spaces, emb_dim, num_negatives))
-        self.queue = nn.functional.normalize(self.queue, dim=1)
+        self.register_buffer('queue', torch.randn(emb_dim, num_negatives))
+        self.queue: Any
+        self.queue = nn.functional.normalize(self.queue, dim=0)
 
-        self.register_buffer('queue_ptr', torch.zeros(emb_spaces, 1, dtype=torch.long))
+        self.register_buffer('queue_ptr', torch.zeros(1, dtype=torch.long))
 
-        self.elapsed_times = elapsed_times
+    def init_encoders(self, base_encoder):
+        """
+        Override to add your own encoders
+        """
+
+        if isinstance(base_encoder, str):
+            template_model = getattr(torchvision.models, base_encoder)
+            encoder_q = template_model(num_classes=self.hparams.emb_dim)
+            encoder_k = template_model(num_classes=self.hparams.emb_dim)
+        else:
+            encoder_q = base_encoder
+            encoder_k = deepcopy(base_encoder)
+
+        return encoder_q, encoder_k
 
     @torch.no_grad()
     def _momentum_update_key_encoder(self):
@@ -67,136 +145,169 @@ class MocoV2(LightningModule):
         for param_q, param_k in zip(self.encoder_q.parameters(), self.encoder_k.parameters()):
             em = self.hparams.encoder_momentum
             param_k.data = param_k.data * em + param_q.data * (1. - em)
-        for param_q, param_k in zip(self.heads_q.parameters(), self.heads_k.parameters()):
-            em = self.hparams.encoder_momentum
-            param_k.data = param_k.data * em + param_q.data * (1. - em)
 
     @torch.no_grad()
-    def _dequeue_and_enqueue(self, keys, queue_idx):
+    def _dequeue_and_enqueue(self, keys):
         # gather keys before updating queue
-        if self.use_ddp or self.use_ddp2:
+        if self.trainer.accelerator == 'ddp' or self.trainer.accelerator == 'ddp2':
             keys = concat_all_gather(keys)
 
         batch_size = keys.shape[0]
 
-        ptr = int(self.queue_ptr[queue_idx])
+        ptr = int(self.queue_ptr)
         assert self.hparams.num_negatives % batch_size == 0  # for simplicity
 
         # replace the keys at ptr (dequeue and enqueue)
-        self.queue[queue_idx, :, ptr:ptr + batch_size] = keys.T
+        self.queue[:, ptr:ptr + batch_size] = keys.T
         ptr = (ptr + batch_size) % self.hparams.num_negatives  # move pointer
 
-        self.queue_ptr[queue_idx] = ptr
+        self.queue_ptr[0] = ptr
+
+    @torch.no_grad()
+    def _batch_shuffle_ddp(self, x):  # pragma: no cover
+        """
+        Batch shuffle, for making use of BatchNorm.
+        *** Only support DistributedDataParallel (DDP) model. ***
+        """
+        # gather from all gpus
+        batch_size_this = x.shape[0]
+        x_gather = concat_all_gather(x)
+        batch_size_all = x_gather.shape[0]
+
+        num_gpus = batch_size_all // batch_size_this
+
+        # random shuffle index
+        idx_shuffle = torch.randperm(batch_size_all).cuda()
+
+        # broadcast to all gpus
+        torch.distributed.broadcast(idx_shuffle, src=0)
+
+        # index for restoring
+        idx_unshuffle = torch.argsort(idx_shuffle)
+
+        # shuffled index for this gpu
+        gpu_idx = torch.distributed.get_rank()
+        idx_this = idx_shuffle.view(num_gpus, -1)[gpu_idx]
+
+        return x_gather[idx_this], idx_unshuffle
+
+    @torch.no_grad()
+    def _batch_unshuffle_ddp(self, x, idx_unshuffle):  # pragma: no cover
+        """
+        Undo batch shuffle.
+        *** Only support DistributedDataParallel (DDP) model. ***
+        """
+        # gather from all gpus
+        batch_size_this = x.shape[0]
+        x_gather = concat_all_gather(x)
+        batch_size_all = x_gather.shape[0]
+
+        num_gpus = batch_size_all // batch_size_this
+
+        # restored index for this gpu
+        gpu_idx = torch.distributed.get_rank()
+        idx_this = idx_unshuffle.view(num_gpus, -1)[gpu_idx]
+
+        return x_gather[idx_this]
 
     def forward(self, img_q, img_k):
         """
         Input:
-            img_q: a batch of query images
-            img_k: a batch of key images
+            im_q: a batch of query images
+            im_k: a batch of key images
         Output:
             logits, targets
         """
 
-        # update the key encoder
-        self._momentum_update_key_encoder()
-        
-
         # compute query features
-        v_q = self.encoder_q(img_q)
+        q = self.encoder_q(img_q)  # queries: NxC
+        q = nn.functional.normalize(q, dim=1)
 
-        
         # compute key features
-        v_k = []
-        for i in range(self.hparams.emb_spaces):
-            # shuffle for making use of BN
-            if self.use_ddp or self.use_ddp2:
-                img_k[i], idx_unshuffle = batch_shuffle_ddp(img_k[i])
+        with torch.no_grad():  # no gradient to keys
+            self._momentum_update_key_encoder()  # update the key encoder
 
-            with torch.no_grad():  # no gradient to keys
-                v_k.append(self.encoder_k(img_k[i]))
+            # shuffle for making use of BN
+            if self.trainer.accelerator == 'ddp' or self.trainer.accelerator == 'ddp2':
+                img_k, idx_unshuffle = self._batch_shuffle_ddp(img_k)
+
+            k = self.encoder_k(img_k)  # keys: NxC
+            k = nn.functional.normalize(k, dim=1)
 
             # undo shuffle
-            if self.use_ddp or self.use_ddp2:
-                v_k[i] = batch_unshuffle_ddp(v_k[i], idx_unshuffle)
+            if self.trainer.accelerator == 'ddp' or self.trainer.accelerator == 'ddp2':
+                k = self._batch_unshuffle_ddp(k, idx_unshuffle)
 
-                
-        logits = []
+        # compute logits
+        # Einstein sum is more intuitive
+        # positive logits: Nx1
+        l_pos = torch.einsum('nc,nc->n', [q, k]).unsqueeze(-1)
+        # negative logits: NxK
+        l_neg = torch.einsum('nc,ck->nk', [q, self.queue.clone().detach()])
+        # logits: Nx(1+K)
+        logits = torch.cat([l_pos, l_neg], dim=1)
 
-        posneg_diffs = {}
-        for i in range(self.hparams.emb_spaces):
-            # compute query projections
-            z_q = self.heads_q[i](v_q)  # queries: NxC
-            z_q = nn.functional.normalize(z_q, dim=1)
+        # apply temperature
+        logits /= self.hparams.softmax_temperature
 
-            # compute key projections
-            z_k = []
-            for j in range(self.hparams.emb_spaces):
-                with torch.no_grad():  # no gradient to keys
-                    z_k.append(self.heads_k[i](v_k[j]))  # keys: NxC
-                    z_k[j] = nn.functional.normalize(z_k[j], dim=1)
+        # labels: positive key indicators
+        labels = torch.zeros(logits.shape[0], dtype=torch.long)
+        labels = labels.type_as(logits)
 
-            # select positive and negative pairs
-            z_pos = z_k[i]
-            z_neg = self.queue[i].clone().detach()
-            if i > 0:  # embedding space 0 is invariant to all augmentations
-                z_neg = torch.cat([z_neg, *(z_k[j].T for j in range(self.hparams.emb_spaces) if j != i)], dim=1)
+        # dequeue and enqueue
+        self._dequeue_and_enqueue(k)
 
-            # compute logits
-            # Einstein sum is more intuitive
-            l_pos = torch.einsum('nc,nc->n', z_q, z_pos).unsqueeze(-1)  # positive logits: Nx1
-            l_neg = torch.einsum('nc,ck->nk', z_q, z_neg)  # negative logits: NxK
-
-            posneg_diff = l_pos.mean().detach().cpu().numpy() - l_neg.mean().detach().cpu().numpy()
-            posneg_diffs[i] = posneg_diff
-
-            l = torch.cat([l_pos, l_neg], dim=1)  # logits: Nx(1+K)
-            l /= self.hparams.softmax_temperature  # apply temperature
-            logits.append(l)
-
-            # dequeue and enqueue
-            self._dequeue_and_enqueue(z_k[i], queue_idx=i)
-
-        # targets: positive key indicators
-        targets = torch.zeros(logits[0].shape[0], dtype=torch.long)
-        targets = targets.type_as(logits[0])
-        return logits, targets, posneg_diffs
+        return logits, labels
 
     def training_step(self, batch, batch_idx):
-        return self.step(batch, batch_idx, log_prefix="train")
+        # in STL10 we pass in both lab+unl for online ft
+        if self.trainer.datamodule.name == 'stl10':
+            # labeled_batch = batch[1]
+            unlabeled_batch = batch[0]
+            batch = unlabeled_batch
 
-    def validation_step(self, batch, batch_idx):
-        return self.step(batch, batch_idx, log_prefix="val")
+        img_1 = batch['q']
+        img_2 = batch['k'][0]
 
-    def step(self, batch, batch_idx, log_prefix):
-        assert log_prefix in ['train', 'val']
-        img_q, img_k = batch
-        if self.hparams.emb_spaces == 1 and isinstance(img_k, torch.Tensor):
-            img_k = [img_k]
+        output, target = self(img_q=img_1, img_k=img_2)
+        loss = F.cross_entropy(output.float(), target.long())
 
-        output, target, posneg_diffs = self(img_q, img_k)
+        acc1, acc5 = precision_at_k(output, target, top_k=(1, 5))
 
-        losses = []
-        accuracies = []
-        for out in output:
-            losses.append(F.cross_entropy(out.float(), target.long()))
-            accuracies.append(precision_at_k(out, target, top_k=(1,))[0])
-        loss = torch.sum(torch.stack(losses))
-
-        log = {f'{log_prefix}_loss': loss}
-        for i, acc in enumerate(accuracies):
-            log[f'{log_prefix}_acc/subspace{i}'] = acc
-            log[f"{log_prefix}_posneg_diff/subspace{i}"] = posneg_diffs[i]
-
-        if log_prefix == 'train':
-            self.log_dict(log, on_step=True, on_epoch=False, prog_bar=False)
-        else:
-            self.log_dict(log, on_step=False, on_epoch=True, prog_bar=False)
+        log = {'train_loss': loss, 'train_acc1': acc1, 'train_acc5': acc5}
+        self.log_dict(log)
         return loss
 
+    def validation_step(self, batch, batch_idx):
+        # in STL10 we pass in both lab+unl for online ft
+        if self.trainer.datamodule.name == 'stl10':
+            # labeled_batch = batch[1]
+            unlabeled_batch = batch[0]
+            batch = unlabeled_batch
+
+        img_1 = batch['q']
+        img_2 = batch['k'][0]
+
+        output, target = self(img_q=img_1, img_k=img_2)
+        loss = F.cross_entropy(output, target.long())
+
+        acc1, acc5 = precision_at_k(output, target, top_k=(1, 5))
+
+        results = {'val_loss': loss, 'val_acc1': acc1, 'val_acc5': acc5}
+        return results
+
+    def validation_epoch_end(self, outputs):
+        val_loss = mean(outputs, 'val_loss')
+        val_acc1 = mean(outputs, 'val_acc1')
+        val_acc5 = mean(outputs, 'val_acc5')
+
+        log = {'val_loss': val_loss, 'val_acc1': val_acc1, 'val_acc5': val_acc5}
+        self.log_dict(log)
+
     def configure_optimizers(self):
-        params = chain(self.encoder_q.parameters(), self.heads_q.parameters())
-        optimizer = optim.SGD(
-            params, self.hparams.learning_rate,
+        optimizer = torch.optim.SGD(
+            self.parameters(),
+            self.hparams.learning_rate,
             momentum=self.hparams.momentum,
             weight_decay=self.hparams.weight_decay,
         )
@@ -205,16 +316,21 @@ class MocoV2(LightningModule):
     @staticmethod
     def add_model_specific_args(parent_parser):
         parser = ArgumentParser(parents=[parent_parser], add_help=False)
+        parser.add_argument('--base_encoder', type=str, default='resnet18')
         parser.add_argument('--emb_dim', type=int, default=128)
-        parser.add_argument('--num_workers', type=int, default=32)
-        parser.add_argument('--num_negatives', type=int, default=16384)
+        parser.add_argument('--num_workers', type=int, default=8)
+        parser.add_argument('--num_negatives', type=int, default=65536)
         parser.add_argument('--encoder_momentum', type=float, default=0.999)
         parser.add_argument('--softmax_temperature', type=float, default=0.07)
         parser.add_argument('--learning_rate', type=float, default=0.03)
         parser.add_argument('--momentum', type=float, default=0.9)
         parser.add_argument('--weight_decay', type=float, default=1e-4)
+        parser.add_argument('--data_dir', type=str, default='./')
+        parser.add_argument('--dataset', type=str, default='cifar10', choices=['cifar10', 'imagenet2012', 'stl10'])
         parser.add_argument('--batch_size', type=int, default=256)
-        parser.add_argument('--emb_spaces', type=int, default=3)
+        parser.add_argument('--use_mlp', action='store_true')
+        parser.add_argument('--meta_dir', default='.', type=str, help='path to meta.bin for imagenet')
+
         return parser
 
 
@@ -225,60 +341,51 @@ def concat_all_gather(tensor):
     Performs all_gather operation on the provided tensors.
     *** Warning ***: torch.distributed.all_gather has no gradient.
     """
-    tensors_gather = [
-        torch.ones_like(tensor)
-        for _ in range(torch.distributed.get_world_size())
-    ]
+    tensors_gather = [torch.ones_like(tensor) for _ in range(torch.distributed.get_world_size())]
     torch.distributed.all_gather(tensors_gather, tensor, async_op=False)
 
     output = torch.cat(tensors_gather, dim=0)
     return output
 
 
-@torch.no_grad()
-def batch_shuffle_ddp(x):  # pragma: no-cover
-    """
-    Batch shuffle, for making use of BatchNorm.
-    *** Only support DistributedDataParallel (DDP) model. ***
-    """
-    # gather from all gpus
-    batch_size_this = x.shape[0]
-    x_gather = concat_all_gather(x)
-    batch_size_all = x_gather.shape[0]
+def cli_main():
+    from pl_bolts.datamodules import CIFAR10DataModule, SSLImagenetDataModule, STL10DataModule
 
-    num_gpus = batch_size_all // batch_size_this
+    parser = ArgumentParser()
 
-    # random shuffle index
-    idx_shuffle = torch.randperm(batch_size_all).cuda()
+    # trainer args
+    parser = pl.Trainer.add_argparse_args(parser)
 
-    # broadcast to all gpus
-    torch.distributed.broadcast(idx_shuffle, src=0)
+    # model args
+    parser = Moco_v2.add_model_specific_args(parser)
+    args = parser.parse_args()
 
-    # index for restoring
-    idx_unshuffle = torch.argsort(idx_shuffle)
+    if args.dataset == 'cifar10':
+        datamodule = CIFAR10DataModule.from_argparse_args(args)
+        datamodule.train_transforms = Moco2TrainCIFAR10Transforms()
+        datamodule.val_transforms = Moco2EvalCIFAR10Transforms()
 
-    # shuffled index for this gpu
-    gpu_idx = torch.distributed.get_rank()
-    idx_this = idx_shuffle.view(num_gpus, -1)[gpu_idx]
+    elif args.dataset == 'stl10':
+        datamodule = STL10DataModule.from_argparse_args(args)
+        datamodule.train_dataloader = datamodule.train_dataloader_mixed
+        datamodule.val_dataloader = datamodule.val_dataloader_mixed
+        datamodule.train_transforms = Moco2TrainSTL10Transforms()
+        datamodule.val_transforms = Moco2EvalSTL10Transforms()
 
-    return x_gather[idx_this], idx_unshuffle
+    elif args.dataset == 'imagenet2012':
+        datamodule = SSLImagenetDataModule.from_argparse_args(args)
+        datamodule.train_transforms = Moco2TrainImagenetTransforms()
+        datamodule.val_transforms = Moco2EvalImagenetTransforms()
+
+    else:
+        # replace with your own dataset, otherwise CIFAR-10 will be used by default if `None` passed in
+        datamodule = None
+
+    model = Moco_v2(**args.__dict__)
+
+    trainer = pl.Trainer.from_argparse_args(args)
+    trainer.fit(model, datamodule=datamodule)
 
 
-@torch.no_grad()
-def batch_unshuffle_ddp(x, idx_unshuffle):  # pragma: no-cover
-    """
-    Undo batch shuffle.
-    *** Only support DistributedDataParallel (DDP) model. ***
-    """
-    # gather from all gpus
-    batch_size_this = x.shape[0]
-    x_gather = concat_all_gather(x)
-    batch_size_all = x_gather.shape[0]
-
-    num_gpus = batch_size_all // batch_size_this
-
-    # restored index for this gpu
-    gpu_idx = torch.distributed.get_rank()
-    idx_this = idx_unshuffle.view(num_gpus, -1)[gpu_idx]
-
-    return x_gather[idx_this]
+if __name__ == '__main__':
+    cli_main()

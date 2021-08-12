@@ -125,7 +125,7 @@ if __name__ == '__main__':
 #     )
 
 #     # DataModule for the SSL evaluator
-#     ssdm_SSL_evaluator = SentinelDataModule(
+#     ssdm_SSL_evaluator = SentinelSupervisedDataModule(
 #         zarr_root_dirs=[
 #             'gs://wfe-main-eu-west4/data/south_england/s2_data/04_L1_South_England__2019-01-01__2021-05-30',
 #         ],
