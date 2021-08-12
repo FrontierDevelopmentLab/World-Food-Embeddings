@@ -54,10 +54,10 @@ def array_to_bucket(
         patch_id,
         shape=(patch_size_m//scale, patch_size_m//scale),
         chunks=(chunk_size_m//scale, chunk_size_m//scale),
-        dtype=np.uint16
+        dtype=np.uint16,
+        overwrite=True
     )
     # write the array to zarr group
-    print(patch_array.shape)
     z[:] = patch_array
 
 
@@ -122,7 +122,7 @@ def array_from_gpkg(
         label_df = map_code_to_int(label_df)
     # region_patches_gdf = region_patches_gdf[region_patches_gdf.geometry.intersects(  # noqa
     #     label_df.geometry.unary_union)]
-    idx_list = []
+    empty_idx_list = []
     for idx, tile in tqdm(region_patches_gdf.iterrows(), total=region_patches_gdf.shape[0]):  # noqa
 
         # filtering for polygons we want to use:
@@ -134,14 +134,10 @@ def array_from_gpkg(
             # create annotation array for each patch
             ann = tile2annotation(
                 tile, polygons_within_patch, column_name, scale)
-            # print(ann.shape)
-            # print(patch_size_m)
-            # print(chunk_size_m)
         else:
-            print(f"no geometry found for {idx}, storing empty array")
             ann = np.zeros((int(patch_size_m//scale),
                            int(patch_size_m//scale)))
-            idx_list.append(idx)
+            empty_idx_list.append(idx)
 
         array_to_bucket(
             ann,
@@ -151,8 +147,12 @@ def array_from_gpkg(
             chunk_size_m,
             scale,
         )
-    # save empty arrays to json
-    json.dump(idx_list, open(bucket_ds_path.joinpath("list_idx_empty.json"), 'w'))  # noqa
+
+    if len(empty_idx_list)>0:
+        fname = 'list_idx_empty.json'
+        print (f"zero array stored as no label geometries found for {len(empty_idx_list)} chips, see list in local file '{fname}'")
+        # save empty arrays to json
+        json.dump(empty_idx_list, open(fname, 'w'))  # noqa
 
 
 if __name__ == "__main__":
