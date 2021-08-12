@@ -2,8 +2,8 @@ from argparse import ArgumentParser
 
 import torch
 import torch.nn as nn
-from kornia.losses.psnr import PSNRLoss
 from pytorch_lightning import LightningModule
+from torch.nn import L1Loss
 
 
 class SRModel(LightningModule):
@@ -24,7 +24,7 @@ class SRModel(LightningModule):
         self.model = model
         self.lr = lr
 
-        self.criterion = PSNRLoss(10000)
+        self.criterion = L1Loss()
 
     def forward(self, x):
         return self.model(x)
@@ -50,9 +50,9 @@ class SRModel(LightningModule):
         return loss
 
     def configure_optimizers(self):
-        opt = torch.optim.Adam(self.model.parameters(), lr=self.lr)
+        opt = torch.optim.AdamW(self.model.parameters(), lr=self.lr)
         # sch = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=10)
-        return opt
+        return opt  # , [sch]
 
     @staticmethod
     def add_model_specific_args(parent_parser):

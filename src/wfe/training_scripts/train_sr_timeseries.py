@@ -43,8 +43,8 @@ if __name__ == '__main__':
 
     wdsr = WDSRnet3D(
         in_channels=11,
-        num_filters=32,
-        num_res_blocks=8,
+        num_filters=64,
+        num_res_blocks=12,
         res_block_expansion=6,
         scale=3,
         timestamps=11,

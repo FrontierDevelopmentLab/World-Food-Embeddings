@@ -100,7 +100,7 @@ class SemSegment(LightningModule):
         return loss
 
     def configure_optimizers(self):
-        opt = torch.optim.Adam(self.sequence.parameters(), lr=self.lr)
+        opt = torch.optim.Adam(self.parameters(), lr=self.lr)
         sch = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=10)
         return [opt], [sch]
 
