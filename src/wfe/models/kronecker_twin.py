@@ -1,8 +1,13 @@
-from typing import List, Tuple, Optional
-
 import torch
+import torch.nn.functional as F
 from torch import nn
 from torch import Tensor
+from torch import optim
+from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts
+from torch.optim.lr_scheduler import ReduceLROnPlateau
+from torch.optim.lr_scheduler import ExponentialLR
+
+from pytorch_lightning import LightningModule
 
 
 
@@ -39,13 +44,13 @@ class KroneckerTwin(nn.Module):
         ## Branch h(f(x))
 
         x1 = (x.permute(0, 2, 1, 3, 4)  # swap channels with time; (B, T, C, H, W)
-              .view(B * T, C, H, W))  # revisits as batch-instances; (BT, C, H, W)
+              .reshape(B * T, C, H, W))  # revisits as batch-instances; (BT, C, H, W)
         _f = f(x1)  # spatial embedding; (BT, d)
 
         d = _f.shape[-1]
         _f = (_f.view(B, T, d)
               .permute(0, 2, 1)  # swap latent dim with time; (B, d, T)
-              .view(B * d, T))  # latent dim as batch-instances; (Bd, T)
+              .reshape(B * d, T))  # latent dim as batch-instances; (Bd, T)
         z1 = h(_f)  # spatio-temporal embedding; (Bd, L)
         L = z1.shape[-1]
         z1 = (z1.view(B, d, L)
@@ -54,15 +59,18 @@ class KroneckerTwin(nn.Module):
         ## Branch f(h(x))
 
         x2 = (x.permute(0, 1, 3, 4, 2)  # swap space with time; (B, C, H, W, T)
-              .view(B * C * H * W, T))  # pixels as batch-instances; (BCHW, T)
+              .reshape(B * C * H * W, T))  # pixels as batch-instances; (BCHW, T)
         _h = h(x2)  # (BCHW, L)
 
         L = _h.shape[-1]
         _h = (_h.view(B, C, H, W, L)
               .permute(0, 4, 1, 2, 3)  # swap latent dim with bands-space; (B, L, C, H, W)
-              .view(B * L, C, H, W))  # latent dim as batch-instances; (BL, C, H, W)
+              .reshape(B * L, C, H, W))  # latent dim as batch-instances; (BL, C, H, W)
         z2 = f(_h)  # spatio-temporal embedding; (BL, d)
         z2 = z2.view(B, L, d)
+
+        z1 = z1.reshape(B, L*d)
+        z2 = z2.reshape(B, L*d)
 
         return z1, z2
 
@@ -92,11 +100,18 @@ class KroneckerTwinLightning(LightningModule):
         return self.backbone(x)
 
     def step(self, batch, batch_idx: int, split: str):
-        x = batch
+        x = batch['chip']
         z1, z2 = self(x)
         loss = F.mse_loss(z1, z2)
-        log = {f'{split}/mse_z1z2': mse_z,}
-        self.log_dict(log, on_step=True, on_epoch=False, prog_bar=True)
+        log = {
+            f'{split}/mse_z1z2': loss,
+            f'{split}/norm_z1': z1.norm(),
+            f'{split}/norm_z2': z2.norm(),
+        }
+        if split == 'train':
+            self.log_dict(log, on_step=True, on_epoch=False, prog_bar=True)
+        elif split == 'val':
+            self.log_dict(log, on_step=False, on_epoch=True, prog_bar=True)
         return loss
 
     def training_step(self, batch, batch_idx):
