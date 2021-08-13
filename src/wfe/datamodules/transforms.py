@@ -213,12 +213,9 @@ class TimeSeriesQueryAndKey:
         k = chip[:, m: m * 2]
 
         item['q'] = q
-        item['k'] = [
-            k,
-        ]
+        item['k'] = [k,]
 
         return item
-        # return torch.stack((q, k), dim=0)
 
 
 class SliceMonths:
