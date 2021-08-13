@@ -90,27 +90,25 @@ class MocoV2(LightningModule):
 
         # update the key encoder
         self._momentum_update_key_encoder()
-        
 
         # compute query features
         v_q = self.encoder_q(img_q)
 
-        
         # compute key features
         v_k = []
-        for i in range(self.hparams.emb_spaces):
-            # shuffle for making use of BN
-            if self.use_ddp or self.use_ddp2:
-                img_k[i], idx_unshuffle = batch_shuffle_ddp(img_k[i])
+        with torch.no_grad():  # no gradient to keys
+            for i in range(self.hparams.emb_spaces):
+                # shuffle for making use of BN
+                if self.use_ddp or self.use_ddp2:
+                    img_k[i], idx_unshuffle = batch_shuffle_ddp(img_k[i])
 
-            with torch.no_grad():  # no gradient to keys
-                v_k.append(self.encoder_k(img_k[i]))
+                with torch.no_grad():  # no gradient to keys
+                    v_k.append(self.encoder_k(img_k[i]))
 
-            # undo shuffle
-            if self.use_ddp or self.use_ddp2:
-                v_k[i] = batch_unshuffle_ddp(v_k[i], idx_unshuffle)
+                # undo shuffle
+                if self.use_ddp or self.use_ddp2:
+                    v_k[i] = batch_unshuffle_ddp(v_k[i], idx_unshuffle)
 
-                
         logits = []
         for i in range(self.hparams.emb_spaces):
             # compute query projections
@@ -134,7 +132,7 @@ class MocoV2(LightningModule):
             # Einstein sum is more intuitive
             l_pos = torch.einsum('nc,nc->n', z_q, z_pos).unsqueeze(-1)  # positive logits: Nx1
             l_neg = torch.einsum('nc,ck->nk', z_q, z_neg)  # negative logits: NxK
-            
+
             l = torch.cat([l_pos, l_neg], dim=1)  # logits: Nx(1+K)
             l /= self.hparams.softmax_temperature  # apply temperature
             logits.append(l)

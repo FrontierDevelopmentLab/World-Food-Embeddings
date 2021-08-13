@@ -13,8 +13,10 @@ from pytorch_lightning.plugins import DDPPlugin
 from pytorch_lightning.loggers import WandbLogger
 
 #from wfe.datamodules import xsentinel_datamodule
-from wfe.datamodules import sentinel_datamodule as xsentinel_datamodule
-from wfe.models.modules.moco2_module import MocoV2
+from wfe.datamodules import sentinel_datamodule 
+#from wfe.models.modules.moco2_module import MocoV2
+from wfe.models.modules.moc2_module_wfeseco import MocoV2
+
 #from wfe.seco.models.moco2_module import MocoV2
 import wfe.datamodules.transforms as wfetransforms 
 from wfe.models.modules import seco_encoders
@@ -54,6 +56,7 @@ if __name__ == '__main__':
     parser.add_argument('--online_data_dir', type=str)
     parser.add_argument('--online_max_epochs', type=int, default=25)
     parser.add_argument('--online_val_every_n_epoch', type=int, default=25)
+    parser.add_argument('--cache_path', type=str, default = None)
     parser.add_argument('--debug', action='store_true')
     args = parser.parse_args()
 
@@ -88,26 +91,26 @@ if __name__ == '__main__':
 
     print ("args emb_dim", args.emb_dim)
 
-    transform=Compose([
-            wfetransforms.ItemBands(bands),
+    cache_preprocess = Compose([
+            wfetransforms.ItemBands([3,2,1,0,4,5,6,7,9,10,11]),
             wfetransforms.ComputeDaskToNumpy(['perc'], np.int32),
             wfetransforms.ItemTopNRevisitsWith20pctZerosAtMost(topn=3),
             wfetransforms.ItemDropKey(['timestamps', 'patch_id', 'chip_start', 'mask', 'perc']),
             wfetransforms.ComputeDaskToNumpy(['chip'], np.int16),
-            wfetransforms.ItemSecoPrepareAllBands() 
         ])
 
-    dm = xsentinel_datamodule.SentinelDataModule (
-                zarr_root_dirs = [args.data_dir],
-                csv_file="data.csv.gz",
-                zarr_patch_size=1000,
-                chip_size=args.chip_size,
-                overwrite_csv=True,
-                rechunk=False,
-                transforms=transform,
-                split=(80,19,1), #70%, 30%, 10% splits
-                batch_size= args.batch_size,
-                num_workers= args.num_workers
+
+    transform = Compose(
+            [
+            wfetransforms.ItemSecoPrepareAllBands() 
+            ],
+    )
+
+    dm = sentinel_datamodule.SentinelDataModule(
+        transforms=transform,
+        batch_size=args.batch_size,
+        num_workers=args.num_workers,
+        cache_path=args.cache_path,
     )
 
     model = MocoV2(**vars(args), base_encoder_fn=base_encoder_fn)
@@ -139,7 +142,7 @@ if __name__ == '__main__':
 
     trainer = Trainer.from_argparse_args(
         args,
-        gpus = [5,6,7],
+        gpus = [10,11,12,13,14,15],
         logger=wandb_logger,
         limit_train_batches=1.,
         callbacks=[
