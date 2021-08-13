@@ -1,10 +1,11 @@
 
 from wfe.models.unet.unet_parts import *
 from torch import nn, Tensor
+from wfe.models.xblock.xblock import XBlockWFE
 
 class Seco_Encoder_01(nn.Module):
     
-    def __init__(self, chip_size, n_channels, num_classes=2):
+    def __init__(self, chip_size, n_channels, num_classes=2, transition_fc_dim=128):
         super().__init__()
         self.chip_size = chip_size
         self.num_classes = num_classes
@@ -13,6 +14,7 @@ class Seco_Encoder_01(nn.Module):
         self.down2 = Down(128, 256)
         self.down3 = Down(256, 512)
         self.down4 = Down(512, 16)
+        self.transition_fc_dim = transition_fc_dim
         
         self.flat = nn.Flatten()
         
@@ -21,8 +23,8 @@ class Seco_Encoder_01(nn.Module):
         for i in range(4):
             xs = xs//2
         
-        self.fc1  = nn.Linear(16*xs**2, 128)
-        self.fc2  = nn.Linear(128, num_classes)
+        self.fc1  = nn.Linear(16*xs**2, transition_fc_dim)
+        self.fc2  = nn.Linear(transition_fc_dim, num_classes)
 
         # print (f"XX created encoder with {num_classes} classes, {n_channels} channels, {chip_size} chip_size" )
 
@@ -47,9 +49,48 @@ class Seco_Encoder_01(nn.Module):
         return x8
 
 
+class Seco_Encoder_XBlockWFE(nn.Module):
+    def __init__(self, n_channels, chip_size, output_size = 2, transition_fc_dim = 128 ):
+        super().__init__()
+
+        self.n_channels = n_channels
+        self.chip_size = chip_size
+        self.output_size = output_size
+        self.transition_fc_dim = transition_fc_dim
+
+        self.xblock_config = dict(
+            in_channels=self.n_channels,
+            out_channels=64,
+            bypass_channels=48,
+            stem_channels=64,
+            block_channels=[64, 64, 64, 64, 64],
+            block_n_channels=32,
+            pool=16,
+            flatten=True,
+        )
+
+        self.xblock_encoder = XBlockWFE(**self.xblock_config)
+        
+        # asumes config above with 64 output channels
+        # according to Wout,Hout in https://pytorch.org/docs/stable/generated/torch.nn.AvgPool2d.html
+        self.xblock_output_size = int((self.chip_size - 16) / 16 + 1) ** 2 * 64
+        self.fc1  = nn.Linear(self.xblock_output_size, self.transition_fc_dim)
+        self.fc2  = nn.Linear(transition_fc_dim, output_size)
+
+        
+    def forward(self, x):
+        
+        x = self.xblock_encoder(x)
+        x = self.fc1(x)
+        x = self.fc2(x)
+        
+        return x
+
+
 class UNet_With_SecoEncoder_01(nn.Module):
     def __init__(self, 
                  chip_size,n_channels, n_classes, 
+                 transition_fc_dim = 128,
                  image_key = 'image',
                  mask_key = 'mask',
                  lr = 0.0001
@@ -64,10 +105,12 @@ class UNet_With_SecoEncoder_01(nn.Module):
         self.n_channels = n_channels
         self.n_classes = n_classes
         self.bilinear = True
+        self.transition_fc_dim = transition_fc_dim
         
         self.encoder = Seco_Encoder_01(chip_size   = chip_size, 
                                        n_channels  = n_channels, 
-                                       num_classes = n_classes)        
+                                       num_classes = n_classes,
+                                       transition_fc_dim = transition_fc_dim)        
         self.up1 = Up(528, 512 )
         self.up2 = Up(768, 256 )
         self.up3 = Up(384, 128)
