@@ -47,7 +47,20 @@ if __name__ == '__main__':
     parser.add_argument('--chip_size', default=100, type=int)
     parser.add_argument('--learning_rate', type=float, default=0.01)
     parser.add_argument('--log_every_n_steps', type=int, default=10)
+    parser.add_argument('--debug', default=False, action='store_true')
     args = parser.parse_args()
+
+    if args.debug:
+        print('DEBUG MODE')
+        args.fast_dev_run = True
+        args.online_max_epochs = 1
+        args.online_val_every_n_epoch = 1
+        args.online_limit_train_batches = 1
+        args.online_limit_val_batches = 1
+        args.logger = None
+    else:
+        args.online_limit_train_batches = 500//args.batch_size
+        args.online_limit_val_batches = 500//args.batch_size
 
     # Data ###################################################
 
@@ -56,11 +69,10 @@ if __name__ == '__main__':
     # Preprocessing transforms, including anything deterministic (might already be cached as numpy arrays)
     preprocess = Compose(
         [
-            #wfetransforms.ItemBands([3, 2, 1]),
             wfetransforms.ItemBands(BAND_IDX),
             wfetransforms.ComputeDaskToNumpy(['perc'], np.int16),
-            wfetransforms.ItemRemoveEmptyRevisits(channels=BAND_IDX),#[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
-            wfetransforms.ItemBestRevisitsPerMonth(channels=BAND_IDX),#[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+            wfetransforms.ItemRemoveEmptyRevisits(channels=BAND_IDX),
+            wfetransforms.ItemBestRevisitsPerMonth(channels=BAND_IDX),
             wfetransforms.ComputeDaskToNumpy(['label', 'chip', 'mask'], np.int16),
             wfetransforms.ItemDropKey(['chip_start', 'patch_id']),
         ],
@@ -72,7 +84,6 @@ if __name__ == '__main__':
             wfetransforms.SouthEnglandLabelsDigimapCropNoCrop(),  # does to touch the chip
             wfetransforms.LabelsPctCrop(),  # does not touch the chip
             wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
-            #wfetransforms.ItemNormalize(S2_MEAN[[3, 2, 1]], S2_STD[[3, 2, 1]]),
             wfetransforms.ItemNormalize(S2_MEAN_100, S2_STD_100),
             wfetransforms.SliceMonths(months=24),  # slice out two years; to be split into q and k
             wfetransforms.Permute(keys=['chip'], dims=[1, 0, 2, 3]),  # (C, T, H, W)
@@ -82,7 +93,7 @@ if __name__ == '__main__':
     )
 
     # Setup DataModule
-    sdm = SentinelDataModule(
+    dm = SentinelDataModule(
         zarr_root_dirs=[
             'gs://wfe-main-eu-west4/data/south_england/s2_data/04_L1_South_England__2019-01-01__2021-05-30',
         ],
@@ -101,8 +112,8 @@ if __name__ == '__main__':
         num_workers=args.num_workers,
         cache_path=args.cache_path,
     )
-    sdm.prepare_data()  # Create CSV. Runs only once.
-    sdm.setup()  # Prepare datasets. Runs once per GPU.
+    dm.prepare_data()  # Create CSV. Runs once.
+    dm.setup()  # Prepare datasets. Runs once per GPU.
 
     # Model ##################################################
 
@@ -112,24 +123,24 @@ if __name__ == '__main__':
     # Image encoder
     params_xblock = dict(
         in_channels=len(BAND_IDX),
-        out_channels=d,  # len(GROUPS.keys()),
+        out_channels=d,
         bypass_channels=48,
         stem_channels=64,
         block_channels=[64, 64, 64, 64, 64],
         block_n_channels=32,
     )
-    image_encoder = XBlockEncoder(**params_xblock)
+    space_encoder = XBlockEncoder(**params_xblock)
 
     # Pixel-timeseries encoder
-    timeseries_encoder = nn.Sequential(
+    time_encoder = nn.Sequential(
         nn.Linear(in_features=24, out_features=128),
         nn.ReLU(),
         nn.Linear(in_features=128, out_features=L),
     )
 
     model = KroneckerTwinLightning(
-        image_encoder=image_encoder,
-        timeseries_encoder=timeseries_encoder,
+        space_encoder=space_encoder,
+        time_encoder=time_encoder,
         learning_rate=args.learning_rate,
         learning_rate_decay=0.9,
         learning_rate_patience=1,
@@ -152,15 +163,15 @@ if __name__ == '__main__':
     #)
 
     online_evaluator = SSLOnlineEvaluator(
-        datamodule=sdm,
         z_dim=L * d,
+        encoder_attr='backbone',
         batch_size=16,
         num_workers=16,
         max_epochs=args.online_max_epochs,
         check_val_every_n_epoch=args.online_val_every_n_epoch,
         only_device='cuda:0',
-        limit_train_batches=500//args.batch_size,
-        limit_val_batches=500//args.batch_size,  # 1000
+        limit_train_batches=args.online_limit_train_batches,
+        limit_val_batches=args.online_limit_train_batches,
     )
 
     trainer = pl.Trainer.from_argparse_args(
@@ -173,4 +184,4 @@ if __name__ == '__main__':
         ],
     )
 
-    trainer.fit(model, datamodule=sdm)
+    trainer.fit(model, datamodule=dm)
