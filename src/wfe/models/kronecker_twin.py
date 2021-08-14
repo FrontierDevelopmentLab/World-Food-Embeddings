@@ -1,3 +1,6 @@
+from typing import Tuple
+from typing import Union
+
 import torch
 import torch.nn.functional as F
 from torch import nn
@@ -15,18 +18,85 @@ class KroneckerTwin(nn.Module):
 
     def __init__(
         self,
-        image_encoder: nn.Module,
-        timeseries_encoder: nn.Module,
+        space_encoder: nn.Module,
+        time_encoder: nn.Module,
     ):
-        """
-        Input:
-            image_encoder: backbone to encode an image.
-            timeseries_encoder: backbone to encode a time-series of one pixel.
-        """
+        '''
+        Args:
+            space_encoder: backbone to encode an image.
+            time_encoder: backbone to encode a time-series of one pixel.
+        '''
         super().__init__()
 
-        self.image_encoder = image_encoder
-        self.timeseries_encoder = timeseries_encoder
+        self.space_encoder = space_encoder
+        self.time_encoder = time_encoder
+
+    def encode_space(self, x: Tensor, dim: Union[int, Tuple[int]] = (2, 3, 4)) -> Tensor:
+        '''
+        Args:
+            x: (..., C, H, W) tensor, with the spatial dimensions being last.
+            dim: spatial dimensions.
+        Returns:
+            (..., d) embedding, with the spatial embedding dimensions being last.
+        '''
+        ndim = len(dim)
+        othershape, shape = x.shape[:-ndim], x.shape[-ndim:]
+        x = x.reshape(-1, *shape)  # non-spatial dims as batch-instances; (., C, H, W)
+        s = self.space_encoder(x)  # spatial embedding; (., d)
+        d = s.shape[-1]
+        s = s.view(*othershape, d)  # (..., d)
+        return s
+
+    def encode_time(self, x: Tensor, dim: Union[int, Tuple[int]] = (-1,)) -> Tensor:
+        '''
+        Args:
+            x: (..., T) tensor, with the temporal dimension being last.
+            dim: temporal dimensions.
+        Returns:
+            (..., L) embedding, with the temporal embedding dimensions being last.
+        '''
+        ndim = len(dim)
+        othershape, shape = x.shape[:-ndim], x.shape[-ndim:]
+        x = x.view(-1, *shape)  # non-temporal dims as batch-instances; (., T)
+        t = self.time_encoder(x)  # temporal embedding; (., L)
+        L = t.shape[-1]
+        t = t.view(*othershape, L)  # (..., L)
+        return t
+
+#     def forward(self, x: Tensor):
+#         '''
+#         Args:
+#             x: (B, C, T, H, W) tensor.
+#         Returns:
+#             z1, z2: spatio-temporal encodings that differ by permuting the order
+#             of spatial and temporal encoding operators.
+#         '''
+#         B, C, T, H, W = x.shape
+
+#         ## f(x)
+#         x1 = x.permute(0, 2, 1, 3, 4).clone()  # move band/spatial dims to the end; (B, T, C, H, W)
+#         s = self.encode_space(x1)  # (B, T, d)
+
+#         ## h(f(x))
+#         s = s.permute(0, 2, 1)  # move temporal dim to the end; (B, d, T)
+#         z1 = self.encode_time(s)  # spatio-temporal embedding; (B, d, L)
+#         z1 = z1.permute(0, 2, 1)  # (B, L, d)
+
+#         ## h(x)
+#         x2 = x.permute(0, 1, 3, 4, 2).clone()  # move temporal dim to the end; (B, C, H, W, T)
+#         t = self.encode_time(x2)  # (B, C, H, W, L)
+
+#         ## f(h(x))
+#         _h = (_h.view(B, C, H, W, L)
+#               .permute(0, 4, 1, 2, 3)  # swap latent dim with bands-space; (B, L, C, H, W)
+#               .reshape(B * L, C, H, W))  # latent dim as batch-instances; (BL, C, H, W)
+#         z2 = f(_h)  # spatio-temporal embedding; (BL, d)
+#         z2 = z2.view(B, L, d)
+
+#         z1 = z1.reshape(B, L*d)
+#         z2 = z2.reshape(B, L*d)
+
+#         return z1, z2
 
     def forward(self, x: Tensor):
         '''
@@ -36,8 +106,8 @@ class KroneckerTwin(nn.Module):
             z1, z2: spatio-temporal encodings that differ by permuting the order
             of spatial and temporal encoding.
         '''
-        f = self.image_encoder
-        h = self.timeseries_encoder
+        f = self.space_encoder
+        h = self.time_encoder
 
         B, C, T, H, W = x.shape
 
@@ -79,15 +149,15 @@ class KroneckerTwin(nn.Module):
 class KroneckerTwinLightning(LightningModule):
     def __init__(
         self,
-        image_encoder: nn.Module,
-        timeseries_encoder: nn.Module,
+        space_encoder: nn.Module,
+        time_encoder: nn.Module,
         *args,
         **kwargs,
     ):
         super().__init__()
 
         self.save_hyperparameters()
-        self.backbone = KroneckerTwin(image_encoder, timeseries_encoder)
+        self.backbone = KroneckerTwin(space_encoder, time_encoder)
 
     def forward(self, x):
         '''
@@ -152,20 +222,20 @@ class KroneckerTwinLightning(LightningModule):
 #         return parser
 
 
-# utils
-@torch.no_grad()
-def concat_all_gather(tensor):
-    """
-    Performs all_gather operation on the provided tensors.
-    *** Warning ***: torch.distributed.all_gather has no gradient.
-    """
-    tensors_gather = [
-        torch.ones_like(tensor) for _ in range(torch.distributed.get_world_size())
-    ]
-    torch.distributed.all_gather(tensors_gather, tensor, async_op=False)
+# # utils
+# @torch.no_grad()
+# def concat_all_gather(tensor):
+#     """
+#     Performs all_gather operation on the provided tensors.
+#     *** Warning ***: torch.distributed.all_gather has no gradient.
+#     """
+#     tensors_gather = [
+#         torch.ones_like(tensor) for _ in range(torch.distributed.get_world_size())
+#     ]
+#     torch.distributed.all_gather(tensors_gather, tensor, async_op=False)
 
-    output = torch.cat(tensors_gather, dim=0)
-    return output
+#     output = torch.cat(tensors_gather, dim=0)
+#     return output
 
 
 # @torch.no_grad()
