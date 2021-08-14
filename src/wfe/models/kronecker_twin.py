@@ -174,7 +174,7 @@ class KroneckerTwinLightning(LightningModule):
         z1, z2 = self(x)
         loss = F.mse_loss(z1, z2)
         log = {
-            f'{split}/mse_z1z2': loss,
+            f'{split}/rmse_z1z2': loss.sqrt(),
             f'{split}/norm_z1': z1.norm(),
             f'{split}/norm_z2': z2.norm(),
         }
