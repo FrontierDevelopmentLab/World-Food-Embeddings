@@ -59,6 +59,7 @@ if __name__ == '__main__':
         args.online_limit_val_batches = 1
         args.logger = None
     else:
+        # TODO: SSLOnlineEvaluator.add_argparse_args
         args.online_limit_train_batches = 500//args.batch_size
         args.online_limit_val_batches = 500//args.batch_size
 
@@ -85,7 +86,8 @@ if __name__ == '__main__':
             wfetransforms.LabelsPctCrop(),  # does not touch the chip
             wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
             wfetransforms.ItemNormalize(S2_MEAN_100, S2_STD_100),
-            wfetransforms.SliceMonths(months=24),  # slice out two years; to be split into q and k
+            #wfetransforms.SliceMonths(months=24),
+            wfetransforms.SliceMonths(months=12),
             wfetransforms.Permute(keys=['chip'], dims=[1, 0, 2, 3]),  # (C, T, H, W)
             #wfetransforms.TimeSeriesQueryAndKey(months=12),
             wfetransforms.ItemDropKey(['timestamps']),
