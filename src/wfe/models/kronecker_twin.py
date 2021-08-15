@@ -128,6 +128,7 @@ class KroneckerTwin(nn.Module):
 
         ## Branch f(h(x))
 
+        breakpoint()
         x2 = (x.permute(0, 1, 3, 4, 2)  # swap space with time; (B, C, H, W, T)
               .reshape(B * C * H * W, T))  # pixels as batch-instances; (BCHW, T)
         _h = h(x2)  # (BCHW, L)
@@ -157,49 +158,57 @@ class KroneckerTwinLightning(LightningModule):
         super().__init__()
 
         self.save_hyperparameters()
-        self.backbone = KroneckerTwin(space_encoder, time_encoder)
+        self.kroneckertwin = KroneckerTwin(space_encoder, time_encoder)
 
     def forward(self, x):
         '''
         Args:
             x: (B, C, T, H, W) tensor.
         Returns:
-            z1, z2: spatio-temporal encodings that differ by permuting the order
-            of spatial and temporal encoding.
+            z1, z2: (B, L*d), spatio-temporal encodings that differ by
+                permuting the order of spatial and temporal encoding.
         '''
-        return self.backbone(x)
+        return = self.kroneckertwin(x)
 
-    def step(self, batch, batch_idx: int, split: str):
-        x = batch['chip']
-        z1, z2 = self(x)
-        loss = F.mse_loss(z1, z2)
+    def _step(self, batch, batch_idx: int, prefix: str):
+        z1, z2 = self(batch['chip'])
+        norm_z1, norm_z2 = z1.norm(), z2.norm()
+        # Loss
+        z1, z2 = F.normalize(z1, dim=1) F.normalize(z2, dim=1)
+        dot_z1z2 = (z2 * z2).sum(dim=1)  # (B,)
+        loss = dot_z1z2.mean()
+        # Other metrics
+        rmse_z1z2 = F.mse_loss(z1, z2).sqrt()
+        std_z1, std_z2 = z1.std(dim=0).mean(), z2.std(dim=0).mean()
         log = {
-            f'{split}/rmse_z1z2': loss.sqrt(),
-            f'{split}/norm_z1': z1.norm(),
-            f'{split}/norm_z2': z2.norm(),
+            f'{prefix}/loss': loss,
+            f'{prefix}/rmse_z1z2': rmse_z1z2,
+            f'{prefix}/norm_z1': norm_z1,
+            f'{prefix}/norm_z2': norm_z2,
+            f'{prefix}/std_z1': norm_z1,
+            f'{prefix}/std_z2': norm_z2,
         }
-        if split == 'train':
-            self.log_dict(log, on_step=True, on_epoch=False, prog_bar=True)
-        elif split == 'val':
-            self.log_dict(log, on_step=False, on_epoch=True, prog_bar=True)
-        return loss
+        return loss, log
 
     def training_step(self, batch, batch_idx):
-        return self.step(batch, batch_idx, split='train')
+        loss, log = self._step(batch, batch_idx, prefix='train')
+        self.log_dict(log, on_step=True, on_epoch=False, prog_bar=False)
+        return loss
 
     def validation_step(self, batch, batch_idx):
-        return self.step(batch, batch_idx, split='val')
+        loss, log = self._step(batch, batch_idx, prefix='val')
+        self.log_dict(log, on_step=False, on_epoch=True, prog_bar=True)
+        return loss
 
     def configure_optimizers(self):
         # self.hparams available because we called self.save_hyperparameters()
-        params = self.backbone.parameters()
+        params = self.kroneckertwin.parameters()
 
         #optimizer = torch.optim.Adam(params, lr=self.hparams.learning_rate)
         optimizer = optim.SGD(params, self.hparams.learning_rate,
                               momentum=self.hparams.momentum,
                               weight_decay=self.hparams.weight_decay,)
 
-        #scheduler = ExponentialLR(optimizer, 0.95)
         #scheduler = ReduceLROnPlateau(optimizer, mode='min', verbose=True,
         #                              factor=self.hparams.learning_rate_decay,
         #                              patience=self.hparams.learning_rate_patience,)
