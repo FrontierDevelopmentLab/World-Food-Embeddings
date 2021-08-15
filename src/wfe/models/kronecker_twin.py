@@ -171,21 +171,21 @@ class KroneckerTwinLightning(LightningModule):
 
     def _step(self, batch, batch_idx: int, prefix: str):
         z1, z2 = self(batch['chip'])
-        norm_z1, norm_z2 = z1.norm(), z2.norm()
+        norm_z1, norm_z2 = z1.norm(dim=1).mean(), z2.norm(dim=1).mean()
         # Loss
         z1, z2 = F.normalize(z1, dim=1), F.normalize(z2, dim=1)
         dot_z1z2 = (z1 * z2).sum(dim=1)  # (B,)
         loss = -dot_z1z2.mean()
         # Other metrics
-        rmse_z1z2 = F.mse_loss(z1, z2).sqrt()
+        rmse_z1z2 = ((z1 - z2)**2).mean(dim=1).sqrt().mean()
         std_z1, std_z2 = z1.std(dim=0).mean(), z2.std(dim=0).mean()
         log = {
             f'{prefix}/loss': loss,
             f'{prefix}/rmse_z1z2': rmse_z1z2,
             f'{prefix}/norm_z1': norm_z1,
             f'{prefix}/norm_z2': norm_z2,
-            f'{prefix}/std_z1': norm_z1,
-            f'{prefix}/std_z2': norm_z2,
+            f'{prefix}/std_z1': std_z1,
+            f'{prefix}/std_z2': std_z2,
         }
         return loss, log
 
