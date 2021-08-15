@@ -86,9 +86,9 @@ if __name__ == '__main__':
             wfetransforms.LabelsPctCrop(),  # does not touch the chip
             wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
             wfetransforms.ItemNormalize(S2_MEAN_100, S2_STD_100),
+            wfetransforms.Permute(keys=['chip'], dims=[1, 0, 2, 3]),  # (C, T, H, W)
             #wfetransforms.SliceMonths(months=24),
             wfetransforms.SliceMonths(months=12),
-            wfetransforms.Permute(keys=['chip'], dims=[1, 0, 2, 3]),  # (C, T, H, W)
             #wfetransforms.TimeSeriesQueryAndKey(months=12),
             wfetransforms.ItemDropKey(['timestamps']),
         ],
