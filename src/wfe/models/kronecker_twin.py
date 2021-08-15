@@ -128,7 +128,6 @@ class KroneckerTwin(nn.Module):
 
         ## Branch f(h(x))
 
-        breakpoint()
         x2 = (x.permute(0, 1, 3, 4, 2)  # swap space with time; (B, C, H, W, T)
               .reshape(B * C * H * W, T))  # pixels as batch-instances; (BCHW, T)
         _h = h(x2)  # (BCHW, L)
