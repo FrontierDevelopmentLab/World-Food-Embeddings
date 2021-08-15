@@ -47,7 +47,7 @@ class SSLOnlineEvaluator(pl.Callback):
         y = batch['label'][:, None].to(pl_module.device)
         with torch.no_grad():
             z = encoder(x)
-        if self.encoder_attr == 'backbone':
+        if self.encoder_attr == 'kroneckertwin':
             z = (z[0] + z[1]) / 2
         z = z.detach()
         return (z, y)
@@ -153,3 +153,24 @@ class SSLOnlineEvaluator(pl.Callback):
                limit_batches=self.limit_val_batches,
                cache=self.val_cache,
                train=False)
+
+
+#     @staticmethod
+#     def add_argparse_args(parent_parser):
+#         parser = ArgumentParser(parents=[parent_parser], add_help=False)
+#         parser.add_argument('--online_num_workers', default=0, type=int)
+#         parser.add_argument('--online_batch_size', default=8, type=int)
+#         parser.add_argument('--online_max_epochs', type=int, default=5)
+#         parser.add_argument('--online_val_every_n_epoch', type=int, default=10)
+#         parser.add_argument('--online_limit_train_batches', type=int, default=500//)
+#         parser.add_argument('--online_limit_val_batches', type=int, default=500//)
+#         parser.add_argument('--online_learning_rate', type=float, default=0.01)
+#         parser.add_argument('--learning_rate_decay', type=float, default=0.5)
+#         parser.add_argument('--learning_rate_patience', type=int, default=5)
+#         if args.debug:
+#             args.online_limit_train_batches = 1
+#             args.online_limit_val_batches = 1
+#         else:
+#             args.online_limit_train_batches = 500//args.batch_size
+#             args.online_limit_val_batches = 500//args.batch_size
+#         return parser
