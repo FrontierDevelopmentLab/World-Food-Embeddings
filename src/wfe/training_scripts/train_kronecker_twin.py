@@ -166,7 +166,7 @@ if __name__ == '__main__':
 
     online_evaluator = SSLOnlineEvaluator(
         z_dim=L * d,
-        encoder_attr='backbone',
+        encoder_attr='kroneckertwin',
         batch_size=16,
         num_workers=16,
         max_epochs=args.online_max_epochs,
