@@ -45,6 +45,7 @@ if __name__ == '__main__':
     parser.add_argument('--online_val_every_n_epoch', type=int, default=10)
     parser.add_argument('--cache_path', default=None, type=str)
     parser.add_argument('--chip_size', default=100, type=int)
+    parser.add_argument('--months', default=24, type=int)
     parser.add_argument('--learning_rate', type=float, default=0.01)
     parser.add_argument('--log_every_n_steps', type=int, default=10)
     parser.add_argument('--debug', default=False, action='store_true')
@@ -87,8 +88,7 @@ if __name__ == '__main__':
             wfetransforms.ItemToTensor(['chip', 'label'], torch.float32),
             wfetransforms.ItemNormalize(S2_MEAN_100, S2_STD_100),
             wfetransforms.Permute(keys=['chip'], dims=[1, 0, 2, 3]),  # (C, T, H, W)
-            #wfetransforms.SliceMonths(months=24),
-            wfetransforms.SliceMonths(months=12),
+            wfetransforms.SliceMonths(months=args.months),
             #wfetransforms.TimeSeriesQueryAndKey(months=12),
             wfetransforms.ItemDropKey(['timestamps']),
         ],
@@ -135,7 +135,7 @@ if __name__ == '__main__':
 
     # Pixel-timeseries encoder
     time_encoder = nn.Sequential(
-        nn.Linear(in_features=24, out_features=128),
+        nn.Linear(in_features=args.months, out_features=128),
         nn.ReLU(),
         nn.Linear(in_features=128, out_features=L),
     )
