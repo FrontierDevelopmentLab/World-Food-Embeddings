@@ -168,13 +168,13 @@ class KroneckerTwinLightning(LightningModule):
             z1, z2: (B, L*d), spatio-temporal encodings that differ by
                 permuting the order of spatial and temporal encoding.
         '''
-        return = self.kroneckertwin(x)
+        return self.kroneckertwin(x)
 
     def _step(self, batch, batch_idx: int, prefix: str):
         z1, z2 = self(batch['chip'])
         norm_z1, norm_z2 = z1.norm(), z2.norm()
         # Loss
-        z1, z2 = F.normalize(z1, dim=1) F.normalize(z2, dim=1)
+        z1, z2 = F.normalize(z1, dim=1), F.normalize(z2, dim=1)
         dot_z1z2 = (z2 * z2).sum(dim=1)  # (B,)
         loss = dot_z1z2.mean()
         # Other metrics
