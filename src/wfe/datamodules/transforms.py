@@ -223,7 +223,7 @@ class SliceMonths:
         self.months = months
 
     def __call__(self, item: dict) -> dict:
-        item['chip'] = item['chip'][:, : self.months]  # assumes (C, T, H, W)
+        item['chip'] = item['chip'][:, :self.months]  # assumes (C, T, H, W)
         return item
 
 
