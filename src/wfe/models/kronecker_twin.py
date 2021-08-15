@@ -175,7 +175,7 @@ class KroneckerTwinLightning(LightningModule):
         # Loss
         z1, z2 = F.normalize(z1, dim=1), F.normalize(z2, dim=1)
         dot_z1z2 = (z2 * z2).sum(dim=1)  # (B,)
-        loss = dot_z1z2.mean()
+        loss = -dot_z1z2.mean()
         # Other metrics
         rmse_z1z2 = F.mse_loss(z1, z2).sqrt()
         std_z1, std_z2 = z1.std(dim=0).mean(), z2.std(dim=0).mean()
