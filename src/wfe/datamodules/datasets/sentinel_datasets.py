@@ -210,10 +210,10 @@ class SentinelTimeSeriesCSVDataset(Dataset):
 
     def __getitem__(self, index):
         if self._cache_path is not None:
-            cache_path = self.paths[index]
-            #row = self._df.iloc[index]
+            row = self._df.iloc[index]
             #cache_path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{literal_eval(row.chip_start)}'
-            #cache_path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{row.chip_start}'
+            cache_path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{row.chip_start}'
+            #cache_path = self.paths[index]
             if self._cache_dict.get(cache_path) is None:
                 os.makedirs(cache_path, exist_ok=True)
                 # Read from bucket and store in cache
