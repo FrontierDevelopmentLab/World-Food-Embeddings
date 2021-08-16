@@ -9,7 +9,7 @@ import pytorch_lightning as pl
 from pytorch_lightning.callbacks import LearningRateMonitor
 from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
-from pytorch_lightning.plugins.ddp_plugin import DDPPluginr
+from pytorch_lightning.plugins.ddp_plugin import DDPPlugin
 from pl_bolts.callbacks import ModuleDataMonitor
 
 import wfe.datamodules.transforms as wfetransforms
