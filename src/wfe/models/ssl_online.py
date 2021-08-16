@@ -13,7 +13,6 @@ from torch import Tensor
 from torch.utils.data import DataLoader
 
 import pytorch_lightning as pl
-from pytorch_lightning import Callback
 from pl_bolts.models.self_supervised.evaluator import SSLEvaluator
 #from sklearn.metrics import average_precision_score
 
