@@ -8,7 +8,9 @@ from torchvision.transforms import Compose
 import pytorch_lightning as pl
 from pytorch_lightning.callbacks import LearningRateMonitor
 from pytorch_lightning.callbacks import ModelCheckpoint
-from pytorch_lightning.loggers import WandbLogger
+from pytorch_lightning.loggers import WandbLogge
+from pytorch_lightning.plugins.ddp_plugin import DDPPluginr
+from pl_bolts.callbacks import ModuleDataMonitor
 
 import wfe.datamodules.transforms as wfetransforms
 from wfe.datamodules.datasets.sentinel_datasets import S2_MEAN, S2_MEAN_100
@@ -152,16 +154,13 @@ if __name__ == '__main__':
 
     # Train ##################################################
 
-    wandb_logger = WandbLogger(name='Kronecker Twin embedddings', project='KroneckerTwin', entity='wfe')
+    wandb_logger = WandbLogger(project='KroneckerTwin', entity='wfe')
+    experiment_name = args.name or wandb_logger.experiment.id
 
-    checkpoint_callback = ModelCheckpoint(dirpath='./lightning_logs', filename='{epoch}')
-    #checkpoint_callback = ModelCheckpoint(
-    #    monitor='val/loss',
+    checkpoint_callback = ModelCheckpoint(dirpath='./lightning_logs', filename='{epoch}', monitor='val/loss', mode='min')
     #    save_top_k=1,
     ##    verbose=True,
-    #    dirpath='./lightning_logs/',
-    #    filename=f'{args.name or wandb_logger.experiment.id}_' + '{epoch:02d}-{val_loss:.3f}',
-    #    mode='min',
+    #    filename=f'{experiment_name}_' + '{epoch:02d}-{val_loss:.3f}',
     #)
 
     online_evaluator = SSLOnlineEvaluator(
@@ -183,7 +182,9 @@ if __name__ == '__main__':
             checkpoint_callback,
             LearningRateMonitor(logging_interval='step'),
             online_evaluator,
+            ModuleDataMonitor(),
         ],
+        plugins=[DDPPlugin(find_unused_parameters=False)],
     )
 
     trainer.fit(model, datamodule=dm)
