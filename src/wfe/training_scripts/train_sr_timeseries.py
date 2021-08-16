@@ -1,0 +1,122 @@
+import os
+from argparse import ArgumentParser
+
+import pytorch_lightning as pl
+import torch
+import wfe.datamodules.transforms as wfetransforms
+from pytorch_lightning.callbacks import LearningRateMonitor
+from pytorch_lightning.callbacks import ModelCheckpoint
+from pytorch_lightning.loggers import WandbLogger
+from pytorch_lightning.plugins import DDPPlugin
+from torchvision.transforms import Compose
+from wfe.callbacks.wandb_callbacks import LogImagePredictionsSR
+from wfe.datamodules.sentinel_datamodule import SentinelDataModule
+from wfe.models.modules.moco2_module import Moco_v2
+from wfe.models.sr_model import SRModel
+from wfe.models.wdsrnet3D_model import WDSRnet3D
+from wfe.models.wdsrnet3D_model import WDSRnetEncoder
+
+
+if __name__ == '__main__':
+    """
+    ## 6 mins / patch
+    python train_embeddings_3D.py --gpus -1 --batch_size 8 --num_workers 8 --cache_path /mnt/cache --online_val_every_n_epoch 4
+    """
+
+    pl.seed_everything(1337)
+
+    # Args ###################################################
+    parser = ArgumentParser()
+    # trainer args
+    parser = pl.Trainer.add_argparse_args(parser)
+    # model args
+    parser = SRModel.add_model_specific_args(parser)
+
+    parser = SentinelDataModule.add_argparse_args(parser)
+
+    parser.add_argument('--run', default=None, type=str)
+    parser.add_argument('--project', default='default', type=str)
+    parser.add_argument('--visible_gpus', type=str, default=None)
+    parser.add_argument('--checkpoint_dir', default='checkpoints', type=str)
+    parser.add_argument('--input_channels', default=3, type=int)
+    parser.add_argument('--premodel_ckpt', default=None, type=str)
+
+    wdsr = WDSRnet3D(
+        in_channels=11,
+        num_filters=64,
+        num_res_blocks=12,
+        res_block_expansion=6,
+        scale=3,
+        timestamps=11,
+        avg_pooling=1024,
+        fc_output=128,
+    )
+
+    sr_encoder = WDSRnetEncoder(wdsr)
+    print(sr_encoder)
+    args = parser.parse_args()
+    os.environ['CUDA_VISIBLE_DEVICES'] = args.visible_gpus
+    if args.premodel_ckpt:
+
+        state = torch.load(args.premodel_ckpt)['state_dict']
+        premodel = Moco_v2(base_encoder=wdsr, num_negatives=40, use_mlp=True)
+        premodel.load_state_dict(state)
+
+        sr_encoder = WDSRnetEncoder(premodel.encoder_q)
+        input_channels = 1
+    # model
+    model = SRModel(model=sr_encoder, **args.__dict__)
+
+    print(args)
+
+    # Data ###################################################
+
+    # Define some transforms
+    transform = Compose(
+        [
+            wfetransforms.Slice((slice(11), slice(None)), keys=['chip']),
+            wfetransforms.ItemToTensor(['chip'], torch.float32),
+            wfetransforms.CreateLRandHR(size=32),  # does to touch the chip
+            wfetransforms.Permute(
+                keys=['lr'],
+                dims=[1, 0, 2, 3],
+            ),  # (B, C, T, H, W)
+            wfetransforms.ItemDropKey(['timestamps', 'path']),
+        ],
+    )
+
+    # Instantiate it (we are using here the Embeddings data module, without labels)
+    sdm = SentinelDataModule(
+        transforms=transform,
+        batch_size=args.batch_size,
+        num_workers=args.num_workers,
+        cache_path=args.cache_path,
+    )
+
+    # Train ##################################################
+
+    run = args.run
+
+    wandb_logger = WandbLogger(name=run, project=args.project, entity='wfe')
+
+    checkpoint_callback = ModelCheckpoint(
+        dirpath=args.checkpoint_dir,
+        filename='{epoch}',
+    )
+
+    trainer = pl.Trainer.from_argparse_args(
+        args,
+        accelerator='ddp',
+        logger=wandb_logger,
+        callbacks=[
+            checkpoint_callback,
+            LogImagePredictionsSR(),
+            LearningRateMonitor(logging_interval='step'),
+        ],
+        plugins=[DDPPlugin(find_unused_parameters=True)],
+        precision=args.precision,
+        limit_train_batches=args.limit_train_batches,
+        max_epochs=args.max_epochs,
+    )
+
+    trainer.fit(model, datamodule=sdm)
