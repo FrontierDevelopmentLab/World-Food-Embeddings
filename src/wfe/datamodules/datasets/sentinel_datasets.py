@@ -1,6 +1,7 @@
 import functools
 import itertools
 import os
+from ast import literal_eval
 from itertools import zip_longest
 from typing import Callable
 from typing import Iterable
@@ -132,14 +133,16 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         self.preprocess = preprocess
         self.transform = transform
 
-        self._cache_dict = {}
         logger.info(f'Populating {self._split} cache dict for df in GPU of len {len(self._df)}...')
-        res = {}
-        for i in range(len(self._df)):
-            row = self._df.iloc[i]
-            path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{eval(row.chip_start)}'
-            if os.path.exists(f'{path}/chip.npz'):
-                res[path] = True
+        self.paths = self._cache_path + '/' + self._df.chip_path.map(normalize_path) + '/' + self._df.chip_start
+        res = pd.Series((self.paths + '/chip.npz').map(os.path.exists).values, index=self.paths).to_dict()
+        #self._cache_dict = {}
+        #res = {}
+        #for i in range(len(self._df)):
+        #    row = self._df.iloc[i]
+        #    path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{literal_eval(row.chip_start)}'
+        #    if os.path.exists(f'{path}/chip.npz'):
+        #        res[path] = True
         logger.info(f'There are {len(res)} of {len(self._df)} cached chips for {self._split}.')
         self._cache_dict = res
 
@@ -173,7 +176,7 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         """
         item = {}
         df_row = self._df.iloc[index]
-        chip_start = eval(df_row['chip_start'])
+        chip_start = literal_eval(df_row['chip_start'])
         if 'label_path' in self._df.columns:
             label = self.load_array(df_row['label_path'])
             item['label'] = label[
@@ -206,9 +209,11 @@ class SentinelTimeSeriesCSVDataset(Dataset):
         return item
 
     def __getitem__(self, index):
-        row = self._df.iloc[index]
         if self._cache_path is not None:
-            cache_path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{eval(row.chip_start)}'
+            cache_path = self.paths[index]
+            #row = self._df.iloc[index]
+            #cache_path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{literal_eval(row.chip_start)}'
+            #cache_path = f'{self._cache_path}/{normalize_path(row.chip_path)}/{row.chip_start}'
             if self._cache_dict.get(cache_path) is None:
                 os.makedirs(cache_path, exist_ok=True)
                 # Read from bucket and store in cache
