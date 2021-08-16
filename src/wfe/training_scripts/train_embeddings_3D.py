@@ -128,20 +128,16 @@ if __name__ == '__main__':
 
     # Train ##################################################
 
-    wandb_logger = WandbLogger(name='Unsupervised Unet3d embeddings', project='UNET3D', entity='wfe')
+    wandb_logger = WandbLogger(project='UNET3D', entity='wfe')
+    experiment_name = args.name or wandb_logger.experiment.id
 
-    checkpoint_callback = ModelCheckpoint(dirpath='./lightning_logs', filename='{epoch}')
-    #checkpoint_callback = ModelCheckpoint(
-    #    monitor='val/loss',
+    checkpoint_callback = ModelCheckpoint(dirpath='./lightning_logs', filename='{epoch}', monitor='val/loss', mode='min')
     #    save_top_k=1,
     ##    verbose=True,
-    #    dirpath='./lightning_logs/',
-    #    filename=f'{args.name or wandb_logger.experiment.id}_' + '{epoch:02d}-{val_loss:.3f}',
-    #    mode='min',
+    #    filename=f'{experiment_name}_' + '{epoch:02d}-{val_loss:.3f}',
     #)
 
     online_evaluator = SSLOnlineEvaluator(
-        datamodule=sdm,
         z_dim=model.mlp_dim,
         batch_size=16,
         num_workers=16,
