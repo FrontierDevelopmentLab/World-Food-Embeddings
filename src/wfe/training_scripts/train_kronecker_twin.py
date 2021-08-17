@@ -81,11 +81,10 @@ if __name__ == '__main__':
         preprocess=preprocess,
         transforms=transform,
         split=(90, 5, 5),  # train/val/test split
-        **vars(args),
-#         chip_size=args.chip_size,  # chip size to extract
-#         batch_size=args.batch_size,
-#         num_workers=args.num_workers,
-#         cache_path=args.cache_path,
+        chip_size=args.chip_size,  # chip size to extract
+        batch_size=args.batch_size,
+        num_workers=args.num_workers,
+        cache_path=args.cache_path,
     )
     dm.prepare_data()  # Create CSV. Runs once.
     dm.setup()  # Prepare datasets. Runs once per GPU.
@@ -161,7 +160,7 @@ if __name__ == '__main__':
             LearningRateMonitor(logging_interval='step'),
             online_evaluator,
             #ModuleDataMonitor(),
-        ],
+        ]
     )
 
     trainer.fit(model, datamodule=dm)
