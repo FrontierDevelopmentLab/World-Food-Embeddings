@@ -132,7 +132,7 @@ if __name__ == '__main__':
     else:
         wandb_logger = WandbLogger(project='KroneckerTwin', entity='wfe')
         checkpoint_callback = ModelCheckpoint(dirpath=f'./lightning_logs/{wandb_logger.experiment.id}/',
-                                              filename=wandb_logger.experiment.id + '_{epoch:02d}',
+                                              filename='{epoch:02d}',
                                               monitor='val/loss', mode='min', save_top_k=1, verbose=False)
 
     online_evaluator = SSLOnlineEvaluator(
