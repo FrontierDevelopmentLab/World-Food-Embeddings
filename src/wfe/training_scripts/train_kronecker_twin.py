@@ -120,25 +120,29 @@ if __name__ == '__main__':
 
     # Model ##################################################
 
-    d = 64  # spatial embedding dim
-    L = 32  # temporal embedding dim
+    d = 32  # spatial embedding dim
+    L = 16  # temporal embedding dim
 
     # Image encoder
     params_xblock = dict(
         in_channels=len(BAND_IDX),
         out_channels=d,
-        bypass_channels=48,
-        stem_channels=64,
-        block_channels=[64, 64, 64, 64, 64],
-        block_n_channels=32,
+        #bypass_channels=48,
+        #stem_channels=64,
+        #block_channels=[64, 64, 64, 64, 64],
+        #block_n_channels=32,
+        bypass_channels=24,
+        stem_channels=32,
+        block_channels=[32, 32, 32, 32, 32],
+        block_n_channels=16,
     )
     space_encoder = XBlockEncoder(**params_xblock)
 
     # Pixel-timeseries encoder
     time_encoder = nn.Sequential(
-        nn.Linear(in_features=args.months, out_features=128),
+        nn.Linear(in_features=args.months, out_features=64),
         nn.ReLU(),
-        nn.Linear(in_features=128, out_features=L),
+        nn.Linear(in_features=64, out_features=L),
     )
 
     model = KroneckerTwinLightning(
