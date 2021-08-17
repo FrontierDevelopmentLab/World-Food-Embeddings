@@ -29,6 +29,7 @@ def worker_init_fn(worker_id):
 
 
 class SentinelDataModule(LightningDataModule):
+
     def __init__(
         self,
         zarr_root_dirs: List[str],
@@ -47,6 +48,7 @@ class SentinelDataModule(LightningDataModule):
         cache_path: Optional[str] = None,
         max_train_size: Optional[int] = None,
         max_val_size: Optional[int] = None,
+        **kws,
     ):
         """Init the SentinelDataModule
 
@@ -71,17 +73,17 @@ class SentinelDataModule(LightningDataModule):
         super().__init__()
         self.zarr_root_dirs = zarr_root_dirs
         self.zarr_labels_root_dirs = zarr_labels_root_dirs
+        self.csv_file = csv_file
         self.zarr_patch_size = zarr_patch_size
         self.chip_size = chip_size
+        self.overwrite_csv = overwrite_csv
         self.rechunk = rechunk
-        self.token = token
+        self.split = split
         self.preprocess = preprocess
         self.transforms = transforms
         self.batch_size = batch_size
-        self.split = split
-        self.csv_file = csv_file
-        self.overwrite_csv = overwrite_csv
         self.num_workers = num_workers
+        self.token = token
         self.cache_path = cache_path
         self.max_train_size = max_train_size
         self.max_val_size = max_val_size
