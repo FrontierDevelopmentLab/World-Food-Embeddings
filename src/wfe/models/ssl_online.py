@@ -1,3 +1,4 @@
+from argparse import ArgumentParser
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Iterator
@@ -114,9 +115,11 @@ class SSLOnlineEvaluator(pl.Callback):
 
             loss = 0
             metrics = []
+            prefix = 'train' if train else 'val'
 
             max_batches = len(dataloader) // dataloader.batch_size
-            for i in tqdm(range(limit_batches or max_batches)):
+            t = trange(limit_batches or max_batches, desc='')
+            for i in t:
                 if (limit_batches is not None) and (i == limit_batches):
                     break
                 z, y = next(_yield_processed_batch(dataloader, cache))
@@ -125,7 +128,7 @@ class SSLOnlineEvaluator(pl.Callback):
 
                 loss = self.criterion(y_hat, y)
                 metrics.append(self.metric(y_hat, y))
-                print(f' loss={loss:.2f}')
+                t.set_description(f'SSL online eval: {prefix}/loss={loss:.2f}', refresh=True)
 
                 if train:
                     loss.backward()
@@ -133,7 +136,7 @@ class SSLOnlineEvaluator(pl.Callback):
                     self.optimizer.zero_grad()
 
             metric = torch.tensor(metrics).mean()
-            logged_metrics = {('train' if train else 'val') +'/online_metric': metric,}
+            logged_metrics = {f'{prefix}/online_metric': metric,}
             trainer.logger_connector.log_metrics(logged_metrics, {})
             trainer.logger_connector.add_progress_bar_metrics(logged_metrics)
 
@@ -154,22 +157,17 @@ class SSLOnlineEvaluator(pl.Callback):
                train=False)
 
 
-#     @staticmethod
-#     def add_argparse_args(parent_parser):
-#         parser = ArgumentParser(parents=[parent_parser], add_help=False)
-#         parser.add_argument('--online_num_workers', default=0, type=int)
-#         parser.add_argument('--online_batch_size', default=8, type=int)
-#         parser.add_argument('--online_max_epochs', type=int, default=5)
-#         parser.add_argument('--online_val_every_n_epoch', type=int, default=10)
-#         parser.add_argument('--online_limit_train_batches', type=int, default=500//)
-#         parser.add_argument('--online_limit_val_batches', type=int, default=500//)
-#         parser.add_argument('--online_learning_rate', type=float, default=0.01)
-#         parser.add_argument('--learning_rate_decay', type=float, default=0.5)
-#         parser.add_argument('--learning_rate_patience', type=int, default=5)
-#         if args.debug:
-#             args.online_limit_train_batches = 1
-#             args.online_limit_val_batches = 1
-#         else:
-#             args.online_limit_train_batches = 500//args.batch_size
-#             args.online_limit_val_batches = 500//args.batch_size
-#         return parser
+    @staticmethod
+    def add_argparse_args(parent_parser):
+        bs = 8
+        parser = ArgumentParser(parents=[parent_parser], add_help=False)
+        parser.add_argument('--online_num_workers', default=0, type=int)
+        parser.add_argument('--online_batch_size', default=bs, type=int)
+        parser.add_argument('--online_max_epochs', type=int, default=5)
+        parser.add_argument('--online_val_every_n_epoch', type=int, default=10)
+        parser.add_argument('--online_limit_train_batches', type=int, default=500//bs)
+        parser.add_argument('--online_limit_val_batches', type=int, default=500//bs)
+        parser.add_argument('--online_learning_rate', type=float, default=0.01)
+        parser.add_argument('--learning_rate_decay', type=float, default=0.5)
+        parser.add_argument('--learning_rate_patience', type=int, default=5)
+        return parser
