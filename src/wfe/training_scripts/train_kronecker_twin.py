@@ -76,15 +76,16 @@ if __name__ == '__main__':
         zarr_labels_root_dirs=['gcs://wfe-main-eu-west4/data/south_england/labels/labels_se_digimap_2019_v2',],
         csv_file='south_england.csv.gz',  # csv generate to store path|chip_slices
         zarr_patch_size=1000,  # original zarr dataset patch size
-        chip_size=args.chip_size,  # chip size to extract
         overwrite_csv=True,
         rechunk=False,
         preprocess=preprocess,
         transforms=transform,
         split=(90, 5, 5),  # train/val/test split
-        batch_size=args.batch_size,
-        num_workers=args.num_workers,
-        cache_path=args.cache_path,
+        **vars(args),
+#         chip_size=args.chip_size,  # chip size to extract
+#         batch_size=args.batch_size,
+#         num_workers=args.num_workers,
+#         cache_path=args.cache_path,
     )
     dm.prepare_data()  # Create CSV. Runs once.
     dm.setup()  # Prepare datasets. Runs once per GPU.
@@ -116,16 +117,7 @@ if __name__ == '__main__':
         nn.Linear(in_features=64, out_features=L),
     )
 
-    breakpoint()
-    model = KroneckerTwinLightning(
-        space_encoder=space_encoder,
-        time_encoder=time_encoder,
-        learning_rate=args.learning_rate,
-        learning_rate_decay=args.learning_rate_decay,
-        learning_rate_patience=args.learning_rate_patience,
-        momentum=args.momentum,
-        weight_decay=args.weight_decay,
-    )
+    model = KroneckerTwinLightning(space_encoder=space_encoder, time_encoder=time_encoder, **vars(args))
 
     # Train ##################################################
 
