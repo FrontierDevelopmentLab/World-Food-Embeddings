@@ -9,7 +9,6 @@ import pytorch_lightning as pl
 from pytorch_lightning.callbacks import LearningRateMonitor
 from pytorch_lightning.callbacks import ModelCheckpoint
 from pytorch_lightning.loggers import WandbLogger
-from pytorch_lightning.plugins.ddp_plugin import DDPPlugin
 from pl_bolts.callbacks import ModuleDataMonitor
 
 import wfe.datamodules.transforms as wfetransforms
@@ -23,7 +22,7 @@ from wfe.models.ssl_online import SSLOnlineEvaluator
 
 if __name__ == '__main__':
     '''
-    python train_kronecker_twin.py --gpus -1 --batch_size 16 --num_workers 20 --cache_path /mnt/cache --online_val_every_n_epoch 5
+    python train_kronecker_twin.py --gpus -1 --batch_size 4 --num_workers 20 --cache_path /mnt/cache/cache_100 --months 12 --max_epochs 1
     '''
 
     pl.seed_everything(1337)
@@ -167,7 +166,7 @@ if __name__ == '__main__':
         z_dim=L * d,
         encoder_attr='kroneckertwin',
         batch_size=16,
-        num_workers=16,
+        num_workers=4,
         max_epochs=args.online_max_epochs,
         check_val_every_n_epoch=args.online_val_every_n_epoch,
         only_device='cuda:0',
@@ -184,7 +183,6 @@ if __name__ == '__main__':
             online_evaluator,
             ModuleDataMonitor(),
         ],
-        plugins=[DDPPlugin(find_unused_parameters=False)],
     )
 
     trainer.fit(model, datamodule=dm)
