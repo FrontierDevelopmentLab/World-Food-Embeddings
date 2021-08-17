@@ -128,17 +128,12 @@ if __name__ == '__main__':
         args.online_limit_train_batches = 2
         args.online_limit_val_batches = 2
         wandb_logger = None
+        checkpoint_callback = ModelCheckpoint()
     else:
         wandb_logger = WandbLogger(project='KroneckerTwin', entity='wfe')
-        experiment_name = args.name or wandb_logger.experiment.id
-
-    checkpoint_callback = ModelCheckpoint(dirpath='./lightning_logs', filename='{epoch}')
-    #    monitor='val/loss',
-    #    mode='min',
-    #    save_top_k=1,
-    ##    verbose=True,
-    #    filename=f'{experiment_name}_' + '{epoch:02d}-{val_loss:.3f}',
-    #)
+        checkpoint_callback = ModelCheckpoint(dirpath=f'./lightning_logs/{wandb_logger.experiment.id}/',
+                                              filename=wandb_logger.experiment.id + '_{epoch:02d}',
+                                              monitor='val/loss', mode='min', save_top_k=1, verbose=False)
 
     online_evaluator = SSLOnlineEvaluator(
         z_dim=L * d,
