@@ -48,7 +48,6 @@ class SentinelDataModule(LightningDataModule):
         cache_path: Optional[str] = None,
         max_train_size: Optional[int] = None,
         max_val_size: Optional[int] = None,
-        **kws,
     ):
         """Init the SentinelDataModule
 
