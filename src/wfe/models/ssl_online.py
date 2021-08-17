@@ -161,13 +161,10 @@ class SSLOnlineEvaluator(pl.Callback):
     def add_argparse_args(parent_parser):
         bs = 8
         parser = ArgumentParser(parents=[parent_parser], add_help=False)
-        parser.add_argument('--online_num_workers', default=0, type=int)
+        parser.add_argument('--online_num_workers', default=4, type=int)
         parser.add_argument('--online_batch_size', default=bs, type=int)
         parser.add_argument('--online_max_epochs', type=int, default=5)
         parser.add_argument('--online_val_every_n_epoch', type=int, default=10)
         parser.add_argument('--online_limit_train_batches', type=int, default=500//bs)
         parser.add_argument('--online_limit_val_batches', type=int, default=500//bs)
-        parser.add_argument('--online_learning_rate', type=float, default=0.01)
-        parser.add_argument('--learning_rate_decay', type=float, default=0.5)
-        parser.add_argument('--learning_rate_patience', type=int, default=5)
         return parser
