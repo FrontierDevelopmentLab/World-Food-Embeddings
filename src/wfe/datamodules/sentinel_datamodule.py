@@ -7,8 +7,10 @@ from typing import Tuple
 
 import dask.array as da
 import numpy as np
+import geopandas as gpd
 import torch
 import zarr
+import pickle
 from joblib import delayed
 from loguru import logger
 from pytorch_lightning import LightningDataModule
@@ -16,6 +18,40 @@ from torch.utils.data import DataLoader
 from wfe.data.utils import mParallel
 from wfe.datamodules.datasets.sentinel_datasets import SentinelTimeSeriesDataset
 from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
+
+
+class PatchGeometry:
+    """
+    class to compute the coordinates of chips within a patch
+    """
+    
+    @classmethod
+    def from_patchid(cls, region_patches, patch_id, patch_size, chip_size):
+        if region_patches is None:
+            return None
+
+        patch_region = region_patches[region_patches.patch_id==patch_id]
+        if len(patch_region)>0:
+            return cls(patch_region.iloc[0].geometry, patch_size, chip_size)
+    
+    def __init__(self, geometry, patch_size, chip_size):
+        self.geometry = geometry
+        self.patch_size = patch_size
+        self.chip_size = chip_size
+        
+        c = np.r_[list(geometry.boundary.coords)]
+        # compute the nw and se corners of the patch
+        self.nw = np.r_[np.max(c[:,1]), np.min(c[:,0])] # nw is max lat and min lon
+        self.se = np.r_[np.min(c[:,1]), np.max(c[:,0])] # se is min lat and max lon
+        # compute how much lat and lon each chip occupies
+        self.dlat = (self.nw[0] - self.se[0]) / (patch_size//chip_size)
+        self.dlon = (self.se[1] - self.nw[1]) / (patch_size//chip_size)
+        
+    def get_chip_center(self, i, j):
+        # i,j: chip count in lat and lon within the patch
+        # returns the lat/lon of the i,j chip center
+        cc = self.nw + np.r_[[-self.dlat * (i+0.5),  self.dlon * (j+0.5) ]] # center point of the chip
+        return cc
 
 
 class SentinelDataModule(LightningDataModule):
@@ -65,6 +101,7 @@ class SentinelDataModule(LightningDataModule):
         self.cache_chip_size = cache_chip_size
         self.cache_jobs = cache_jobs
         self.chip_files = None  # to be populated in prepare
+        self.region_patches = None # to be populated in prepare if it exists
         self.split = split
         if not self.generate_cache:
             self.chip_files = glob(f'{self.cache_path}/**/chip.npz', recursive=True)
@@ -97,6 +134,7 @@ class SentinelDataModule(LightningDataModule):
             assert self.cache_preprocess is not None
             sample = self.cache_preprocess(self.create_item_from_zarr(path))
             array = sample['chip']
+
             if np.all(
                 np.count_nonzero(array, axis=(2, 3))
                 / (array.shape[-1] * array.shape[-1])
@@ -121,6 +159,11 @@ class SentinelDataModule(LightningDataModule):
             patch_path ([type]): the normalized patch path where to store the slices
         """
         grid_size = patch_size // chip_size
+        patch_id = patch_path.split("/")[-1]
+
+        # patch geometry to compute chips coordinates
+        patch_geometry = PatchGeometry.from_patchid(self.region_patches, patch_id, patch_size, chip_size)
+
         indexes = list(product(range(grid_size), range(grid_size)))
         for key in item.keys():
             array = item[key]
@@ -135,7 +178,25 @@ class SentinelDataModule(LightningDataModule):
                         start_i: start_i + chip_size,
                         start_j: start_j + chip_size,
                     ]
-                np.savez_compressed(f'{dst}/{key}.npz', patch_slice)
+                    np.savez_compressed(f'{dst}/{key}.npz', patch_slice)
+                elif key=='timestamps':            
+                    np.savez_compressed(f'{dst}/{key}.npz', item[key])
+
+                # builds metadata for this chip
+                chip_metadata = {
+                                  'patch_id': patch_id,
+                                  'chip_id': f'{(start_i, start_j)}',
+                                  'patch_size': patch_size,
+                                  'chip_size': chip_size,
+                                  'grid_size': grid_size
+                                }
+
+                if patch_geometry is not None:
+                    chip_metadata['center_latlon'] = patch_geometry.get_chip_center(i,j)
+
+                with open(f'{dst}/metadata.pkl', 'wb') as f:
+                    pickle.dump(chip_metadata, f)
+
 
     def create_item_from_zarr(self, path: str) -> dict:
         """Given a patch path in bucket create an item
@@ -151,10 +212,10 @@ class SentinelDataModule(LightningDataModule):
         item = {}
         item['chip'] = chip
 
-        label_path = f"{self.zarr_labels_root}/{path.split('/')[-1]}"
-
-        label = da.from_zarr(label_path)
-        item['label'] = label[np.newaxis]
+        if self.zarr_labels_root is not None:            
+            label_path = f"{self.zarr_labels_root}/{path.split('/')[-1]}"
+            label = da.from_zarr(label_path)
+            item['label'] = label[np.newaxis]
 
         mask_path = f'{path}/mask'
         perc_path = f'{path}/percentiles_0to100_5incr'
@@ -164,7 +225,6 @@ class SentinelDataModule(LightningDataModule):
         item['timestamps'] = convert_timestamps_to_dates(
             da.from_zarr(timestamps_path).compute(),
         )
-
         return item
 
     def prepare_data(self):
@@ -178,6 +238,13 @@ class SentinelDataModule(LightningDataModule):
             )
             group = zarr.open_consolidated(self.zarr_root)
             paths = []
+
+            try:
+                self.region_patches = gpd.read_file((self.zarr_root+"/region_patches.gpkg").replace("gcs", "gs"))
+                logger.info("loaded region patches")
+            except Exception as e:
+                logger.info("could not load region patches "+str(e))
+
             for key in group.keys():
                 paths.extend(
                     [

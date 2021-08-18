@@ -3,6 +3,7 @@ from typing import List
 from typing import Optional
 
 import numpy as np
+import pickle, os
 from torch.utils.data import Dataset
 
 MEAN = [
@@ -49,7 +50,7 @@ class SentinelTimeSeriesDataset(Dataset):
         chip_path = self.chip_files[index]
         chip = np.load(chip_path)['arr_0']
         label = np.load(chip_path.replace('chip', 'label'))['arr_0']
-        timestamps = np.load(chip_path.replace('chip', 'timestamps'))['arr_0']
+        timestamps = np.load(chip_path.replace('chip', 'timestamps'), allow_pickle=True)['arr_0']                    
 
         sample = {
             'chip': chip,
@@ -57,6 +58,12 @@ class SentinelTimeSeriesDataset(Dataset):
             'path': chip_path,
             'timestamps': timestamps,
         }
+
+        metadata_path = chip_path.replace("chip.npz", "metadata.pkl")
+        if os.path.isfile(metadata_path):
+            with open(metadata_path, "rb") as f:
+                sample['metadata'] = pickle.load(f)
+
 
         if self.transform:
             sample = self.transform(sample)
