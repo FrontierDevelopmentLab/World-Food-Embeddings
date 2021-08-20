@@ -237,20 +237,19 @@ class ItemTopNRevisitsNoZeros:
 class ItemBestRevisitsPerMonth:
     """Get the best images per month for a dask array considering the channel bands."""
 
-    def __init__(self, perc_check=5, channels: Optional[List[int]] = None):
+    def __init__(self, perc_check=5, channels: Optional[List[int]] = None, years: Optional[List[int]] = [2019,2020]):
         self._channels = channels
         self._perc_check = perc_check
+        self.years = years
 
     def __call__(self, item: dict) -> dict:
         timestamps = item['timestamps']
 
-        # years = np.unique([date.year for date in timestamps])
-        years = np.array([2019, 2020])
         latest = max(timestamps)
 
         best_images_per_month = []
-        for y in range(len(years)):
-            year = years[y]
+        for y in range(len(self.years)):
+            year = self.years[y]
             total_months = 13
             if latest.year == year:
                 total_months = latest.month + 1

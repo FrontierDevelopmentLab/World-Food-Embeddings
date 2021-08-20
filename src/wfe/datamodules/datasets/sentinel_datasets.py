@@ -50,7 +50,7 @@ class SentinelTimeSeriesDataset(Dataset):
         chip_path = self.chip_files[index]
         chip = np.load(chip_path)['arr_0']
         label = np.load(chip_path.replace('chip', 'label'))['arr_0']
-        timestamps = np.load(chip_path.replace('chip', 'timestamps'), allow_pickle=True)['arr_0']                    
+        timestamps = list(np.load(chip_path.replace('chip', 'timestamps'), allow_pickle=True)['arr_0'])
 
         sample = {
             'chip': chip,
