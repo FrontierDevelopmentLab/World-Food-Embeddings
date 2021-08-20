@@ -63,6 +63,10 @@ class SentinelTimeSeriesDataset(Dataset):
         if os.path.isfile(metadata_path):
             with open(metadata_path, "rb") as f:
                 sample['metadata'] = pickle.load(f)
+            
+            for k,v in sample['metadata'].items():
+                if isinstance(v, np.ndarray) and v.dtype==np.float64:
+                    sample['metadata'][k] = v.astype(np.float32)
 
 
         if self.transform:
