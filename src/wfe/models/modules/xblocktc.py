@@ -12,8 +12,12 @@ class XBlock_TimestepClassifier(LightningModule):
             transition_fc_dim = 128,
             tclassifier_numlayers  = 3,
             tclassifier_layersize  = 512,
-            tclassifier_numclasses = 10 
-
+            tclassifier_numclasses = 10,
+            learning_rate = 0.03,
+            momentum = 0.9,
+            weight_decay = 1e-5,
+            *args,
+            **kwargs
         ):
         super().__init__()
         self.save_hyperparameters()

@@ -33,6 +33,9 @@ if __name__ == '__main__':
 
     parser = ArgumentParser()
     parser = Trainer.add_argparse_args(parser)
+
+    parser = xblocktc.XBlock_TimestepClassifier.add_model_specific_args(parser)
+
     parser = ArgumentParser(
         parents=[parser],
         conflict_handler='resolve',
@@ -50,6 +53,7 @@ if __name__ == '__main__':
     parser.add_argument('--prefix_id', type=str, default=None)
     parser.add_argument('--batch_size', type=int, default=4)
     parser.add_argument('--num_workers', type=int, default=0)
+    parser.add_argument('--cache_jobs', type=int, default = 24)
     parser.add_argument('--debug', action='store_true')
     args = parser.parse_args()
 
@@ -116,10 +120,16 @@ if __name__ == '__main__':
     )
 
 
-    model = xblocktc.XBlock_TimestepClassifier(n_channels=11, chip_size=args.chip_size, tclassifier_numclasses=5, tclassifier_numlayers=3)
-    model.hparams.learning_rate = 0.001
-    model.hparams.momentum = 0.5
-    model.hparams.weight_decay = 1e-3
+    model = xblocktc.XBlock_TimestepClassifier(
+            **vars(args), 
+            n_channels=11, 
+            tclassifier_numclasses=5, 
+            tclassifier_numlayers=3
+    )
+
+    #model.hparams.learning_rate = 0.001
+    #model.hparams.momentum = 0.5
+    #model.hparams.weight_decay = 1e-3
 
     datestr = datetime.now().strftime("%Y-%m-%d_%H:%S")
 
