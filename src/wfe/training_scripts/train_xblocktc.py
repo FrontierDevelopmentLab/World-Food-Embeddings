@@ -33,9 +33,7 @@ if __name__ == '__main__':
 
     parser = ArgumentParser()
     parser = Trainer.add_argparse_args(parser)
-
     parser = xblocktc.XBlock_TimestepClassifier.add_model_specific_args(parser)
-
     parser = ArgumentParser(
         parents=[parser],
         conflict_handler='resolve',
@@ -127,9 +125,6 @@ if __name__ == '__main__':
             tclassifier_numlayers=3
     )
 
-    #model.hparams.learning_rate = 0.001
-    #model.hparams.momentum = 0.5
-    #model.hparams.weight_decay = 1e-3
 
     datestr = datetime.now().strftime("%Y-%m-%d_%H:%S")
 
