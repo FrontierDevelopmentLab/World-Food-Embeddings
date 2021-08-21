@@ -69,6 +69,7 @@ class SentinelDataModule(LightningDataModule):
         zarr_root: Optional[str] = None,
         zarr_labels_root: Optional[str] = None,
         split: Tuple[int, int, int] = (80, 20, 0),
+        seed: int = 46
     ):
         """Sentinel 2 data module.
         It creates a cache from bucket using prepare_data() method.
@@ -87,6 +88,7 @@ class SentinelDataModule(LightningDataModule):
             zarr_root (Optional[str], optional): The zarr root in bucket the patche are. Defaults to None.
             zarr_labels_root (Optional[str], optional): The zarr labels root. Defaults to None.
             split (Tuple[int,int,int]): The dataset split in train,val,test.
+            seed (int): seed for random split
         """
         super().__init__()
         self.transforms = transforms
@@ -103,6 +105,7 @@ class SentinelDataModule(LightningDataModule):
         self.chip_files = None  # to be populated in prepare
         self.region_patches = None # to be populated in prepare if it exists
         self.split = split
+        self.seed = seed
         if not self.generate_cache:
             self.chip_files = glob(f'{self.cache_path}/**/chip.npz', recursive=True)
 
@@ -284,7 +287,7 @@ class SentinelDataModule(LightningDataModule):
                 int(self.split[1] / 100 * len(self.chip_files)),
                 int(self.split[2] / 100 * len(self.chip_files)),
             ],
-            generator=torch.Generator().manual_seed(42),
+            generator=torch.Generator().manual_seed(self.seed),
         )
 
     def train_dataloader(self):

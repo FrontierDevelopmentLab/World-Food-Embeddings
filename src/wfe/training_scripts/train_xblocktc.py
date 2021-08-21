@@ -99,30 +99,28 @@ if __name__ == '__main__':
 
     transform = Compose(
         [
-            wfetransforms.ItemRandomNeighbour(1000),
-            wfetransforms.ItemDropKey(['path', 'label']),
-            wfetransforms.ItemToTensor(['q', 'k'], torch.float32),
+            wfetransforms.ItemDropKey(['path']),
+            wfetransforms.ItemToTensor(['chip'], torch.float32),
             wfetransforms.ItemNormalize(
                 mean=sentinel_datasets.MEAN,
                 std=sentinel_datasets.STD,
-                keys=['q', 'k'],
+                keys=['chip'],
             ),
         ],
     )
 
     dm = sentinel_datamodule.SentinelDataModule(
-        transforms=transform,
-        batch_size=args.batch_size,
-        num_workers=args.num_workers,
-        cache_path=args.cache_path,
+        transforms  = transform,
+        batch_size  = args.batch_size,
+        num_workers = args.num_workers,
+        cache_path  = args.cache_path,
+        seed        = np.random.randint(10000)
     )
 
 
     model = xblocktc.XBlock_TimestepClassifier(
             **vars(args), 
-            n_channels=11, 
-            tclassifier_numclasses=5, 
-            tclassifier_numlayers=3
+            n_channels = 11, 
     )
 
 

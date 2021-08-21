@@ -49,15 +49,18 @@ class SentinelTimeSeriesDataset(Dataset):
     def __getitem__(self, index: int):
         chip_path = self.chip_files[index]
         chip = np.load(chip_path)['arr_0']
-        label = np.load(chip_path.replace('chip', 'label'))['arr_0']
         timestamps = list(np.load(chip_path.replace('chip', 'timestamps'), allow_pickle=True)['arr_0'])
 
         sample = {
             'chip': chip,
-            'label': label,
             'path': chip_path,
             'timestamps': timestamps,
         }
+
+        label_file = chip_path.replace('chip', 'label')
+        if os.path.isfile(label_file):
+            label = np.load(label_file)['arr_0']
+            sample['label'] = label
 
         metadata_path = chip_path.replace("chip.npz", "metadata.pkl")
         if os.path.isfile(metadata_path):

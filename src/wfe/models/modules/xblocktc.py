@@ -16,6 +16,9 @@ class XBlock_TimestepClassifier(LightningModule):
             learning_rate = 0.03,
             momentum = 0.9,
             weight_decay = 1e-5,
+            weight_pclass = 1,
+            weight_losspos = 1,
+            weight_lossneg = 1,
             *args,
             **kwargs
         ):
@@ -29,6 +32,9 @@ class XBlock_TimestepClassifier(LightningModule):
         self.tclassifier_numlayers = tclassifier_numlayers
         self.tclassifier_layersize = tclassifier_layersize
         self.tclassifier_numclasses = tclassifier_numclasses
+        self.weight_pclass = weight_pclass
+        self.weight_losspos = weight_losspos
+        self.weight_lossneg = weight_lossneg
 
         self.xblock_config = dict(
             in_channels=self.n_channels,
@@ -114,51 +120,62 @@ class XBlock_TimestepClassifier(LightningModule):
         return xc
 
 
-    def forward(self, q, k, qlatlon):        
-        # q, k shapes are [batch_size, timesteps, channels, H, W]
+    def forward(self, q, qlatlon):        
+        # q shape is [batch_size, timesteps, channels, H, W]
         # qlatlon shape is [batch_size, 2]
 
         # get encodings
-        qe =  torch.stack([self.forward_encoding(x) for x in q]).type(torch.float32)
-        ke =  torch.stack([self.forward_encoding(x) for x in k]).type(torch.float32)
+        qe =  torch.stack([self.forward_encoding(x) for x in q])
 
         # get softmax output from timestep classifier
-        qprobs = torch.stack([self.forward_tclassifier(qe[i], qlatlon[i]/90) for i in range(len(qe))]).type(torch.float32)
-        return qe, ke, qprobs
+        qprobs = torch.stack([self.forward_tclassifier(qe[i], qlatlon[i]/90) for i in range(len(qe))])
+        return qe, qprobs
 
 
     def step(self, batch, batch_idx):
+        q       = batch['chip']
+        qlatlon = batch['metadata']['center_latlon']
 
-        qe, ke, qprobs = self.forward(batch['q'], 
-                                      batch['k'][0], 
-                                      batch['metadata']['center_latlon'])
+        n = len(q) # batch length
 
-        batch_len = len(qe)
-        loss_pos = loss_neg = loss_pclass = 0
+        # get encodings and class probabilities
+        qe, qprobs = self.forward(q, qlatlon)
 
-        qqdots, qkdots, pdots = [], [], []
-        for i in range(batch_len):
+        # compute losses
+        loss_neg, loss_pos, loss_pclass = 0,0,0
 
-            qqdot = torch.matmul(qe[i], qe[i].T).mean()
-            qkdot = torch.matmul(qe[i], ke[i].T).mean()
-            loss_pos += (1-qqdot)
-            loss_neg += qkdot
+        for i in range(n):
 
-            pdot  = torch.matmul(qprobs[i], qprobs[i].T).mean()
+            qqdot = torch.matmul(qe[i], qe[i].T)
+            
+            # the timesteps of this element of the batch should look similar of other time timesteps 
+            # of the this same element (dot product --> 1)    
+            loss_pos += 1 - qqdot.mean()
+            
+            # timesteps of different elements of this batch should look different from other 
+            # elements' timesteps (dot product --> 0) 
+            for j in range(i):
+                loss_neg += torch.matmul(qe[i], qe[j].T).mean()
+                
+            # dot product of class distribution of each time step of this element of the batch
+            pdot  = torch.matmul(qprobs[i], qprobs[i].T)
+            
+            # class distributions of different timesteps in this batch element should be
+            # similar if the timesteps are similar, otherwise they should be different
             loss_pclass += 1 - (  qqdot     * pdot     ).mean() \
                              - (  (1-qqdot) * (1-pdot) ).mean()
 
-            qqdots.append(qqdot)
-            qkdots.append(qkdot)
-            pdots.append(pdot)
+        # average losses and add up
+        loss_pos /= n
+        loss_neg /= ((n**2-n) // 2)
+        loss_pclass /= n
 
-        # average per number of items in this batch
-        if batch_len>0:
-            loss_pos /= batch_len
-            loss_neg /= batch_len
-            loss_pclass /= batch_len
+        loss = self.weight_losspos * loss_pos +\
+               self.weight_lossneg * loss_neg
 
-        loss = loss_pos + loss_neg + loss_pclass
+        # only use pclass loss if both loss_pos and loss_neg < 0.3
+        if loss_neg<.3 and loss_pos <.3:
+               loss += self.weight_pclass  * loss_pclass
         
         if torch.isnan(loss):
 
@@ -170,7 +187,7 @@ class XBlock_TimestepClassifier(LightningModule):
             print ("--------------------------------------------------------------")
 
             # force fail
-            asdasd
+            raise ValueError("detected null loss")
 
         return loss, loss_pos, loss_neg, loss_pclass
 
@@ -214,4 +231,11 @@ class XBlock_TimestepClassifier(LightningModule):
         parser.add_argument('--learning_rate', type=float, default=0.03)
         parser.add_argument('--momentum', type=float, default=0.9)
         parser.add_argument('--weight_decay', type=float, default=1e-4)
+        parser.add_argument('--weight_pclass', type=float, default=1.)
+        parser.add_argument('--weight_losspos', type=float, default=1.)
+        parser.add_argument('--weight_lossneg', type=float, default=1.)
+        parser.add_argument('--embedding_size', type=int, default=256)
+        parser.add_argument('--tclassifier_numlayers', type=int, default=3)
+        parser.add_argument('--tclassifier_layersize', type=int, default=512)
+        parser.add_argument('--tclassifier_numclasses', type=int, default=5)
         return parser
