@@ -139,7 +139,7 @@ if __name__ == '__main__':
 
     wandb_logger = WandbLogger(
         name=f'xblocktc_{datestr}_{args.prefix_id}', 
-        project='xblocktc', 
+        project='xblock_models', 
         entity="wfe",
         config = vars(args)
     )
