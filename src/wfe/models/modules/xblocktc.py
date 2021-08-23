@@ -132,7 +132,7 @@ class XBlock_TimestepClassifier(LightningModule):
         return qe, qprobs
 
 
-    def step(self, batch, batch_idx):
+    def compute_loss(self, batch, batch_idx):
         q       = batch['chip']
         qlatlon = batch['metadata']['center_latlon']
 
@@ -177,42 +177,44 @@ class XBlock_TimestepClassifier(LightningModule):
         if loss_neg<.3 and loss_pos <.3:
                loss += self.weight_pclass  * loss_pclass
         
-        if torch.isnan(loss):
+        return {'loss': loss, 'loss_pos': loss_pos, 'loss_neg': loss_neg, 'loss_pclass': loss_pclass}
+
+    def step(self, batch, batch_idx):
+        loss_dict = self.compute_loss(batch, batch_idx)
+
+        if torch.isnan(loss_dict['loss']):
 
             print ("------ detected nan loss saving model and inputs -------------")
             torch.save(self.state_dict(), "/tmp/model.dict")
-            torch.save(batch['q'], "/tmp/q")
-            torch.save(batch['k'][0], "/tmp/k")
-            torch.save(batch['metadata']['center_latlon'], "/tmp/k")
+            torch.save(batch, "/tmp/batch")
             print ("--------------------------------------------------------------")
 
             # force fail
             raise ValueError("detected null loss")
 
-        return loss, loss_pos, loss_neg, loss_pclass
+        return loss_dict
 
     def training_step(self, batch, batch_idx):
 
-        loss, loss_pos, loss_neg, loss_pclass = self.step(batch, batch_idx)
-        log_data = {
-            "train/loss": loss,
-            "train/loss_pos": loss_pos,
-            "train/loss_neg": loss_neg,
-            "train/loss_pclass": loss_pclass
-        }
-        self.log_dict(log_data, on_step=True, on_epoch=False, prog_bar=True)        
+        loss_dict = self.step(batch, batch_idx)
+        loss = loss_dict['loss']
+
+        loss_dict = {f'train/{k}':v for k,v in loss_dict.items()}
+        self.log_dict(loss_dict, on_step=True, on_epoch=False, prog_bar=True)        
+
+        if self.global_step%100 == 0:
+            print ("xsaving to", self.trainer.step_checkpoint_model_path)
+            torch.save(self.state_dict(), self.trainer.step_checkpoint_model_path)
+                                    
         return loss
 
     def validation_step(self, batch, batch_idx):
 
-        loss, loss_pos, loss_neg, loss_pclass = self.step(batch, batch_idx)
-        log_data = {
-            "val/loss": loss,
-            "val/loss_pos": loss_pos,
-            "val/loss_neg": loss_neg,
-            "val/loss_pclass": loss_pclass
-        }
-        self.log_dict(log_data)        
+        loss_dict = self.step(batch, batch_idx)
+        loss = loss_dict['loss']
+
+        loss_dict = {f'val/{k}':v for k,v in loss_dict.items()}
+        self.log_dict(loss_dict, on_step=True, on_epoch=False, prog_bar=True)        
         return loss
 
     def configure_optimizers(self):
@@ -227,15 +229,49 @@ class XBlock_TimestepClassifier(LightningModule):
 
     @staticmethod
     def add_model_specific_args(parent_parser):
+
+        # whatever is not on this list can be specified through 'other_args' string json
         parser = ArgumentParser(parents=[parent_parser], add_help=False)
         parser.add_argument('--learning_rate', type=float, default=0.03)
         parser.add_argument('--momentum', type=float, default=0.9)
         parser.add_argument('--weight_decay', type=float, default=1e-4)
-        parser.add_argument('--weight_pclass', type=float, default=1.)
-        parser.add_argument('--weight_losspos', type=float, default=1.)
-        parser.add_argument('--weight_lossneg', type=float, default=1.)
         parser.add_argument('--embedding_size', type=int, default=256)
         parser.add_argument('--tclassifier_numlayers', type=int, default=3)
         parser.add_argument('--tclassifier_layersize', type=int, default=512)
         parser.add_argument('--tclassifier_numclasses', type=int, default=5)
         return parser
+
+
+class XBlock_IntraTimestepSimilarity(XBlock_TimestepClassifier):
+    
+    def __init__(self, quantiles_to_separate, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        arg_qntls = np.r_[[int(i) for i in quantiles_to_separate.split(",")]]        
+        assert len(arg_qntls), "must have 4 qnatiles"
+        assert np.alltrue(arg_qntls[1:] > arg_qntls[:-1]), "quantiles must be in ascending order"
+        assert np.alltrue((arg_qntls>0)&(arg_qntls<100)), "quantiles must be in [0,100]"
+        self.arg_qntls = arg_qntls
+
+    def compute_loss(self, batch, batch_idx):
+        q       = batch['chip']
+
+        n = len(q) # batch length
+        qe =  torch.stack([self.forward_encoding(x) for x in q])
+        
+        loss =  0
+        tpctls = {i:0 for i in self.arg_qntls}
+        for qei in qe:
+            # for each element in the batch, compute similarity among all timesteps
+            # we want the diff between certain similarity quantiles to be as large as possible 
+            qqdot = torch.stack([torch.matmul(qei[i], qei[j]) for i in range(len(qei)) for j in range(i)])
+            qntls = torch.Tensor(self.arg_qntls/100).to(qqdot.device)
+            pctls = torch.quantile(qqdot, qntls)
+            for p,q in zip(self.arg_qntls,  pctls):
+                tpctls[p] +=  q
+
+            loss += 1 - (pctls[1] - pctls[0]) * (pctls[3] - pctls[2]) * (pctls[2] - pctls[1])
+            
+        rloss = {f"q{k}":v/n for k,v in tpctls.items()}
+        rloss['loss'] = loss/n
+        return rloss

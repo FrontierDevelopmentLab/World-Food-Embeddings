@@ -3,6 +3,8 @@ import warnings
 import numpy as np
 from argparse import ArgumentParser
 from datetime import datetime
+import json
+import pickle
 
 import torch
 import torchvision
@@ -46,6 +48,10 @@ if __name__ == '__main__':
     parser.add_argument('--chip_size', type=int, default=100)
     parser.add_argument('--cache_path', type=str, default = None)
     parser.add_argument('--cache_jobs', type=int, default = 24)
+
+    parser.add_argument('--xblockmodel_class', type=str, default='XBlock_TimestepClassifier')
+
+    parser.add_argument('--other_args', type=str, default="{}")
 
     parser.add_argument('--max_epochs', type=int, default=200)
     parser.add_argument('--prefix_id', type=str, default=None)
@@ -95,7 +101,7 @@ if __name__ == '__main__':
     
 
     if args.prefix_id is None:
-        args.prefix_id = args.cache_path
+        args.prefix_id = args.cache_path.replace("/","_")
 
     transform = Compose(
         [
@@ -118,27 +124,30 @@ if __name__ == '__main__':
     )
 
 
-    model = xblocktc.XBlock_TimestepClassifier(
-            **vars(args), 
-            n_channels = 11, 
-    )
-
-
     datestr = datetime.now().strftime("%Y-%m-%d_%H:%S")
+    model_basename = f"{args.xblockmodel_class}_{datestr}_{args.prefix_id}"
+    checkpoints_dir = f'./xblock_checkpoints'
+
+    model_init_str = f"xblocktc.{args.xblockmodel_class}(n_channels = 11, **json.loads(args.other_args),**vars(args))"
+    model = eval(model_init_str)
+
+    with open(f"{checkpoints_dir}/{model_basename}_args.pkl", "wb") as f:
+        pickle.dump([json.loads(args.other_args), vars(args)], f)
+
 
     if args.debug:
         checkpoint_callback = None
     else:
         checkpoint_callback = ModelCheckpoint(
-            dirpath='./xblocktc_checkpoints', 
-            filename=f'xblocktc_{datestr}_{args.prefix_id}_chip_size={args.chip_size}__{{epoch}}'
+            dirpath=checkpoints_dir, 
+            filename=f'{model_basename}__{{epoch}}'
         )
 
     model.use_ddp=False
     model.use_ddp2=False
 
     wandb_logger = WandbLogger(
-        name=f'xblocktc_{datestr}_{args.prefix_id}', 
+        name=model_basename, 
         project='xblock_models', 
         entity="wfe",
         config = vars(args)
@@ -156,4 +165,5 @@ if __name__ == '__main__':
         max_epochs=args.max_epochs,
         accelerator = 'ddp'
     )
+    trainer.step_checkpoint_model_path = f"{checkpoints_dir}/{model_basename}.ckpt"
     trainer.fit(model, datamodule=dm)
