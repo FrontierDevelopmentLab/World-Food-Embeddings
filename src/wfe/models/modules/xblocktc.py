@@ -245,30 +245,53 @@ class XBlock_TimestepClassifier(LightningModule):
 
 
 class XBlock_IntraTimestepSimilarity(XBlock_TimestepClassifier):
-    
+
+
     def __init__(self, quantiles_to_separate, *args, **kwargs):
+        """
+        quantiles_to_separate: list of intervals for quantiles, 
+                               for example "0,10::90,100" or "0,10::40,60::90,100"
+        """
+
         super().__init__(*args, **kwargs)
 
-        arg_qntls = np.r_[[int(i) for i in quantiles_to_separate.split(",")]]        
-        assert len(arg_qntls), "must have 4 qnatiles"
-        assert np.alltrue(arg_qntls[1:] > arg_qntls[:-1]), "quantiles must be in ascending order"
-        assert np.alltrue((arg_qntls>0)&(arg_qntls<100)), "quantiles must be in [0,100]"
-        self.arg_qntls = arg_qntls
+        def parse_quantile_intervals(qs):
+            try:
+                r = [np.r_[[int(j) for j in i.split(",")]] for i in qs.split("::")]
+                assert np.alltrue([len(i)==2 for i in r]), "invalid quantile intervals spec"
+                return r
+            except:
+                raise ValueError("invalid quantile intervals spec")
+
+        self.arg_qntls = parse_quantile_intervals(quantiles_to_separate)        
 
     def compute_loss(self, batch, batch_idx):
         # assumes batch shape: [batch_size, timesteps, bands, H, W]
         q       = batch['chip']
 
         # remove timesteps with zero values
-        # this leaves a structure [chips, bands, H, W]
-        q = q[torch.mean(q,axis=(2,3,4))!=0]
+        # this leaves a structure [chips_timesteps, bands, H, W]
+        q  = q[torch.mean(q,axis=(2,3,4))!=0]
 
+        # get the encodings
         qe =  self.forward_encoding(q)
         
         # compute similarity among all timesteps
-        # we want the diff between certain similarity quantiles to be as large as possible 
-        #qqdot = torch.stack([torch.matmul(qei[i], qei[j]) for i in range(len(qei)) for j in range(i)])
         qqdot = torch.matmul(qe, qe.T)
+
+        # we want the diff in each quantile interval as large as possible 
+        pdiffs = []
+        for qi in self.arg_qntls:
+            pctls = torch.quantile(qqdot, torch.Tensor(qi/100,).to(qqdot.device))
+            pdiffs.append(pctls[1]-pctls[0])
+
+        loss = 1-torch.prod(torch.stack(pdiffs))    
+
+        rloss = {f"pdiff_{k}":v for k,v in zip(self.arg_qntls, pdiffs)}
+        rloss['loss'] = loss
+        return rloss
+
+        """
         qntls = torch.Tensor(self.arg_qntls/100).to(qqdot.device)
         pctls = torch.quantile(qqdot, qntls)
         tpctls = {p:q for p,q in zip(self.arg_qntls,  pctls)}
@@ -278,3 +301,4 @@ class XBlock_IntraTimestepSimilarity(XBlock_TimestepClassifier):
         rloss = {f"q{k}":v for k,v in tpctls.items()}
         rloss['loss'] = loss
         return rloss
+        """
