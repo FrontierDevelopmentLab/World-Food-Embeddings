@@ -106,12 +106,13 @@ if __name__ == '__main__':
     transform = Compose(
         [
             wfetransforms.ItemDropKey(['path']),
-            wfetransforms.ItemToTensor(['chip'], torch.float32),
             wfetransforms.ItemNormalize(
                 mean=sentinel_datasets.MEAN,
                 std=sentinel_datasets.STD,
                 keys=['chip'],
+                normalize_class=wfetransforms.Normalize_numpy
             ),
+            wfetransforms.ItemSetCloudyRevisitsToZero()
         ],
     )
 

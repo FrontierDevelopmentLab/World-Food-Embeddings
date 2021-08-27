@@ -141,6 +141,8 @@ class XBlock_TimestepClassifier(LightningModule):
         # get encodings and class probabilities
         qe, qprobs = self.forward(q, qlatlon)
 
+
+
         # compute losses
         loss_neg, loss_pos, loss_pclass = 0,0,0
 
@@ -254,24 +256,25 @@ class XBlock_IntraTimestepSimilarity(XBlock_TimestepClassifier):
         self.arg_qntls = arg_qntls
 
     def compute_loss(self, batch, batch_idx):
+        # assumes batch shape: [batch_size, timesteps, bands, H, W]
         q       = batch['chip']
 
-        n = len(q) # batch length
-        qe =  torch.stack([self.forward_encoding(x) for x in q])
-        
-        loss =  0
-        tpctls = {i:0 for i in self.arg_qntls}
-        for qei in qe:
-            # for each element in the batch, compute similarity among all timesteps
-            # we want the diff between certain similarity quantiles to be as large as possible 
-            qqdot = torch.stack([torch.matmul(qei[i], qei[j]) for i in range(len(qei)) for j in range(i)])
-            qntls = torch.Tensor(self.arg_qntls/100).to(qqdot.device)
-            pctls = torch.quantile(qqdot, qntls)
-            for p,q in zip(self.arg_qntls,  pctls):
-                tpctls[p] +=  q
+        # remove timesteps with zero values
+        # this leaves a structure [chips, bands, H, W]
+        q = q[torch.mean(q,axis=(2,3,4))!=0]
 
-            loss += 1 - (pctls[1] - pctls[0]) * (pctls[3] - pctls[2]) * (pctls[2] - pctls[1])
+        qe =  self.forward_encoding(q)
+        
+        # compute similarity among all timesteps
+        # we want the diff between certain similarity quantiles to be as large as possible 
+        #qqdot = torch.stack([torch.matmul(qei[i], qei[j]) for i in range(len(qei)) for j in range(i)])
+        qqdot = torch.matmul(qe, qe.T)
+        qntls = torch.Tensor(self.arg_qntls/100).to(qqdot.device)
+        pctls = torch.quantile(qqdot, qntls)
+        tpctls = {p:q for p,q in zip(self.arg_qntls,  pctls)}
+        
+        loss = 1 - (pctls[1] - pctls[0]) * (pctls[3] - pctls[2]) * (pctls[2] - pctls[1])
             
-        rloss = {f"q{k}":v/n for k,v in tpctls.items()}
-        rloss['loss'] = loss/n
+        rloss = {f"q{k}":v for k,v in tpctls.items()}
+        rloss['loss'] = loss
         return rloss

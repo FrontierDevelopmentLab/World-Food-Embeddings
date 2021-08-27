@@ -53,6 +53,12 @@ class PatchGeometry:
         cc = self.nw + np.r_[[-self.dlat * (i+0.5),  self.dlon * (j+0.5) ]] # center point of the chip
         return cc
 
+    def get_chip_corners(self, i, j):
+        # i,j: chip count in lat and lon within the patch
+        # returns the lat/lon of the i,j chip center
+        nw = self.nw + np.r_[[-self.dlat * i,  self.dlon * j ]] # center point of the chip
+        se = self.nw + np.r_[[-self.dlat * (i+1),  self.dlon * (j+1) ]] # center point of the chip
+        return nw,se
 
 class SentinelDataModule(LightningDataModule):
     def __init__(
@@ -196,6 +202,8 @@ class SentinelDataModule(LightningDataModule):
 
                 if patch_geometry is not None:
                     chip_metadata['center_latlon'] = patch_geometry.get_chip_center(i,j)
+                    nw,se = patch_geometry.get_chip_corners(i,j)
+                    chip_metadata['corners'] = {'nw': nw, 'se': se}
 
                 with open(f'{dst}/metadata.pkl', 'wb') as f:
                     pickle.dump(chip_metadata, f)
