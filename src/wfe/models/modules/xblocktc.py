@@ -267,38 +267,36 @@ class XBlock_IntraTimestepSimilarity(XBlock_TimestepClassifier):
 
     def compute_loss(self, batch, batch_idx):
         # assumes batch shape: [batch_size, timesteps, bands, H, W]
-        q       = batch['chip']
+        qbatch = batch['chip']
 
-        # remove timesteps with zero values
-        # this leaves a structure [chips_timesteps, bands, H, W]
-        q  = q[torch.mean(q,axis=(2,3,4))!=0]
+        pdiffs = torch.Tensor(np.zeros(len(self.arg_qntls))).to(qbatch.device)
+        for q in qbatch:
+            # remove timesteps with zero values
+            # this leaves a structure [chips_timesteps, bands, H, W]
+            q  = q[torch.mean(q,axis=(1,2,3))!=0]
 
-        # get the encodings
-        qe =  self.forward_encoding(q)
-        
-        # compute similarity among all timesteps
-        qqdot = torch.matmul(qe, qe.T)
+            # if no timesteps left ignore this chip
+            if len(q)==0:
+                continue
+                
+            # get the encodings
+            qe =  self.forward_encoding(q)
+            # compute similarity among all timesteps
+            qqdot = torch.matmul(qe, qe.T)
+
+            # compute the percentile range in each quantile interval
+            batch_pdiffs = []
+            for qi in self.arg_qntls:
+                batch_pctls = torch.quantile(qqdot, torch.Tensor(qi/100,).to(qqdot.device))
+                batch_pdiffs.append(batch_pctls[1]-batch_pctls[0])
+            pdiffs += torch.stack(batch_pdiffs)    
+
+        # average the quantile differences in the batch
+        pdiffs /= len(qbatch)
 
         # we want the diff in each quantile interval as large as possible 
-        pdiffs = []
-        for qi in self.arg_qntls:
-            pctls = torch.quantile(qqdot, torch.Tensor(qi/100,).to(qqdot.device))
-            pdiffs.append(pctls[1]-pctls[0])
-
-        loss = 1-torch.prod(torch.stack(pdiffs))    
+        loss = 1 - torch.prod(pdiffs)
 
         rloss = {f"pdiff_{k}":v for k,v in zip(self.arg_qntls, pdiffs)}
         rloss['loss'] = loss
         return rloss
-
-        """
-        qntls = torch.Tensor(self.arg_qntls/100).to(qqdot.device)
-        pctls = torch.quantile(qqdot, qntls)
-        tpctls = {p:q for p,q in zip(self.arg_qntls,  pctls)}
-        
-        loss = 1 - (pctls[1] - pctls[0]) * (pctls[3] - pctls[2]) * (pctls[2] - pctls[1])
-            
-        rloss = {f"q{k}":v for k,v in tpctls.items()}
-        rloss['loss'] = loss
-        return rloss
-        """

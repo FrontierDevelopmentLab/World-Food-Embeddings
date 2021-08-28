@@ -121,7 +121,7 @@ if __name__ == '__main__':
         batch_size  = args.batch_size,
         num_workers = args.num_workers,
         cache_path  = args.cache_path,
-        seed        = np.random.randint(10000)
+        seed        = 72
     )
 
 
