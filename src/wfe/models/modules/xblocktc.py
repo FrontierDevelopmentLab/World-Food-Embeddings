@@ -50,7 +50,7 @@ class XBlock_TimestepClassifier(LightningModule):
         self.xblock_encoder = XBlockWFE(**self.xblock_config)
 
         self.activation = nn.ReLU(inplace=True)
-        
+        self.embeddings_activation = nn.Sigmoid()
         # asumes config above with 64 output channels
         # according to Wout,Hout in https://pytorch.org/docs/stable/generated/torch.nn.AvgPool2d.html
         self.xblock_output_size = int((self.chip_size - 16) / 16 + 1) ** 2 * 64
@@ -91,10 +91,10 @@ class XBlock_TimestepClassifier(LightningModule):
         x = self.fc1(x)
         x = self.activation(x)
         x = self.fc2(x)
-        x = self.activation(x)
+        x = self.embeddings_activation(x)
 
         # normalize output to len 1
-        x = x/(1e-7+torch.linalg.norm(x, dim=1).reshape(-1,1))        
+        # x = x/(1e-7+torch.linalg.norm(x, dim=1).reshape(-1,1))        
         return x
 
 
@@ -241,7 +241,19 @@ class XBlock_TimestepClassifier(LightningModule):
         parser.add_argument('--tclassifier_numlayers', type=int, default=3)
         parser.add_argument('--tclassifier_layersize', type=int, default=512)
         parser.add_argument('--tclassifier_numclasses', type=int, default=5)
+        parser.add_argument('--transition_fc_dim', type=int, default=128)
         return parser
+
+
+dotp = lambda x,y: torch.matmul(x,y)
+dsim = lambda x,y: torch.sqrt(torch.mean((x-y)**2))
+
+def pairwise_similarity(qe0, qe1=None, sim=dotp):
+    n0 = len(qe0)
+    if qe1 is None:
+        return torch.stack([sim(qe0[i],qe0[j]) for i in range(n0) for j in range(i)])
+    n1 = len(qe1)
+    return torch.stack([sim(qe0[i],qe1[j]) for i in range(n0) for j in range(n1)])
 
 
 class XBlock_IntraTimestepSimilarity(XBlock_TimestepClassifier):
@@ -275,15 +287,15 @@ class XBlock_IntraTimestepSimilarity(XBlock_TimestepClassifier):
             # this leaves a structure [chips_timesteps, bands, H, W]
             q  = q[torch.mean(q,axis=(1,2,3))!=0]
 
-            # if no timesteps left ignore this chip
-            if len(q)==0:
+            # if only 0 or 1 timesteps left ignore this chip
+            if len(q)<=1:
                 continue
                 
             # get the encodings
             qe =  self.forward_encoding(q)
             # compute similarity among all timesteps
-            qqdot = torch.matmul(qe, qe.T)
-
+            qqdot = pairwise_similarity(qe, sim=dsim)
+            #print ("maxmin", qqdot.max(), qqdot.min())
             # compute the percentile range in each quantile interval
             batch_pdiffs = []
             for qi in self.arg_qntls:
@@ -295,7 +307,8 @@ class XBlock_IntraTimestepSimilarity(XBlock_TimestepClassifier):
         pdiffs /= len(qbatch)
 
         # we want the diff in each quantile interval as large as possible 
-        loss = 1 - torch.prod(pdiffs)
+        #loss = 1 - torch.prod(pdiffs)
+        loss = len(pdiffs) - torch.sum(pdiffs)
 
         rloss = {f"pdiff_{k}":v for k,v in zip(self.arg_qntls, pdiffs)}
         rloss['loss'] = loss
