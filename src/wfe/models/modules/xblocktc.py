@@ -13,12 +13,14 @@ class XBlock_TimestepClassifier(LightningModule):
             tclassifier_numlayers  = 3,
             tclassifier_layersize  = 512,
             tclassifier_numclasses = 10,
+            xblock_channels = 64,
             learning_rate = 0.03,
             momentum = 0.9,
             weight_decay = 1e-5,
             weight_pclass = 1,
             weight_losspos = 1,
             weight_lossneg = 1,
+            normalize_embedding = False,
             *args,
             **kwargs
         ):
@@ -35,15 +37,17 @@ class XBlock_TimestepClassifier(LightningModule):
         self.weight_pclass = weight_pclass
         self.weight_losspos = weight_losspos
         self.weight_lossneg = weight_lossneg
+        self.xblock_channels = xblock_channels
+        self.normalize_embedding = normalize_embedding
 
         self.xblock_config = dict(
             in_channels=self.n_channels,
-            out_channels=64,
-            bypass_channels=48,
-            stem_channels=64,
-            block_channels=[64, 64, 64, 64, 64],
-            block_n_channels=32,
-            pool=16,
+            out_channels=xblock_channels,
+            bypass_channels=3*xblock_channels//4,
+            stem_channels=xblock_channels,
+            block_channels=[xblock_channels]*5,
+            block_n_channels=xblock_channels//2,
+            pool=xblock_channels//4,
             flatten=True,
         )
 
@@ -53,7 +57,16 @@ class XBlock_TimestepClassifier(LightningModule):
         self.embeddings_activation = nn.Sigmoid()
         # asumes config above with 64 output channels
         # according to Wout,Hout in https://pytorch.org/docs/stable/generated/torch.nn.AvgPool2d.html
-        self.xblock_output_size = int((self.chip_size - 16) / 16 + 1) ** 2 * 64
+        # self.xblock_output_size = int((self.chip_size - 16) / 16 + 1) ** 2 * 64
+        # run sample data through the encoder to get its output shape
+        self.xblock_output_size = self.xblock_encoder(
+            torch.Tensor(
+                np.random.random(
+                    [1,self.n_channels,self.chip_size,self.chip_size]
+                )
+            )
+        ).shape[1]
+        
         self.fc1  = nn.Linear(self.xblock_output_size, self.transition_fc_dim)
         self.fc2  = nn.Linear(self.transition_fc_dim, self.embedding_size)
 
@@ -85,7 +98,7 @@ class XBlock_TimestepClassifier(LightningModule):
         params = {"xparams": sxparams, "fc1params": sfc1params, "fc2params": sfc2params, "tlparams": stlparams}
         return params
 
-    def forward_encoding(self, x):
+    def forward_embedding(self, x):
         # x shape is [batch_size, channels, H, W]
         x = self.xblock_encoder(x)
         x = self.fc1(x)
@@ -94,7 +107,8 @@ class XBlock_TimestepClassifier(LightningModule):
         x = self.embeddings_activation(x)
 
         # normalize output to len 1
-        # x = x/(1e-7+torch.linalg.norm(x, dim=1).reshape(-1,1))        
+        if self.normalize_embedding:
+            x = x/(1e-7+torch.linalg.norm(x, dim=1).reshape(-1,1))        
         return x
 
 
@@ -124,8 +138,8 @@ class XBlock_TimestepClassifier(LightningModule):
         # q shape is [batch_size, timesteps, channels, H, W]
         # qlatlon shape is [batch_size, 2]
 
-        # get encodings
-        qe =  torch.stack([self.forward_encoding(x) for x in q])
+        # get embeddings
+        qe =  torch.stack([self.forward_embedding(x) for x in q])
 
         # get softmax output from timestep classifier
         qprobs = torch.stack([self.forward_tclassifier(qe[i], qlatlon[i]/90) for i in range(len(qe))])
@@ -138,7 +152,7 @@ class XBlock_TimestepClassifier(LightningModule):
 
         n = len(q) # batch length
 
-        # get encodings and class probabilities
+        # get embeddings and class probabilities
         qe, qprobs = self.forward(q, qlatlon)
 
 
@@ -238,23 +252,77 @@ class XBlock_TimestepClassifier(LightningModule):
         parser.add_argument('--momentum', type=float, default=0.9)
         parser.add_argument('--weight_decay', type=float, default=1e-4)
         parser.add_argument('--embedding_size', type=int, default=256)
+        parser.add_argument('--xblock_channels', type=int, default=64)
+        parser.add_argument('--transition_fc_dim', type=int, default=128)
         parser.add_argument('--tclassifier_numlayers', type=int, default=3)
         parser.add_argument('--tclassifier_layersize', type=int, default=512)
         parser.add_argument('--tclassifier_numclasses', type=int, default=5)
-        parser.add_argument('--transition_fc_dim', type=int, default=128)
+        parser.add_argument('--normalize_embedding', type=bool, default=False)
         return parser
 
 
 dotp = lambda x,y: torch.matmul(x,y)
-dsim = lambda x,y: torch.sqrt(torch.mean((x-y)**2))
+pdistance = lambda x,y: torch.mean(torch.abs(x-y))
+psim      = lambda x,y: 1-pdistance(x,y)
+psdistance = lambda x,y: torch.mean((x-y)**2)
+pssim      = lambda x,y: 1-psdistance(x,y)
+#esim = lambda x,y: torch.mean((torch.exp(-torch.abs(x-y))))
+#edistance = lambda x,y: 1-esim(x,y)
 
-def pairwise_similarity(qe0, qe1=None, sim=dotp):
+def pairwise_op(qe0, qe1=None, op=dotp):
     n0 = len(qe0)
     if qe1 is None:
-        return torch.stack([sim(qe0[i],qe0[j]) for i in range(n0) for j in range(i)])
+        return torch.stack([op(qe0[i],qe0[j]) for i in range(n0) for j in range(i)])
     n1 = len(qe1)
-    return torch.stack([sim(qe0[i],qe1[j]) for i in range(n0) for j in range(n1)])
+    return torch.stack([op(qe0[i],qe1[j]) for i in range(n0) for j in range(n1)])
 
+
+class XBlock_InterBatchDistance(XBlock_TimestepClassifier):
+    def compute_loss(self, batch, batch_idx):
+
+        qbatch   = batch['chip']
+        qe_batch = [self.forward_embedding(q) for q in qbatch]       
+
+
+        #qe_batch = []
+        #for q in qbatch:
+        #    qe = self.forward_embedding(q)
+        #    qe_batch.append(qe)
+        #    # print("XXQQ", q.sum(), qe.sum())
+
+        # similarity of timesteps within each chip in the batch
+        intra_sim = torch.mean(
+                                torch.stack(
+                                    [
+                                    torch.mean(pairwise_op(qe, op=psim)) \
+                                    for qe in qe_batch
+                                    ]
+                                )
+                            )
+
+        # similarity between timesteps in different chips in the batch
+        inter_sim = torch.mean(
+                                torch.stack(
+                                    [
+                                    torch.mean(pairwise_op(qe_batch[i], qe_batch[j], op=psim)) \
+                                    for i in range(len(qe_batch)) \
+                                    for j in range(i)
+                                    ]
+                                )
+                            )
+
+        # we want timesteps within each chip to be very similar among
+        # themselves and very different from other chips in the batch
+        loss = (1-intra_sim) + inter_sim
+
+        rloss= {
+                'loss': loss,
+                'intra_sim': intra_sim,
+                'inter_sim': inter_sim
+               }
+
+
+        return rloss
 
 class XBlock_IntraTimestepSimilarity(XBlock_TimestepClassifier):
 
@@ -291,10 +359,11 @@ class XBlock_IntraTimestepSimilarity(XBlock_TimestepClassifier):
             if len(q)<=1:
                 continue
                 
-            # get the encodings
-            qe =  self.forward_encoding(q)
-            # compute similarity among all timesteps
-            qqdot = pairwise_similarity(qe, sim=dsim)
+            # get the embeddings
+            qe =  self.forward_embedding(q)
+            # compute distance among all timesteps
+            qqdot = pairwise_op(qe, op=pssim)
+
             #print ("maxmin", qqdot.max(), qqdot.min())
             # compute the percentile range in each quantile interval
             batch_pdiffs = []

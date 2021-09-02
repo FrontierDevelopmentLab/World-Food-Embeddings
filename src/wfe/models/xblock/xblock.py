@@ -91,7 +91,6 @@ class XBlockWFE(nn.Module):
     def forward(self, x):
 
         logits = self.forward_xblock(x)
-        
         if self.pool is not None:
             logits = self.pooler(logits)
             
