@@ -17,6 +17,23 @@ from torchvision import transforms
 from torchvision.transforms import Normalize
 
 
+
+class NormalizeNumpy:
+    """normalizes a numpy array like torchvision.transforms.Normalize"""
+    def __init__(self, mean, std):
+        mean = np.r_[mean] if type(mean)==list else mean
+        std  = np.r_[std] if type(std)==list else std
+        if len(mean.shape)==1:
+            mean = mean.reshape(-1,1,1)
+        if len(std.shape)==1:
+            std = std.reshape(-1,1,1)
+            
+        self.mean = mean
+        self.std = std
+                
+    def __call__(self, img):
+        return (img-self.mean)/self.std
+
 class ItemSouthEnglandRegroup:
     """regroup South England labels with larger aggregate groups"""
 
@@ -182,10 +199,9 @@ class ItemToTensor:
 
         return item
 
-
 class ItemNormalize:
-    def __init__(self, mean, std, keys=['chip']):
-        self.normalize = Normalize(mean=mean, std=std)
+    def __init__(self, mean, std, keys=['chip'], normalize_class=Normalize):
+        self.normalize = normalize_class(mean=mean, std=std)
         self._keys = keys
 
     def __call__(self, item: dict) -> dict:
@@ -201,6 +217,25 @@ class ItemNormalize:
 
         return item
 
+def has_clouds(chip):
+    """
+    heuristic to check if a chip has clouds after normalization
+    """
+    chip = chip[[0,1,2]].transpose(1,2,0)
+    pctls_check = np.alltrue([np.percentile(chip[:,:,i].flatten(), 95)>.5 for i in range(3)])
+    imgs_mean = chip.mean(axis=(0,1))
+    mean_check = np.alltrue(imgs_mean>.3) or np.alltrue(imgs_mean>.1)
+
+    return mean_check or pctls_check        
+
+class ItemSetCloudyRevisitsToZero:
+    """ assumes prior Normalization_numpy """
+    def __call__(self, item: dict) -> dict:
+        for i in range(len(item['chip'])):
+            if has_clouds(item['chip'][i]):
+                item['chip'][i]=0
+        item['chip'] = item['chip'].astype(np.float32)
+        return item
 
 class ItemTopNRevisitsNoZeros:
     """Extract top N less saturated revisits of a dask array considering the channel bands."""
@@ -237,20 +272,19 @@ class ItemTopNRevisitsNoZeros:
 class ItemBestRevisitsPerMonth:
     """Get the best images per month for a dask array considering the channel bands."""
 
-    def __init__(self, perc_check=5, channels: Optional[List[int]] = None):
+    def __init__(self, perc_check=5, channels: Optional[List[int]] = None, years: Optional[List[int]] = [2019,2020]):
         self._channels = channels
         self._perc_check = perc_check
+        self.years = years
 
     def __call__(self, item: dict) -> dict:
         timestamps = item['timestamps']
 
-        # years = np.unique([date.year for date in timestamps])
-        years = np.array([2019, 2020])
         latest = max(timestamps)
 
         best_images_per_month = []
-        for y in range(len(years)):
-            year = years[y]
+        for y in range(len(self.years)):
+            year = self.years[y]
             total_months = 13
             if latest.year == year:
                 total_months = latest.month + 1

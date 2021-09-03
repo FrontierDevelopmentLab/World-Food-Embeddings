@@ -53,6 +53,12 @@ class PatchGeometry:
         cc = self.nw + np.r_[[-self.dlat * (i+0.5),  self.dlon * (j+0.5) ]] # center point of the chip
         return cc
 
+    def get_chip_corners(self, i, j):
+        # i,j: chip count in lat and lon within the patch
+        # returns the lat/lon of the i,j chip center
+        nw = self.nw + np.r_[[-self.dlat * i,  self.dlon * j ]] # center point of the chip
+        se = self.nw + np.r_[[-self.dlat * (i+1),  self.dlon * (j+1) ]] # center point of the chip
+        return nw,se
 
 class SentinelDataModule(LightningDataModule):
     def __init__(
@@ -69,6 +75,7 @@ class SentinelDataModule(LightningDataModule):
         zarr_root: Optional[str] = None,
         zarr_labels_root: Optional[str] = None,
         split: Tuple[int, int, int] = (80, 20, 0),
+        seed: int = 46
     ):
         """Sentinel 2 data module.
         It creates a cache from bucket using prepare_data() method.
@@ -87,6 +94,7 @@ class SentinelDataModule(LightningDataModule):
             zarr_root (Optional[str], optional): The zarr root in bucket the patche are. Defaults to None.
             zarr_labels_root (Optional[str], optional): The zarr labels root. Defaults to None.
             split (Tuple[int,int,int]): The dataset split in train,val,test.
+            seed (int): seed for random split
         """
         super().__init__()
         self.transforms = transforms
@@ -103,6 +111,7 @@ class SentinelDataModule(LightningDataModule):
         self.chip_files = None  # to be populated in prepare
         self.region_patches = None # to be populated in prepare if it exists
         self.split = split
+        self.seed = seed
         if not self.generate_cache:
             self.chip_files = glob(f'{self.cache_path}/**/chip.npz', recursive=True)
 
@@ -193,6 +202,8 @@ class SentinelDataModule(LightningDataModule):
 
                 if patch_geometry is not None:
                     chip_metadata['center_latlon'] = patch_geometry.get_chip_center(i,j)
+                    nw,se = patch_geometry.get_chip_corners(i,j)
+                    chip_metadata['corners'] = {'nw': nw, 'se': se}
 
                 with open(f'{dst}/metadata.pkl', 'wb') as f:
                     pickle.dump(chip_metadata, f)
@@ -284,7 +295,7 @@ class SentinelDataModule(LightningDataModule):
                 int(self.split[1] / 100 * len(self.chip_files)),
                 int(self.split[2] / 100 * len(self.chip_files)),
             ],
-            generator=torch.Generator().manual_seed(42),
+            generator=torch.Generator().manual_seed(self.seed),
         )
 
     def train_dataloader(self):
