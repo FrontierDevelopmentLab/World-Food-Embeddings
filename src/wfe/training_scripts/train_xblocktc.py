@@ -110,7 +110,7 @@ if __name__ == '__main__':
                 mean=sentinel_datasets.MEAN,
                 std=sentinel_datasets.STD,
                 keys=['chip'],
-                normalize_class=wfetransforms.Normalize_numpy
+                normalize_class=wfetransforms.NormalizeNumpy
             ),
             wfetransforms.ItemSetCloudyRevisitsToZero()
         ],

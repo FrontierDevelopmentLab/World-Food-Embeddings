@@ -18,7 +18,7 @@ from torchvision.transforms import Normalize
 
 
 
-class Normalize_numpy:
+class NormalizeNumpy:
     """normalizes a numpy array like torchvision.transforms.Normalize"""
     def __init__(self, mean, std):
         mean = np.r_[mean] if type(mean)==list else mean
