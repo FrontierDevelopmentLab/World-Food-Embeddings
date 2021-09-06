@@ -65,7 +65,6 @@ class XBlockWFE(nn.Module):
 
         # build the header
         self.header = nn.Conv2d(block_n_channels, out_channels, padding=0, kernel_size=1)
-        #print ('n_blocks',len(self.blocks))
         self.pool=pool
         
         if pool is not None:
@@ -75,15 +74,10 @@ class XBlockWFE(nn.Module):
 
     def forward_xblock(self, x):
         x = self.stem(x)
-
         x_bypass = self.bypass(x)
-
         x = self.blocks(x)
-
         x = torch.cat((x_bypass, x), dim=1)
-
         x = self.block_n(x)
-
         logits = self.header(x)
 
         return logits        

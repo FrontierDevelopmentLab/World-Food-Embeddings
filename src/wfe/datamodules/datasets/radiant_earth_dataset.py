@@ -2,6 +2,7 @@ from torch.utils.data import Dataset
 import os
 import tarfile
 import json
+import pickle
 import numpy as np
 import pandas as pd
 from pathlib import Path
@@ -14,6 +15,24 @@ from IPython.core.display import display, HTML
 from skimage.io import imread
 from wfe.utils import subplots
 import matplotlib.pyplot as plt
+
+class RadiantEarthCachedDataset(Dataset):
+
+    def __init__(self, chip_files, transform = None):
+        super().__init__()
+        self.chip_files = chip_files
+        self.transform = transform
+    
+    def __getitem__(self, index: int):
+        with open(self.chip_files[index], "rb") as f:
+            item = pickle.load(f)
+        if self.transform is not None:
+            item = self.transform(item)
+
+        return item
+
+    def __len__(self):
+        return len(self.chip_files)
 
 class RadiantEarthSourceDataset(Dataset):
     """
@@ -57,7 +76,7 @@ class RadiantEarthSourceDataset(Dataset):
         self.df = None
         self.raster_values = None
         self.chipid_prefix = chipid_prefix
-
+        self.transform = None
         # initialize
         self.get_df()
         self.chips = self.get_chips()
@@ -197,7 +216,7 @@ class RadiantEarthSourceDataset(Dataset):
         r = []
         chip_groups = self.df.groupby('chip_id')
         for chip_id in pbar(np.unique(self.df.chip_id)):
-            r.append(RadiantEarthChip(chip_groups.get_group(chip_id), self.chipid_prefix))
+            r.append(RadiantEarthChip(chip_groups.get_group(chip_id).copy(), self.chipid_prefix))
 
         return r
 
@@ -211,7 +230,7 @@ class RadiantEarthChip:
         """
         assert len(np.unique(chip_assets.chip_id))==1
         self.chip_id  = chipid_prefix+chip_assets.chip_id.values[0]
-        self.chip_assets  = chip_assets.copy()
+        self.chip_assets  = chip_assets
         self.timesteps = np.sort(np.unique(self.chip_assets.dropna().datetime))
         self.field_ids = None
         self.labels = None
@@ -224,7 +243,6 @@ class RadiantEarthChip:
         self.has_labels = sum(self.chip_assets.asset.values=='labels')>0
         
     def as_dict(self):
-        #return {"hola": "adios",  "chip_id": self.chip_id}
         return { 
             "chip_id": self.chip_id,
             "chip": self.read_chip(),
