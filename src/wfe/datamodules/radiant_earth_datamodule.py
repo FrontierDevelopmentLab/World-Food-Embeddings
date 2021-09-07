@@ -79,7 +79,7 @@ class RadientEarthDataModule(LightningDataModule):
             os.makedirs(self.cache_path, exist_ok=True)
 
 
-            for c in pbar(redset.chips[1650:]):
+            for c in pbar(redset.chips[:1650]):
                 c = c.as_dict()
                 if "chip_id" in c.keys():
                     save_chip(c, self.cache_preprocess, self.cache_path)

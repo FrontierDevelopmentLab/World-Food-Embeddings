@@ -6,7 +6,7 @@ from loguru import logger
 
 def create_cache():
     basedir="/wfe/data/rearth"
-    ctrain = redata.RadiantEarthSourceDataset('/wfe/data/rearth', 'train', chipid_prefix="TR")
+    ctrain = redata.RadiantEarthSourceDataset('/wfe/data/rearth', 'test', chipid_prefix="TS")
 
     from torchvision.transforms import Compose
     cache_preprocess = Compose(

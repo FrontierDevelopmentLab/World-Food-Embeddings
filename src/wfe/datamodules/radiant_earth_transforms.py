@@ -62,13 +62,8 @@ class ItemFillMissingMonths:
 class ItemFixTypes:
 
     def __call__(self, item: dict):
-        try:
-            item['timesteps'] = np.r_[[int(i[5:7]) if i!="none" else -1 for i in item['timesteps']]].astype(np.uint8)
-            item['field_ids'] = item['field_ids'].astype(np.int64)
-            if 'timesteps_withno_clouds':
-                del(item['timesteps_withno_clouds'])
-            return item
-        except ValueError as e:
-            print ("XX", item['chip_id'])
-            print ("XX", item['timesteps'])
-            raise e
+        item['timesteps'] = np.r_[[int(i[5:7]) if i!="none" else -1 for i in item['timesteps']]].astype(np.uint8)
+        item['field_ids'] = item['field_ids'].astype(np.int64)
+        if 'timesteps_withno_clouds':
+            del(item['timesteps_withno_clouds'])
+        return item

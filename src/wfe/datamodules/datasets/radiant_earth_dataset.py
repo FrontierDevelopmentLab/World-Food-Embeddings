@@ -235,6 +235,8 @@ class RadiantEarthChip:
         self.field_ids = None
         self.labels = None
         self.chip = None
+        self.geometry = None
+        self.bbox = None
         self.chipid_prefix = chipid_prefix
 
         self.bands = ['B01', 'B02', 'B03', 'B04', 'B05', 'B06', 'B07', 'B08', 'B8A', 'B09', 'B11', 'B12', 'CLM']
@@ -243,6 +245,7 @@ class RadiantEarthChip:
         self.has_labels = sum(self.chip_assets.asset.values=='labels')>0
         
     def as_dict(self):
+        geometry, bbox = self.read_geometry_bbox()
         return { 
             "chip_id": self.chip_id,
             "chip": self.read_chip(),
@@ -251,6 +254,8 @@ class RadiantEarthChip:
             "field_ids": self.read_field_ids(),
             "bands": self.bands,
             "timesteps_withno_clouds": self.timesteps_withno_clouds(),
+            "geometry": geometry,
+            "bbox": bbox
         }
 
     def read_rgb(self):
@@ -298,7 +303,18 @@ class RadiantEarthChip:
             self.labels = imread(self.chip_assets[self.chip_assets.asset=='labels'].iloc[0].file_path)
         return self.labels
     
-    
+
+    def read_geometry_bbox(self):
+        if self.geometry is None:
+            fname = self.chip_assets[self.chip_assets.asset=='field_ids'].iloc[0].file_path.replace("field_ids.tif", "stac.json")
+            with open(fname, "r") as f:
+                s = json.load(f)
+                
+            self.geometry = s['geometry']
+            self.bbox = s['bbox']
+        return self.geometry, self.bbox
+
+
     def read_timestep(self, timestep):
         assert timestep in self.timesteps, f"{timestep} does not exist in chip {self.chip_id}"
         
