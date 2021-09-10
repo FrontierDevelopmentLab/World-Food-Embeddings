@@ -62,6 +62,8 @@ if __name__ == '__main__':
     transform = Compose(
         [
             retransforms.ItemFixTypes(),
+            retransforms.ItemNormalizeChannels0to1(),
+            retransforms.ItemSetNoFieldToZero(),
         ],
     )
 
@@ -105,7 +107,7 @@ if __name__ == '__main__':
 
     trainer = Trainer.from_argparse_args(
         args,
-        gpus = [0,1],
+        gpus = [2,3],
         logger=wandb_logger,
         limit_train_batches=1.,
         log_every_n_steps=1,

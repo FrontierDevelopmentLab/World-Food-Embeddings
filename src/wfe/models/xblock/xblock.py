@@ -72,12 +72,16 @@ class XBlockWFE(nn.Module):
             
         self.flatten=flatten
 
-    def forward_xblock(self, x):
+    def forward_xblock_no_header(self, x):
         x = self.stem(x)
         x_bypass = self.bypass(x)
         x = self.blocks(x)
         x = torch.cat((x_bypass, x), dim=1)
         x = self.block_n(x)
+        return x
+
+    def forward_xblock(self, x):
+        x = self.forward_xblock_no_header(x)
         logits = self.header(x)
 
         return logits        

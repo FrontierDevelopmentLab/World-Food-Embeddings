@@ -6,13 +6,17 @@ import numpy as np
 from argparse import ArgumentParser
 import pickle
 
-def load_model(model_args_path, model_path):
+def load_model(model_args_path, model_path, map_location=None):
 
     with open(model_args_path, "rb") as f:
         args1, args2 = pickle.load(f)
 
-    model = eval(f"{args2['remodel_class']}(**args1, **args2)")
-    model.load_state_dict(torch.load(model_path))
+    classname = args2['remodel_class']
+    if classname.startswith("xblockre."):
+        classname = classname[9:]
+
+    model = eval(f"{classname}(**args1, **args2)")
+    model.load_state_dict(torch.load(model_path, map_location=map_location))
     return model
 
 class RadiantEarth_XBlock_Base(LightningModule):
@@ -65,7 +69,6 @@ class RadiantEarth_XBlock_Base(LightningModule):
 
         self.xblock_output_size = self.xblock_output_size.view(1,-1).shape[1]
         self.fc1  = nn.Linear(self.xblock_output_size, self.transition_fc_dim)
-
         self.fc2  = nn.Linear(self.transition_fc_dim, self.embedding_size)
         self.nandetected = False
 
@@ -74,15 +77,9 @@ class RadiantEarth_XBlock_Base(LightningModule):
 
     def params_summary(self):
         xparams = [i.cpu().detach().numpy() for i in self.xblock_encoder.parameters()]
-        fc1params = [i.cpu().detach().numpy() for i in self.fc1.parameters()]
-        fc2params = [i.cpu().detach().numpy() for i in self.fc2.parameters()]
-
         sxparams   = [np.sum(i) for i in xparams]
-        sfc1params = [np.sum(i) for i in fc1params]
-        sfc2params = [np.sum(i) for i in fc2params]
 
-
-        params = {"xparams": sxparams, "fc1params": sfc1params, "fc2params": sfc2params}
+        params = {"xparams": sxparams}
         return params
 
     def forward(self, x):
@@ -104,7 +101,6 @@ class RadiantEarth_XBlock_Base(LightningModule):
 
     def step(self, batch, batch_idx):
         loss_dict = self.compute_loss(batch, batch_idx)
-
         if torch.isnan(loss_dict['loss']):
 
             print ("------ detected nan loss saving model and inputs -------------")
@@ -195,6 +191,7 @@ class RadiantEarth_XBlock_Segmenter(RadiantEarth_XBlock_Base):
         self.w[0] = 0
 
         self.loss_fn = torch.nn.CrossEntropyLoss(weight=self.w)
+        assert self.n_channels == 13*8
     
     def get_xblock_config(self):
         return dict(
@@ -214,13 +211,147 @@ class RadiantEarth_XBlock_Segmenter(RadiantEarth_XBlock_Base):
         blen, tlen, clen, ylen, xlen = batch['chip'].shape
         x = batch['chip'].reshape(blen, tlen*clen, ylen, xlen)
 
-        x = x.type(torch.float32)
-        x = (x - x.min())/(x.max() - x.min())
-
         labels = batch['labels'].type(torch.long)
 
         xout = self.xblock_encoder(x)   
         loss = self.loss_fn(xout, labels)
+
+        return {'loss': loss}
+
+
+class RadiantEarth_XBlock_FieldTimeseriesClassifier(RadiantEarth_XBlock_Base):
+    
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        
+        self.loss_fn = torch.nn.CrossEntropyLoss()
+        assert self.n_channels == 13*8
+
+        self.fc1  = nn.Linear(self.xblock_out_channels, self.transition_fc_dim)
+        self.fc2  = nn.Linear(self.transition_fc_dim, 9)
+        self.nandetected = False
+        self.activation = nn.ReLU(inplace=True)
+
+    def get_xblock_config(self):
+        return dict(
+            in_channels=self.n_channels,
+            out_channels=self.xblock_out_channels, # number of classes
+            bypass_channels=3*self.xblock_channels//4,
+            stem_channels=self.xblock_channels,
+            block_channels=[self.xblock_channels]*self.xblock_nblocks,
+            block_n_channels=self.xblock_channels//2,
+            pool=None,
+            flatten=False,
+        )    
+    
+    def forward(self, chip, field_ids, labels=None):
+        """ args are elements of a batch """
+
+        if len(chip.shape)==5:
+            blen, tlen, clen, ylen, xlen = chip.shape
+            chip = chip.reshape(blen, tlen*clen, ylen, xlen)
+
+        field_embeddings = []
+        field_labels     = []
+        
+        # pass each field through the xblock encoder and average its pixel 
+        # embeddings to obtain a single vector embedding for each field
+        for i in range(len(chip)):
+            f = field_ids[i]
+            c = chip[i]
+            l = labels[i]
+
+            fids = torch.unique(f)
+            fids = fids[fids!=0]
+
+            for fid in fids:
+
+                # get the coordinates of the field bounding box
+                fidxs = torch.nonzero(f==fid)
+                corner1 = fidxs.min(axis=0).values
+                corner2 = fidxs.max(axis=0).values
+                
+                # get the field bounding box and pass it through the encoder
+                fc = c[None, :, corner1[0]:(corner2[0]+1), corner1[1]:(corner2[1]+1)]
+
+                # skip very small fields
+                if fc.shape[2]<4 or fc.shape[3]<4:
+                    continue
+                fout = self.xblock_encoder(fc)
+                
+                # TODO: average only pixels from the field (not the entire bounding box)
+                fout = fout.mean(axis=(2,3))[0]
+
+                field_embeddings.append(fout)
+                if labels is not None:
+                    # get the field label (should all be the same, a non int mean would signal inconsistencies)
+                    field_labels.append(l[f==fid].type(torch.float32).mean())
+
+        field_embeddings = torch.stack(field_embeddings)
+        
+        x = self.fc1(field_embeddings)
+        x = self.activation(x)
+        logits= self.fc2(x)
+        
+        if labels is not None:
+            labels = torch.stack(field_labels).type(torch.long) - 1
+            labels[labels<0] = 0
+            return logits, labels
+        else:
+            return logits
+
+
+    def compute_loss(self, batch, idx):        
+
+        logits, labels = self(batch['chip'], 
+                              batch['field_ids'], 
+                              batch['labels'])        
+
+        loss = self.loss_fn(logits, labels)
+        return {'loss': loss}
+
+class RadiantEarth_XBlock_Segmenter_Revisits(RadiantEarth_XBlock_Base):
+    
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        
+        # for loss, class 0 does not count
+        self.w = torch.ones(10)
+        self.w[0] = 0
+
+        self.loss_fn = torch.nn.CrossEntropyLoss(weight=self.w)
+
+        assert self.n_channels == 13, "only 13 channels allowed in a revisit encoding"
+    
+    def get_xblock_config(self):
+        return dict(
+            in_channels=self.n_channels,
+            out_channels=10, # number of classes
+            bypass_channels=3*self.xblock_channels//4,
+            stem_channels=self.xblock_channels,
+            block_channels=[self.xblock_channels]*self.xblock_nblocks,
+            block_n_channels=self.xblock_channels//2,
+            pool=None,
+            flatten=False,
+        )    
+    
+    def compute_loss(self, batch, batch_idx):
+        
+        # forward all revisits in the batch
+        blen, tlen, clen, ylen, xlen = batch['chip'].shape
+        x = batch['chip'].reshape(blen*tlen, clen, ylen, xlen)
+        xout = self.xblock_encoder(x)
+        xout = xout.reshape(blen, tlen, *xout.shape[1:])
+
+        # all predicted segmentation masks for revisits in the same chip
+        # must predict the same labels  
+        loss = 0
+        for i in range(len(xout)):
+            xi = xout[i]
+            li = batch['labels'][i].repeat(len(xi),1,1).type(torch.long)
+            loss += self.loss_fn(xi, li)
+            
+        loss /= len(xout)
 
         return {'loss': loss}
 

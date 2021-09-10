@@ -67,3 +67,45 @@ class ItemFixTypes:
         if 'timesteps_withno_clouds':
             del(item['timesteps_withno_clouds'])
         return item
+
+
+class ItemStandardizeChannels:
+
+    def __call__(self, item: dict):
+        c = item['chip']
+        m = c.mean(axis=(2,3))
+        s = c.std(axis=(2,3))
+        s[s==0] = 1e-5
+        item ['chip'] = (c-m[:,:,None, None])/s[:,:,None,None]
+        return item
+
+
+
+class ItemNormalizeChannels0to1:
+
+    def __call__(self, item: dict):
+        c = item['chip']
+        cmax = c.max(axis=(2,3))[:,:,None, None].astype(np.float32)
+        cmin = c.min(axis=(2,3))[:,:,None, None].astype(np.float32)
+        crange = cmax-cmin
+        crange[crange==0] = 1e-5
+        item ['chip'] = (c-cmin)/crange
+        return item
+
+class ItemSetNoFieldToZero:
+    def __call__(self, item: dict):
+        c = item['chip']
+        f = item['field_ids']
+        fzero = f==0
+        for t in range(c.shape[0]):
+            for b in range(c.shape[1]):
+                c[t,b,:,:][fzero]=0
+        item['chip'] = c
+        item['labels'][fzero] = 0 # just in case
+        return item
+
+class ItemRevisitsMedian:
+
+    def __call__(self, item: dict):
+        item['chip'] = np.median(item['chip'], axis=0)[None,:,:,:]
+        return item
