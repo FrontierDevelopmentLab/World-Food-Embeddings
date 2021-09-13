@@ -17,9 +17,9 @@ def create_cache():
         ],
     )
 
-    rdm = redatamodule.RadientEarthDataModule(
+    rdm = redatamodule.RadiantEarthDataModule(
                 radiant_earth_source_dataset=ctrain,
-                cache_path=f"{basedir}/cache/train",
+                cache_path=f"{basedir}/cache/test",
                 cache_jobs=5,
                 generate_cache=True,
                 cache_preprocess = cache_preprocess

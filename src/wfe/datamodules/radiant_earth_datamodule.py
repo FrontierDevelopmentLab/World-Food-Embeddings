@@ -18,7 +18,7 @@ from wfe.data.utils import mParallel
 from wfe.datamodules.datasets.radiant_earth_dataset import RadiantEarthSourceDataset, RadiantEarthCachedDataset
 from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
 
-class RadientEarthDataModule(LightningDataModule):
+class RadiantEarthDataModule(LightningDataModule):
     def __init__(
         self,
         transforms: Any = None,
@@ -34,7 +34,7 @@ class RadientEarthDataModule(LightningDataModule):
         seed: int = 72
     ):
         """
-        Radient Earth South Africa challenge data module.
+        Radiant Earth South Africa challenge data module.
         It creates a cache from bucket using prepare_data() method.
 
         Args:
@@ -94,12 +94,13 @@ class RadientEarthDataModule(LightningDataModule):
             self.chip_files = glob(f'{self.cache_path}/**/*.pkl', recursive=True)
 
     def setup(self, stage=None):
+        ntest = int(self.split[2] / 100 * len(self.chip_files))
+        nval = int(self.split[1] / 100 * len(self.chip_files))
+        ntrain = len(self.chip_files) - ntest - nval
         self.train_chip_files, self.val_chip_files, _ = torch.utils.data.random_split(
             self.chip_files,
             [
-                int(self.split[0] / 100 * len(self.chip_files)),
-                int(self.split[1] / 100 * len(self.chip_files)),
-                int(self.split[2] / 100 * len(self.chip_files)),
+                ntrain, nval, ntest,
             ],
             generator=torch.Generator().manual_seed(self.seed),
         )

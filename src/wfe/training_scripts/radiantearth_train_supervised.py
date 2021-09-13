@@ -16,7 +16,7 @@ from pytorch_lightning.plugins import DDPPlugin
 from pytorch_lightning.loggers import WandbLogger
 
 from wfe.datamodules import radiant_earth_transforms  as retransforms
-from wfe.models.radiant_earth import xblockre, unetre
+from wfe.models.radiant_earth import xblockre, unetre, fieldclassifier
 import wfe.datamodules.radiant_earth_datamodule as redatamodule
 
 warnings.filterwarnings("ignore")
@@ -29,13 +29,14 @@ warnings.filterwarnings("ignore")
 #          --cache_path /wfe/data/kenya
 # -------------------------------------------------------------------
 
-os.environ['CUDA_VISIBLE_DEVICES']='2,3,4,5'
+#os.environ['CUDA_VISIBLE_DEVICES']='2,3,4,5'
 
 if __name__ == '__main__':
 
     parser = ArgumentParser()
     parser = Trainer.add_argparse_args(parser)
-    parser = xblockre.RadiantEarth_XBlock_Base.add_model_specific_args(parser)
+    #parser = xblockre.RadiantEarth_XBlock_Base.add_model_specific_args(parser)
+    parser = fieldclassifier.CNNFieldClassifier.add_model_specific_args(parser)
     parser = ArgumentParser(
         parents=[parser],
         conflict_handler='resolve',
@@ -44,7 +45,8 @@ if __name__ == '__main__':
     parser.add_argument('--gpus', type=int, default=1)
     parser.add_argument('--cache_path', type=str, default = None)
 
-    parser.add_argument('--remodel_class', type=str, default='RadiantEarth_XBlock_Segmenter')
+    parser.add_argument('--remodel_class', type=str, default='xblockre.RadiantEarth_XBlock_Segmenter')
+    parser.add_argument('--selected_bands', type=str, default='B01,B02,B03,B04')
 
     parser.add_argument('--other_args', type=str, default="{}")
 
@@ -60,11 +62,14 @@ if __name__ == '__main__':
     if args.prefix_id is None:
         args.prefix_id = args.cache_path.replace("/","_")
 
+    selected_bands = args.selected_bands.split(",")
+    print ("selected bands", selected_bands)
     transform = Compose(
         [
             retransforms.ItemFixTypes(),
             retransforms.ItemNormalizeChannels0to1(),
-            retransforms.ItemSetNoFieldToZero(),
+            retransforms.ItemSelectBands(selected_bands)
+#            retransforms.ItemSetNoFieldToZero(),
 #            retransforms.ItemRevisitsMedian()
         ],
     )
@@ -109,7 +114,7 @@ if __name__ == '__main__':
 
     trainer = Trainer.from_argparse_args(
         args,
-        gpus = [0,1,2,3],
+        gpus = [2,7],
         logger=wandb_logger,
         limit_train_batches=1.,
         log_every_n_steps=1,

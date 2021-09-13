@@ -1,5 +1,7 @@
 
 import numpy as np
+from typing import List
+
 months = ['2017-04', '2017-05', '2017-06', '2017-07', '2017-08', '2017-09', '2017-10', '2017-11']
 
 class ItemRemoveCloudyTimesteps:
@@ -108,4 +110,80 @@ class ItemRevisitsMedian:
 
     def __call__(self, item: dict):
         item['chip'] = np.median(item['chip'], axis=0)[None,:,:,:]
+        return item
+
+# inverts the order of the dimensions
+flip = lambda x: x.transpose(range(len(x.shape))[::-1])
+
+
+class ItemExtractFields:
+
+    def __init__(self, padding=0):
+        self.padding = padding
+
+    def __call__(self, item: dict):
+
+        f = item['field_ids']
+        c = item['chip']
+
+        fids = np.unique(f)
+        fids = fids[fids!=0]
+
+        r = []
+
+        for fid in fids:            
+            # find the bbox corners
+            fidxs = np.argwhere(f==fid)           
+            corner1 = fidxs.min(axis=0)
+            corner2 = fidxs.max(axis=0)
+
+            # adjust bbox for padding
+            corner1 -= self.padding
+            corner2 += self.padding
+
+            corner1[corner1<0]=0
+            
+            h,w = item['chip'].shape[-2:]
+            if corner2[0]>h:
+                corner2[0]=h
+
+            if corner2[1]>w:
+                corner2[1]=w
+
+            # get the field bounding box image
+            cf = flip(flip(c)[corner1[1]:(corner2[1]+1), corner1[0]:(corner2[0]+1)])
+            ff = f[corner1[0]:(corner2[0]+1), corner1[1]:(corner2[1]+1)] 
+
+            data = { 
+                        'field_id': fid,
+                        'chip_id': item['chip_id'],
+                        'field_content': cf,
+                        'field_mask': ff,
+                    }
+
+            if 'labels' in item.keys() and item['labels'] is not None:
+                l = item['labels']
+                lf = l[corner1[0]:(corner2[0]+1), corner1[1]:(corner2[1]+1)] 
+                data['label'] = l[f==fid].mean()
+                data['label_mask'] = lf
+
+            r.append(data)
+
+        item['fields'] = r
+
+        return item
+
+class ItemSelectBands:
+    
+    def __init__(self, selected_bands: List[str]):
+        
+        self.selected_bands = selected_bands
+        
+    def __call__(self, item):
+        
+        c = item['chip']
+        selected_bands_idxs = np.r_[[i in self.selected_bands for i in item['bands']]]
+        assert np.sum(selected_bands_idxs)>0, "no bands found"
+        
+        item['chip'] = c[:, selected_bands_idxs,:,:]
         return item
