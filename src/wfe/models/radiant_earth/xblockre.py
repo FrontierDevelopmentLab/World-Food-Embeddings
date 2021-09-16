@@ -19,6 +19,13 @@ def load_model(model_args_path, model_path, map_location=None):
     model.load_state_dict(torch.load(model_path, map_location=map_location))
     return model
 
+
+sim_dotp = lambda x,y: torch.matmul(x,y)
+pdistance = lambda x,y: torch.mean(torch.abs(x-y))
+sim_abs      = lambda x,y: 1-pdistance(x,y)
+psdistance = lambda x,y: torch.mean((x-y)**2)
+sim_eucl      = lambda x,y: 1-psdistance(x,y)
+
 class RadiantEarth_XBlock_Base(LightningModule):
     def __init__(
             self, n_channels=8*13, chip_size=256, 
@@ -58,6 +65,12 @@ class RadiantEarth_XBlock_Base(LightningModule):
         self.activation = nn.ReLU(inplace=True)
         self.embeddings_activation = nn.Sigmoid()
 
+        self.sim_fn = sim_abs
+        if self.hparams.similarity_fn == 'eucl':
+            self.sim_fn = sim_eucl
+        elif self.hparams.similarity_fn == "dotp":
+            self.sim_fn = sim_dotp
+
         # run sample data through the encoder to get its output shape
         self.xblock_output_size = self.xblock_encoder(
             torch.Tensor(
@@ -81,20 +94,6 @@ class RadiantEarth_XBlock_Base(LightningModule):
 
         params = {"xparams": sxparams}
         return params
-
-    def forward(self, x):
-        # x shape is [batch_size, channels, H, W]
-        x = self.xblock_encoder(x)
-        x = x.view(len(x),-1) # make sure it is flattened
-        x = self.fc1(x)
-        x = self.activation(x)
-        x = self.fc2(x)
-        x = self.embeddings_activation(x)
-
-        # normalize output to len 1
-        if self.normalize_embedding:
-            x = x/(1e-7+torch.linalg.norm(x, dim=1).reshape(-1,1))        
-        return x
 
     def compute_loss(self, batch, batch_idx):
         raise NonImplementedError()
@@ -162,23 +161,228 @@ class RadiantEarth_XBlock_Base(LightningModule):
         parser.add_argument('--xblock_out_channels', type=int, default=64)
         parser.add_argument('--transition_fc_dim', type=int, default=128)
         parser.add_argument('--normalize_embedding', type=bool, default=False)
+        parser.add_argument('--similarity_fn', type=str, default="abs", choices=['abs', 'eucl', 'dotp'])
         return parser
 
 
-dotp = lambda x,y: torch.matmul(x,y)
-pdistance = lambda x,y: torch.mean(torch.abs(x-y))
-psim      = lambda x,y: 1-pdistance(x,y)
-psdistance = lambda x,y: torch.mean((x-y)**2)
-pssim      = lambda x,y: 1-psdistance(x,y)
-#esim = lambda x,y: torch.mean((torch.exp(-torch.abs(x-y))))
-#edistance = lambda x,y: 1-esim(x,y)
 
-def pairwise_op(qe0, qe1=None, op=dotp):
+def pairwise_op(qe0, qe1=None, op=sim_dotp):
     n0 = len(qe0)
     if qe1 is None:
         return torch.stack([op(qe0[i],qe0[j]) for i in range(n0) for j in range(i)])
     n1 = len(qe1)
     return torch.stack([op(qe0[i],qe1[j]) for i in range(n0) for j in range(n1)])
+
+class RadiantEarth_XBlock_Unsupervised(RadiantEarth_XBlock_Base):
+        
+    def get_xblock_config(self):
+        return dict(
+            in_channels=self.n_channels,
+            out_channels=self.xblock_out_channels, # number of classes
+            bypass_channels=3*self.xblock_channels//4,
+            stem_channels=self.xblock_channels,
+            block_channels=[self.xblock_channels]*self.xblock_nblocks,
+            block_n_channels=self.xblock_channels//2,
+            pool=None,
+            flatten=False,
+        )  
+
+    def forward(self, x):
+        # x shape is [batch_size, channels, H, W]
+        x = self.xblock_encoder(x)
+        x = x.view(len(x),-1) # make sure it is flattened
+        x = self.fc1(x)
+        x = self.activation(x)
+        x = self.fc2(x)
+        x = self.embeddings_activation(x)
+
+        # normalize output to len 1
+        if self.normalize_embedding:
+            x = x/(1e-7+torch.linalg.norm(x, dim=1).reshape(-1,1))        
+        return x
+
+    def compute_loss(self, batch, batch_idx):
+
+        blen, tlen, clen, ylen, xlen = batch['chip'].shape
+        x = [self(batch['chip'][i].type(torch.float32)) for i in range(blen)]
+
+        neg = torch.mean(torch.stack([torch.mean(pairwise_op(x[i],x[j], op=self.sim_fn)) \
+                                      for i in range(len(x)) for j in range(i) ]))
+
+        pos = torch.mean(torch.stack([torch.mean(pairwise_op(x[i], op=self.sim_fn)) \
+                                      for i in range(len(x))]))
+
+
+        # compute per field variance -----------------
+        mean_variance_per_field = []
+
+        blen = len(batch['chip'])
+
+        for j in range(blen):
+            f = batch['field_ids'][j]
+            x = self.xblock_encoder(batch['chip'][j].type(torch.float32))
+
+            for i in torch.unique(f):
+                if i == 0:
+                    continue
+
+                v = x.permute(2,3,0,1)[f==i].view(-1, x.shape[0]*x.shape[1]).std(axis=0).mean()   
+                if not torch.isnan(v):
+                    mean_variance_per_field.append(v)
+        fvar_loss = torch.mean(torch.stack(mean_variance_per_field))
+        # -----------------------------------------
+
+        loss = 2 + neg - pos + fvar_loss
+        
+        return {'loss': loss, 'neg': neg, 'pos': pos, 'fvar_loss': fvar_loss}
+
+
+
+class RadiantEarth_XBlock_PixelsUnsupervised(RadiantEarth_XBlock_Base):
+        
+    def get_xblock_config(self):
+        return dict(
+            in_channels=self.n_channels,
+            out_channels=self.xblock_out_channels, # number of classes
+            bypass_channels=3*self.xblock_channels//4,
+            stem_channels=self.xblock_channels,
+            block_channels=[self.xblock_channels]*self.xblock_nblocks,
+            block_n_channels=self.xblock_channels//2,
+            pool=None,
+            flatten=False,
+        )  
+
+    def forward(self, x):
+        # x shape is [batch_size, channels, H, W]
+        x = self.xblock_encoder(x)
+
+        # normalize output to len 1
+        if self.normalize_embedding:
+            x = x.permute(2,3,0,1)
+            x = x/(torch.sqrt((x**2).sum(axis=-1))[:,:,:,None] + 1e-5)
+            x = x.permute(2,3,0,1)
+
+        return x
+
+    def compute_loss(self, batch, batch_idx):
+
+        blen, tlen, clen, ylen, xlen = batch['chip'].shape
+
+
+        # compute per field variance of the embeddings
+        mean_variance_per_field = []
+
+        blen = len(batch['chip'])
+
+        bx = [self(batch['chip'][j].type(torch.float32)) for j in range(blen)]
+
+        for j in range(blen):
+            f = batch['field_ids'][j]
+            x = bx[j]
+
+            for i in torch.unique(f):
+                if i == 0:
+                    continue
+
+                v = x.permute(2,3,0,1)[f==i].view(-1, x.shape[0]*x.shape[1]).std(axis=0).mean()   
+                if not torch.isnan(v):
+                    mean_variance_per_field.append(v)
+        fvar = torch.mean(torch.stack(mean_variance_per_field))
+
+        # compute variance of the embeddings accross the whole chip
+        cvar = x.permute(2,3,0,1).view(-1, x.shape[0]*x.shape[1]).std(axis=0).mean()   
+
+        # we want intra field variance to be low and global chip variance to be high
+        loss = 2 - cvar + fvar
+        
+        return {'loss': loss, 'fvar': fvar, 'cvar': cvar}
+
+
+class RadiantEarth_XBlock_FieldEmbeddings(RadiantEarth_XBlock_Base):
+        
+    def get_xblock_config(self):
+        return dict(
+            in_channels=self.n_channels,
+            out_channels=self.xblock_out_channels, # number of classes
+            bypass_channels=3*self.xblock_channels//4,
+            stem_channels=self.xblock_channels,
+            block_channels=[self.xblock_channels]*self.xblock_nblocks,
+            block_n_channels=self.xblock_channels//2,
+            pool=None,
+            flatten=False,
+        )  
+
+    def forward_pixels_embeddings_for_fields(self, x, field_ids):
+        
+        fids = torch.unique(field_ids)
+        fids = fids[fids!=0]    
+        
+        fembs = []
+        
+        for fid in fids:
+
+            # make the field maks
+            fm = field_ids.clone().type(torch.float32)
+            fm[fm!=fid] = 0
+            fm[fm==fid] = 1
+
+            # propage the masked chip through the fc layers
+            fx = x*fm                   # set to zero pixels not in the field
+            fx = fx.view(len(fx),-1)    # make sure it is flattened
+            fx = self.fc1(fx)/fm.mean() # compensate for zeroed pixels (like dropout)
+            fx = self.activation(fx)
+            fx = self.fc2(fx)
+            fx = self.embeddings_activation(fx)
+            fx = fx/torch.sqrt((fx**2).sum(axis=1).view(-1,1)+1e-7) # normalize to magnitude 1
+            fembs.append(fx)
+
+        fembs = torch.stack(fembs)
+        return fembs
+
+    def neighbours_similarity(self, fx):
+
+        # compute similarity (dotp) among embeddings of all revisits
+        fx_dotp = torch.matmul(fx, fx.T)
+
+        # separate between neighbor months and non-neighbor
+        neighbours_similarity = []
+        distants_similarity = []
+        for i in range(len(fx_dotp)):
+            for j in range(i):
+                if np.abs(i-j)<=2:
+                    neighbours_similarity.append(fx_dotp[i,j])
+                else:
+                    distants_similarity.append(fx_dotp[i,j])
+                    
+        return torch.stack(neighbours_similarity).mean(),\
+               torch.stack(distants_similarity).mean()
+
+
+    def compute_loss(self, batch, batch_idx):
+        chip = batch['chip']
+        field_ids = batch['field_ids']
+        
+        nns, dds = [], []
+
+        for i in range(len(chip)):
+            # get pixel embeddings
+            x = self.xblock_encoder(chip[i].type(torch.float32))
+            
+            # get the embeddings of all fields in this chip
+            fembs = self.forward_pixels_embeddings_for_fields(x,  field_ids[i] )
+
+            # compute similarity of neighbour and distant months
+            for femb in fembs:
+                nn,dd = self.neighbours_similarity(femb)
+                nns.append(nn)
+                dds.append(dd)
+                
+        nn_sims = torch.stack(nns).mean()
+        dd_sims = torch.stack(dds).mean()
+        
+        loss = dd_sims - nn_sims
+        
+        return {'loss': loss, 'nn_sims': nn_sims, 'dd_sims': dd_sims}
 
 
 class RadiantEarth_XBlock_Segmenter(RadiantEarth_XBlock_Base):
@@ -218,97 +422,6 @@ class RadiantEarth_XBlock_Segmenter(RadiantEarth_XBlock_Base):
 
         return {'loss': loss}
 
-
-class RadiantEarth_XBlock_FieldTimeseriesClassifier(RadiantEarth_XBlock_Base):
-    
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        
-        self.loss_fn = torch.nn.CrossEntropyLoss()
-        assert self.n_channels == 13*8
-
-        self.fc1  = nn.Linear(self.xblock_out_channels, self.transition_fc_dim)
-        self.fc2  = nn.Linear(self.transition_fc_dim, 9)
-        self.nandetected = False
-        self.activation = nn.ReLU(inplace=True)
-
-    def get_xblock_config(self):
-        return dict(
-            in_channels=self.n_channels,
-            out_channels=self.xblock_out_channels, # number of classes
-            bypass_channels=3*self.xblock_channels//4,
-            stem_channels=self.xblock_channels,
-            block_channels=[self.xblock_channels]*self.xblock_nblocks,
-            block_n_channels=self.xblock_channels//2,
-            pool=None,
-            flatten=False,
-        )    
-    
-    def forward(self, chip, field_ids, labels=None):
-        """ args are elements of a batch """
-
-        if len(chip.shape)==5:
-            blen, tlen, clen, ylen, xlen = chip.shape
-            chip = chip.reshape(blen, tlen*clen, ylen, xlen)
-
-        field_embeddings = []
-        field_labels     = []
-        
-        # pass each field through the xblock encoder and average its pixel 
-        # embeddings to obtain a single vector embedding for each field
-        for i in range(len(chip)):
-            f = field_ids[i]
-            c = chip[i]
-            l = labels[i]
-
-            fids = torch.unique(f)
-            fids = fids[fids!=0]
-
-            for fid in fids:
-
-                # get the coordinates of the field bounding box
-                fidxs = torch.nonzero(f==fid)
-                corner1 = fidxs.min(axis=0).values
-                corner2 = fidxs.max(axis=0).values
-                
-                # get the field bounding box and pass it through the encoder
-                fc = c[None, :, corner1[0]:(corner2[0]+1), corner1[1]:(corner2[1]+1)]
-
-                # skip very small fields
-                if fc.shape[2]<4 or fc.shape[3]<4:
-                    continue
-                fout = self.xblock_encoder(fc)
-                
-                # TODO: average only pixels from the field (not the entire bounding box)
-                fout = fout.mean(axis=(2,3))[0]
-
-                field_embeddings.append(fout)
-                if labels is not None:
-                    # get the field label (should all be the same, a non int mean would signal inconsistencies)
-                    field_labels.append(l[f==fid].type(torch.float32).mean())
-
-        field_embeddings = torch.stack(field_embeddings)
-        
-        x = self.fc1(field_embeddings)
-        x = self.activation(x)
-        logits= self.fc2(x)
-        
-        if labels is not None:
-            labels = torch.stack(field_labels).type(torch.long) - 1
-            labels[labels<0] = 0
-            return logits, labels
-        else:
-            return logits
-
-
-    def compute_loss(self, batch, idx):        
-
-        logits, labels = self(batch['chip'], 
-                              batch['field_ids'], 
-                              batch['labels'])        
-
-        loss = self.loss_fn(logits, labels)
-        return {'loss': loss}
 
 class RadiantEarth_XBlock_Segmenter_Revisits(RadiantEarth_XBlock_Base):
     
@@ -453,7 +566,7 @@ class RadiantEarth_XBlock_IntraTimeStepSimilarity(RadiantEarth_XBlock_Base):
             # get the embeddings
             qe =  self.forward(q)
             # compute distance among all timesteps
-            qqdot = pairwise_op(qe, op=pssim)
+            qqdot = pairwise_op(qe, op=self.sim_fn)
 
             # compute the percentile range in each quantile interval
             batch_pdiffs = []

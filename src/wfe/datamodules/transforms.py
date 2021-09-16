@@ -535,11 +535,11 @@ class ItemNormalizeAllbands:
         return item
 
 
-def allbands_augment(k, prob_colorjitter=0.8, prob_gaussianblur=0.5, verbose=False):
+def allbands_augment(k, prob_colorjitter=0.8, prob_gaussianblur=0.5, prob_flip=0.5, verbose=False):
 
     k = allbands_random_colorjitter(k, prob_colorjitter, verbose)
     k = allbands_random_gaussian_blur(k, prob_gaussianblur, verbose)
-    k = allbands_random_flip(k, prob=1, verbose=verbose)
+    k = allbands_random_flip(k, prob=prob_flip, verbose=verbose)
 
     return k
 

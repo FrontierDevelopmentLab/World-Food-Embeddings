@@ -44,6 +44,7 @@ if __name__ == '__main__':
     parser.add_argument('--cache_path', type=str, default = None)
 
     parser.add_argument('--remodel_class', type=str, default='RadiantEarth_XBlock_Segmenter')
+    parser.add_argument('--selected_bands', type=str, default='B01,B02,B03,B04')
 
     parser.add_argument('--other_args', type=str, default="{}")
 
@@ -59,15 +60,18 @@ if __name__ == '__main__':
     if args.prefix_id is None:
         args.prefix_id = args.cache_path.replace("/","_")
 
+    selected_bands = args.selected_bands.split(",")
+    print ("selected bands", selected_bands)
+
     transform = Compose(
         [
             retransforms.ItemFixTypes(),
-            retransforms.ItemNormalizeChannels0to1(),
-            retransforms.ItemSetNoFieldToZero(),
+            retransforms.ItemSelectBands(selected_bands),
+            #retransforms.ItemAugmentPerRevisit(output_range=(0,255))
         ],
     )
 
-    rdm = redatamodule.RadientEarthDataModule(
+    rdm = redatamodule.RadiantEarthDataModule(
                 cache_path=args.cache_path,
                 generate_cache=False,
                 transform = transform,
@@ -107,7 +111,7 @@ if __name__ == '__main__':
 
     trainer = Trainer.from_argparse_args(
         args,
-        gpus = [2,3],
+        gpus = [5,6,7],
         logger=wandb_logger,
         limit_train_batches=1.,
         log_every_n_steps=1,

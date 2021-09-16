@@ -1,6 +1,10 @@
 
 import numpy as np
 from typing import List
+from PIL import Image
+from skimage.filters import gaussian
+from torchvision import transforms
+import os, pickle
 
 months = ['2017-04', '2017-05', '2017-06', '2017-07', '2017-08', '2017-09', '2017-10', '2017-11']
 
@@ -167,6 +171,11 @@ class ItemExtractFields:
                 data['label'] = l[f==fid].mean()
                 data['label_mask'] = lf
 
+            if 'pixel_embedding' in item.keys() and item['pixel_embedding'] is not None:
+                e = item['pixel_embedding']
+                ef = flip(flip(e)[corner1[1]:(corner2[1]+1), corner1[0]:(corner2[0]+1)])
+                data['pixel_embedding'] = ef
+
             r.append(data)
 
         item['fields'] = r
@@ -186,4 +195,111 @@ class ItemSelectBands:
         assert np.sum(selected_bands_idxs)>0, "no bands found"
         
         item['chip'] = c[:, selected_bands_idxs,:,:]
+        return item
+
+
+class ItemAugmentPerRevisit:
+    
+    def __init__(self, prob_colorjitter=0.8, prob_gaussianblur=0.2, prob_flip=0.5, output_range=None):
+        self.prob_colorjitter = prob_colorjitter
+        self.prob_gaussianblur = prob_gaussianblur
+        self.prob_flip = prob_flip
+        self.output_range = output_range
+        
+    def __call__(self, item: dict):
+        """
+        assumes a 4d structure: revisit x bands x H x W
+        """
+        c = item['chip'].astype(np.float32)
+        for i in range(len(c)):
+            
+            c[i] = allbands_augment(c[i], self.prob_colorjitter, self.prob_gaussianblur, self.prob_flip, self.output_range)
+            
+        item['chip'] = c
+        return item
+
+
+def allbands_random_flip(img, prob, verbose=False):
+    # assumes a 3d structure with channels (bands) in the first dimension
+    # input and output are np arrays
+    if np.random.random() < prob:
+        if verbose:
+            print('random flip')
+
+        # choose to flip hor or vert
+        if np.random.random() < 0.5:
+            img = img[:, ::-1, :]
+        else:
+            img = img[:, :, ::-1]
+
+    return img
+
+
+def allbands_random_colorjitter(img, prob, verbose=False):
+    # assumes: - a 3d structure with channels (bands) in the first dimension
+    #          - image has been normalized to 0,1
+    # performs: - color jitter independantly on each band
+    # returns: - an image normalized to 0,1
+    # input and output are np arrays
+    if np.random.random() < prob:
+        if verbose:
+            print('color jitter')
+        img = (img * 255).astype(np.uint8)
+        for i in range(img.shape[0]):
+            pimg = Image.fromarray(img[i])
+            img[i] = np.array(transforms.ColorJitter(0.4, 0.4, 0.4, 0.1)(pimg))
+        img = img.astype(np.float32) / 255
+
+    return img
+
+
+def allbands_random_gaussian_blur(img, prob, verbose=False):
+    # assumes a 3d structure with channels (bands) in the first dimension
+    # gaussian blur on each band independantly
+    # input and output are np arrays
+    if np.random.random() < prob:
+        if verbose:
+            print('gaussian blur')
+        kg = img.copy()
+        for i in range(len(kg)):
+            kg[i] = gaussian(img[i], sigma=2)
+        img = kg
+    return img
+
+
+def allbands_to_range(img, output_range):
+        
+    imin, imax = output_range
+    img = (img-img.min())/(img.max()-img.min()+1e-7)
+    img = img*(imax-imin) + imin
+    
+    return img
+
+def allbands_augment(k, prob_colorjitter=0.8, prob_gaussianblur=0.2, prob_flip=0.5, output_range=None, verbose=False):
+
+    output_range = (np.min(k), np.max(k)) if output_range is None else output_range
+    
+    k = allbands_to_range(k, (0,1))
+    k = allbands_random_colorjitter(k, prob_colorjitter, verbose)
+    k = allbands_to_range(k, output_range)
+    k = allbands_random_gaussian_blur(k, prob_gaussianblur, verbose)
+    k = allbands_to_range(k, output_range)
+    k = allbands_random_flip(k, prob=prob_flip, verbose=verbose)
+    k = allbands_to_range(k, output_range)
+
+    return k
+
+
+class ItemAddEmbedding:
+    
+    def __init__(self, basedir):
+        self.basedir = basedir
+        
+    def __call__(self, item: dict):
+        
+        fname = f"{self.basedir}/{item['chip_id']}.pkl"
+        if os.path.isfile(fname):
+            with open(fname, "rb") as f:
+                item['pixel_embedding'] = pickle.load(f)
+            
         return item
