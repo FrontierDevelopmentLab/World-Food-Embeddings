@@ -16,48 +16,34 @@ def load_model(model_args_path, model_path, map_location=None):
         classname = classname[9:]
 
     model = eval(f"{classname}(**args1, **args2)")
-    model.load_state_dict(torch.load(model_path, map_location=map_location))
+    state_dict = torch.load(model_path, map_location=map_location)
+    
+    if 'state_dict' in state_dict.keys():
+        state_dict = state_dict['state_dict']
+        
+    missing_keys, unexpected_keys = model.load_state_dict(state_dict, strict=False)
+
+    if len(missing_keys)>0:
+        print ("missing keys", missing_keys)
+    if len(unexpected_keys)>0:
+        print ("unexpected keys", unexpected_keys)
     return model
 
 
-sim_dotp = lambda x,y: torch.matmul(x,y)
-pdistance = lambda x,y: torch.mean(torch.abs(x-y))
-sim_abs      = lambda x,y: 1-pdistance(x,y)
+sim_dotp   = lambda x,y: torch.matmul(x,y)
+pdistance  = lambda x,y: torch.mean(torch.abs(x-y))
+sim_abs    = lambda x,y: 1-pdistance(x,y)
 psdistance = lambda x,y: torch.mean((x-y)**2)
-sim_eucl      = lambda x,y: 1-psdistance(x,y)
+sim_eucl   = lambda x,y: 1-psdistance(x,y)
 
 class RadiantEarth_XBlock_Base(LightningModule):
     def __init__(
-            self, n_channels=8*13, chip_size=256, 
-            embedding_size = 128, 
-            transition_fc_dim = 128,
-            xblock_channels = 64,
-            xblock_out_channels = 64,
-            xblock_nblocks = 5,
-            learning_rate = 0.03,
-            momentum = 0.9,
-            weight_decay = 1e-5,
-            weight_pclass = 1,
-            weight_losspos = 1,
-            weight_lossneg = 1,
-            normalize_embedding = False,
+            self,
             *args,
             **kwargs
         ):
         super().__init__()
         self.save_hyperparameters()
-
-        self.n_channels = n_channels
-        self.chip_size = chip_size
-        self.embedding_size = embedding_size
-        self.transition_fc_dim = transition_fc_dim
-        self.weight_pclass = weight_pclass
-        self.weight_losspos = weight_losspos
-        self.weight_lossneg = weight_lossneg
-        self.xblock_channels = xblock_channels
-        self.xblock_out_channels = xblock_out_channels
-        self.xblock_nblocks = xblock_nblocks
-        self.normalize_embedding = normalize_embedding
 
         self.xblock_config = self.get_xblock_config()
         self.xblock_encoder = XBlockWFE(**self.xblock_config)
@@ -75,18 +61,27 @@ class RadiantEarth_XBlock_Base(LightningModule):
         self.xblock_output_size = self.xblock_encoder(
             torch.Tensor(
                 np.random.random(
-                    [1,self.n_channels,self.chip_size,self.chip_size]
+                    [1,self.hparams.n_channels,self.hparams.chip_size,self.hparams.chip_size]
                 )
             )
         )
 
         self.xblock_output_size = self.xblock_output_size.view(1,-1).shape[1]
-        self.fc1  = nn.Linear(self.xblock_output_size, self.transition_fc_dim)
-        self.fc2  = nn.Linear(self.transition_fc_dim, self.embedding_size)
+        self.fc1  = nn.Linear(self.xblock_output_size, self.hparams.transition_fc_dim)
+        self.fc2  = nn.Linear(self.hparams.transition_fc_dim, self.hparams.embedding_size)
         self.nandetected = False
 
     def get_xblock_config(self):
-        raise NotImplementedError
+        return dict(
+            in_channels=self.hparams.n_channels,
+            out_channels=self.hparams.xblock_out_channels, # number of classes
+            bypass_channels=3*self.hparams.xblock_channels//4,
+            stem_channels=self.hparams.xblock_channels,
+            block_channels=[self.hparams.xblock_channels]*self.hparams.xblock_nblocks,
+            block_n_channels=self.hparams.xblock_channels//2,
+            pool=None,
+            flatten=False,
+        )  
 
     def params_summary(self):
         xparams = [i.cpu().detach().numpy() for i in self.xblock_encoder.parameters()]
@@ -120,10 +115,12 @@ class RadiantEarth_XBlock_Base(LightningModule):
         loss_dict = {f'train/{k}':v for k,v in loss_dict.items()}
         self.log_dict(loss_dict, on_step=True, on_epoch=False, prog_bar=True)        
 
+        """
         if self.global_step%100 == 0:
             print ("xsaving to", self.trainer.step_checkpoint_model_path)
             torch.save(self.state_dict(), self.trainer.step_checkpoint_model_path)
-                                    
+        """
+
         return loss
 
     def validation_step(self, batch, batch_idx):
@@ -137,12 +134,22 @@ class RadiantEarth_XBlock_Base(LightningModule):
 
     def configure_optimizers(self):
 
-        optimizer = torch.optim.SGD(
-            self.parameters(),
-            self.hparams.learning_rate,
-            momentum=self.hparams.momentum,
-            weight_decay=self.hparams.weight_decay,
-        )
+        if self.hparams.optimizer=="sgd":
+            optimizer = torch.optim.SGD(
+                self.parameters(),
+                self.hparams.learning_rate,
+                momentum=self.hparams.momentum,
+                weight_decay=self.hparams.weight_decay,
+            )
+        elif self.hparams.optimizer=="adam":
+            optimizer = torch.optim.AdamW(
+                self.parameters(),
+                self.hparams.learning_rate,
+                weight_decay=self.hparams.weight_decay,
+            )
+
+        else:
+            raise ValueError("unknown optimizer "+self.hparams.optimizer)
         return optimizer
 
     @staticmethod
@@ -150,11 +157,13 @@ class RadiantEarth_XBlock_Base(LightningModule):
 
         # whatever is not on this list can be specified through 'other_args' string json
         parser = ArgumentParser(parents=[parent_parser], add_help=False)
-        parser.add_argument('--n_channels', type=int, default=13*8)
-        parser.add_argument('--chip_size', type=int, default=256)
         parser.add_argument('--learning_rate', type=float, default=0.03)
         parser.add_argument('--momentum', type=float, default=0.9)
         parser.add_argument('--weight_decay', type=float, default=1e-4)
+        parser.add_argument('--optimizer', type=str, default="adam")
+
+        parser.add_argument('--n_channels', type=int, default=13*16)
+        parser.add_argument('--chip_size', type=int, default=256)
         parser.add_argument('--embedding_size', type=int, default=256)
         parser.add_argument('--xblock_channels', type=int, default=64)
         parser.add_argument('--xblock_nblocks', type=int, default=5)
@@ -174,18 +183,6 @@ def pairwise_op(qe0, qe1=None, op=sim_dotp):
     return torch.stack([op(qe0[i],qe1[j]) for i in range(n0) for j in range(n1)])
 
 class RadiantEarth_XBlock_Unsupervised(RadiantEarth_XBlock_Base):
-        
-    def get_xblock_config(self):
-        return dict(
-            in_channels=self.n_channels,
-            out_channels=self.xblock_out_channels, # number of classes
-            bypass_channels=3*self.xblock_channels//4,
-            stem_channels=self.xblock_channels,
-            block_channels=[self.xblock_channels]*self.xblock_nblocks,
-            block_n_channels=self.xblock_channels//2,
-            pool=None,
-            flatten=False,
-        )  
 
     def forward(self, x):
         # x shape is [batch_size, channels, H, W]
@@ -197,7 +194,7 @@ class RadiantEarth_XBlock_Unsupervised(RadiantEarth_XBlock_Base):
         x = self.embeddings_activation(x)
 
         # normalize output to len 1
-        if self.normalize_embedding:
+        if self.hparams.normalize_embedding:
             x = x/(1e-7+torch.linalg.norm(x, dim=1).reshape(-1,1))        
         return x
 
@@ -239,25 +236,13 @@ class RadiantEarth_XBlock_Unsupervised(RadiantEarth_XBlock_Base):
 
 
 class RadiantEarth_XBlock_PixelsUnsupervised(RadiantEarth_XBlock_Base):
-        
-    def get_xblock_config(self):
-        return dict(
-            in_channels=self.n_channels,
-            out_channels=self.xblock_out_channels, # number of classes
-            bypass_channels=3*self.xblock_channels//4,
-            stem_channels=self.xblock_channels,
-            block_channels=[self.xblock_channels]*self.xblock_nblocks,
-            block_n_channels=self.xblock_channels//2,
-            pool=None,
-            flatten=False,
-        )  
 
     def forward(self, x):
         # x shape is [batch_size, channels, H, W]
         x = self.xblock_encoder(x)
 
         # normalize output to len 1
-        if self.normalize_embedding:
+        if self.hparams.normalize_embedding:
             x = x.permute(2,3,0,1)
             x = x/(torch.sqrt((x**2).sum(axis=-1))[:,:,:,None] + 1e-5)
             x = x.permute(2,3,0,1)
@@ -299,19 +284,7 @@ class RadiantEarth_XBlock_PixelsUnsupervised(RadiantEarth_XBlock_Base):
 
 
 class RadiantEarth_XBlock_FieldEmbeddings(RadiantEarth_XBlock_Base):
-        
-    def get_xblock_config(self):
-        return dict(
-            in_channels=self.n_channels,
-            out_channels=self.xblock_out_channels, # number of classes
-            bypass_channels=3*self.xblock_channels//4,
-            stem_channels=self.xblock_channels,
-            block_channels=[self.xblock_channels]*self.xblock_nblocks,
-            block_n_channels=self.xblock_channels//2,
-            pool=None,
-            flatten=False,
-        )  
-
+           
     def forward_pixels_embeddings_for_fields(self, x, field_ids):
         
         fids = torch.unique(field_ids)
@@ -321,7 +294,7 @@ class RadiantEarth_XBlock_FieldEmbeddings(RadiantEarth_XBlock_Base):
         
         for fid in fids:
 
-            # make the field maks
+            # make the field mask
             fm = field_ids.clone().type(torch.float32)
             fm[fm!=fid] = 0
             fm[fm==fid] = 1
@@ -337,7 +310,7 @@ class RadiantEarth_XBlock_FieldEmbeddings(RadiantEarth_XBlock_Base):
             fembs.append(fx)
 
         fembs = torch.stack(fembs)
-        return fembs
+        return fids, fembs
 
     def neighbours_similarity(self, fx):
 
@@ -349,7 +322,7 @@ class RadiantEarth_XBlock_FieldEmbeddings(RadiantEarth_XBlock_Base):
         distants_similarity = []
         for i in range(len(fx_dotp)):
             for j in range(i):
-                if np.abs(i-j)<=2:
+                if np.abs(i-j)<=self.hparams.neighbour_months:
                     neighbours_similarity.append(fx_dotp[i,j])
                 else:
                     distants_similarity.append(fx_dotp[i,j])
@@ -369,7 +342,7 @@ class RadiantEarth_XBlock_FieldEmbeddings(RadiantEarth_XBlock_Base):
             x = self.xblock_encoder(chip[i].type(torch.float32))
             
             # get the embeddings of all fields in this chip
-            fembs = self.forward_pixels_embeddings_for_fields(x,  field_ids[i] )
+            _,fembs = self.forward_pixels_embeddings_for_fields(x,  field_ids[i] )
 
             # compute similarity of neighbour and distant months
             for femb in fembs:
@@ -384,6 +357,90 @@ class RadiantEarth_XBlock_FieldEmbeddings(RadiantEarth_XBlock_Base):
         
         return {'loss': loss, 'nn_sims': nn_sims, 'dd_sims': dd_sims}
 
+    @classmethod
+    def add_model_specific_args(cls, parent_parser):
+
+        parent_parser = super().add_model_specific_args(parent_parser)
+        parser = ArgumentParser(parents=[parent_parser], add_help=False)
+        parser.add_argument('--neighbour_months', type=int, default=2)
+        return parser
+
+class RadiantEarth_XBlock_FieldEmbeddings_SupervisedClassifier(RadiantEarth_XBlock_FieldEmbeddings):
+    
+    def __init__(self, *args, **kwargs):
+
+        super().__init__(*args, **kwargs)
+        
+        self.cc1 = nn.Conv1d(16, 32, kernel_size=3, padding=1)
+        self.cc2 = nn.Conv1d(32, 64, kernel_size=3, padding=1)
+        self.cc3 = nn.Conv1d(64, 32, kernel_size=3, padding=1)
+        self.cc4 = nn.Conv1d(32, 1, kernel_size=3, padding=1)
+        self.fcx1 = nn.Linear(self.hparams.embedding_size, 128)
+        self.fcx2 = nn.Linear(128, 128)
+        self.fcx3 = nn.Linear(128, 9)
+
+        self.loss_fn = torch.nn.CrossEntropyLoss()
+
+    def get_field_labels(self, field_ids, labels ):
+
+        fids = torch.unique(field_ids)
+        fids = fids[fids!=0]    
+
+        tlabels = labels.type(torch.float32)
+        
+        flabels = []
+
+        for fid in fids:
+            flabels.append(torch.mean(tlabels[field_ids==fid]))
+        
+        return fids, torch.round(torch.stack(flabels)).type(torch.long)
+
+    def forward(self, x, field_ids):
+
+        fids, fembs = self.forward_pixels_embeddings_for_fields(x, field_ids)
+
+        xe = self.cc1(fembs)
+        xe = self.activation(xe)
+        xe = self.cc2(xe)
+        xe = self.activation(xe)
+        xe = self.cc3(xe)
+        xe = self.activation(xe)
+        xe = self.cc4(xe)
+        xe = self.activation(xe)
+        xe = xe.view(-1, xe.shape[-1])
+        xe = self.fcx1(xe)
+        xe = self.activation(xe)
+        xe = self.fcx2(xe)
+        xe = self.activation(xe)
+        logits = self.fcx3(xe)
+        
+        return fids, logits
+
+    def compute_loss(self, batch, batch_idx):
+        
+        blen = len(batch['chip'])
+        c = batch['chip'].type(torch.float32)
+        f = batch['field_ids']
+        l = batch['labels']    
+        
+        loss = 0
+        
+        for idx in range(blen):
+            x = [self.xblock_encoder(c[i]) for i in range(blen)]        
+            
+            lfids, flabels = self.get_field_labels( f[idx], l[idx])
+            
+            ffids, flogits = self(x[idx], f[idx])
+            
+            # verify labels and embeddings are lined up
+            assert torch.all(ffids==lfids)        
+            
+            loss += self.loss_fn(flogits, flabels-1)
+            
+        loss /= blen
+        
+        return {'loss': loss}
+
 
 class RadiantEarth_XBlock_Segmenter(RadiantEarth_XBlock_Base):
     
@@ -395,20 +452,15 @@ class RadiantEarth_XBlock_Segmenter(RadiantEarth_XBlock_Base):
         self.w[0] = 0
 
         self.loss_fn = torch.nn.CrossEntropyLoss(weight=self.w)
-        assert self.n_channels == 13*8
+        assert self.hparams.n_channels == 12*16
     
     def get_xblock_config(self):
-        return dict(
-            in_channels=self.n_channels,
-            out_channels=10, # number of classes
-            bypass_channels=3*self.xblock_channels//4,
-            stem_channels=self.xblock_channels,
-            block_channels=[self.xblock_channels]*self.xblock_nblocks,
-            block_n_channels=self.xblock_channels//2,
-            pool=None,
-            flatten=False,
-        )    
-    
+
+        conf = super().get_xblock_config()
+        conf['out_channels'] = 10
+
+        return conf
+
     def compute_loss(self, batch, batch_idx):
         
         # arrange all timesteps and bands as bands
@@ -434,20 +486,15 @@ class RadiantEarth_XBlock_Segmenter_Revisits(RadiantEarth_XBlock_Base):
 
         self.loss_fn = torch.nn.CrossEntropyLoss(weight=self.w)
 
-        assert self.n_channels == 13, "only 13 channels allowed in a revisit encoding"
+        assert self.hparams.n_channels == 12, "only 13 channels allowed in a revisit encoding"
     
     def get_xblock_config(self):
-        return dict(
-            in_channels=self.n_channels,
-            out_channels=10, # number of classes
-            bypass_channels=3*self.xblock_channels//4,
-            stem_channels=self.xblock_channels,
-            block_channels=[self.xblock_channels]*self.xblock_nblocks,
-            block_n_channels=self.xblock_channels//2,
-            pool=None,
-            flatten=False,
-        )    
-    
+
+        conf = super().get_xblock_config()
+        conf['out_channels'] = 10
+
+        return conf
+ 
     def compute_loss(self, batch, batch_idx):
         
         # forward all revisits in the batch
@@ -471,16 +518,11 @@ class RadiantEarth_XBlock_Segmenter_Revisits(RadiantEarth_XBlock_Base):
 
 class RadiantEarth_XBlock_Segmenter_FieldAccuracyLoss(RadiantEarth_XBlock_Base):
     def get_xblock_config(self):
-        return dict(
-            in_channels=self.n_channels,
-            out_channels=10, # number of classes
-            bypass_channels=3*self.xblock_channels//4,
-            stem_channels=self.xblock_channels,
-            block_channels=[self.xblock_channels]*self.xblock_nblocks,
-            block_n_channels=self.xblock_channels//2,
-            pool=None,
-            flatten=False,
-        )    
+
+        conf = super().get_xblock_config()
+        conf['out_channels'] = 10
+
+        return conf  
     
     def compute_loss(self, batch, batch_idx):
         
@@ -515,7 +557,7 @@ class RadiantEarth_XBlock_Segmenter_FieldAccuracyLoss(RadiantEarth_XBlock_Base):
 
 class RadiantEarth_XBlock_IntraTimeStepSimilarity(RadiantEarth_XBlock_Base):
     
-    def __init__(self, quantiles_to_separate, *args, **kwargs):
+    def __init__(self, *args, **kwargs):
         """
         quantiles_to_separate: list of intervals for quantiles, 
                                for example "0,10::90,100" or "0,10::40,60::90,100"
@@ -531,20 +573,9 @@ class RadiantEarth_XBlock_IntraTimeStepSimilarity(RadiantEarth_XBlock_Base):
             except:
                 raise ValueError("invalid quantile intervals spec")
 
-        self.arg_qntls = parse_quantile_intervals(quantiles_to_separate)   
+        self.arg_qntls = parse_quantile_intervals(self.hparams.quantiles_to_separate)   
 
 
-    def get_xblock_config(self):
-        return dict(
-            in_channels=self.n_channels,
-            out_channels=self.xblock_out_channels, 
-            bypass_channels=3*self.xblock_channels//4,
-            stem_channels=self.xblock_channels,
-            block_channels=[self.xblock_channels]*self.xblock_nblocks,
-            block_n_channels=self.xblock_channels//2,
-            pool=None,
-            flatten=False,
-        )    
     
     def compute_loss(self, batch, batch_idx):
         # assumes batch shape: [batch_size, timesteps, bands, H, W]
@@ -588,3 +619,13 @@ class RadiantEarth_XBlock_IntraTimeStepSimilarity(RadiantEarth_XBlock_Base):
         rloss = {f"pdiff_{k}":v for k,v in zip(self.arg_qntls, pdiffs)}
         rloss['loss'] = loss
         return rloss
+
+
+    @classmethod
+    def add_model_specific_args(cls, parent_parser):
+
+        parent_parser = super().add_model_specific_args(parent_parser)
+
+        # whatever is not on this list can be specified through 'other_args' string json
+        parser = ArgumentParser(parents=[parent_parser], add_help=False)
+        parser.add_argument('--quantiles_to_separate', type=str, default="0,10::90,100")

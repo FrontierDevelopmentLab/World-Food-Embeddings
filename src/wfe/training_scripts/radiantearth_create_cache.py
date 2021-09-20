@@ -4,22 +4,24 @@ from wfe.datamodules import radiant_earth_transforms  as retransforms
 import psutil
 from loguru import logger
 
-def create_cache():
+def create_cache(target='test'):
+    assert target in ['train', 'test'], f"invalid target {target}"
+
     basedir="/wfe/data/rearth"
-    ctrain = redata.RadiantEarthSourceDataset('/wfe/data/rearth', 'test', chipid_prefix="TS")
+    ctrain = redata.RadiantEarthSourceDataset('/wfe/data/rearth', target, chipid_prefix="TR" if target=="train" else "TS") 
 
     from torchvision.transforms import Compose
     cache_preprocess = Compose(
         [
             retransforms.ItemRemoveCloudyTimesteps(),
-            retransforms.ItemMedianPerMonth(),
+            retransforms.ItemMedianPerMonthPeriod(periods_per_month=2),
             retransforms.ItemFillMissingMonths()
         ],
     )
 
     rdm = redatamodule.RadiantEarthDataModule(
                 radiant_earth_source_dataset=ctrain,
-                cache_path=f"{basedir}/cache/test",
+                cache_path=f"{basedir}/cache/{target}",
                 cache_jobs=5,
                 generate_cache=True,
                 cache_preprocess = cache_preprocess

@@ -37,14 +37,40 @@ class ItemMedianPerMonth:
         item['timesteps'] = np.r_[kt]
         return item
 
+class ItemMedianPerMonthPeriod:
+
+    def __init__(self, periods_per_month):
+        self.periods_per_month = periods_per_month
+
+    def __call__(self, item: dict):
+        km = []
+        kt = []
+        for m in months:
+
+            mt = [i.startswith(m) for i in item['timesteps']]
+            
+            idxs = np.argwhere(mt)[:,0]
+            idxs_sets = np.array_split(idxs, self.periods_per_month)
+            for n,idx_set in enumerate(idxs_sets):
+                if len(idx_set)>0:
+                    km.append(np.median(item['chip'][idx_set], axis=0).astype(int))
+                    kt.append(f"{m}_P{n:02d}")
+                else:
+                    km.append(np.zeros(item['chip'].shape[1:]).astype(int))
+                    kt.append("None")
+                
+        item['chip'] = np.r_[km]
+        item['timesteps'] = np.r_[kt]
+        return item
+
 class ItemFillMissingMonths:
     """
-    fills missing months with the img from the previously non empty month
+    fills missing months interpolating prevs and next
     """
 
     def __call__(self, item: dict):
 
-        ts = item['timesteps']
+        ts = np.r_[[i.lower() for i in item['timesteps']]]
 
         if np.alltrue(ts=="none"):
             print(f"warning chip {item['chip_id']} has no valid moth")
@@ -52,23 +78,34 @@ class ItemFillMissingMonths:
 
         # set first month in case it is empty
         if ts[0]=="none":
-            idx = np.argwhere(ts!="none")[0]
+            idx = np.argwhere(ts!="none")[0][0]
             item['chip'][0] = item['chip'][idx]
-            ts[0] = months[0]
+            ts[0] = ts[idx]
             print (f"filling timestep at position zero from position {idx} on chip {item['chip_id']}")
-            
-        # if any month is missing copy the previous one
-        for i in range(1, len(ts)):
+           
+        # set last month in case it is empty
+        if ts[-1]=="none":
+            idx = np.argwhere(ts!="none")[-1][0]
+            item['chip'][-1] = item['chip'][idx]
+            ts[-1] = ts[idx]
+            print (f"filling timestep at last position from position {idx} on chip {item['chip_id']}")        
+        
+        # if any month is missing interpolate prev and next
+        for i in range(len(ts)):
             if ts[i]=="none":
-                item['chip'][i] = item['chip'][i-1]
-                ts[i] = months[i]
-
+                prevt = np.argwhere(ts[:i]!='none')[:,0][-1]
+                nextt = np.argwhere(ts[i+1:]!='none')[:,0][0]+i+1
+                # iterpolate prev and next
+                item['chip'][i] = ((item['chip'][prevt] + item['chip'][nextt])/2).astype(int)        
+                ts[i] = ts[prevt]
+                
+        item['timesteps'] = ts
         return item
 
 class ItemFixTypes:
 
     def __call__(self, item: dict):
-        item['timesteps'] = np.r_[[int(i[5:7]) if i!="none" else -1 for i in item['timesteps']]].astype(np.uint8)
+        item['timesteps'] = np.arange(len(item['timesteps'])).astype(np.uint8)
         item['field_ids'] = item['field_ids'].astype(np.int64)
         if 'timesteps_withno_clouds':
             del(item['timesteps_withno_clouds'])
@@ -302,4 +339,116 @@ class ItemAddEmbedding:
             with open(fname, "rb") as f:
                 item['pixel_embedding'] = pickle.load(f)
             
+        return item
+
+
+
+def aggregate_pixels_features(pixels, field_ids=None, fid=None, add_revisits_deltas=True, add_band_deltas=True, agg = [np.mean]):
+    
+    """
+    computes deltas, linearizes pixels, applies mask and aggregates pixel features
+    pixels: [revisits x bands x H x W] of pixel values
+    fields: [H x W] of field_id values
+    
+    output: [1xfeatures]
+    """
+    
+
+    linearize_first_ndims = lambda x, n: x.reshape(-1, *x.shape[n:])
+    linearize_to_2d = lambda x,n: x.reshape(-1, np.product(x.shape[n:]))
+
+
+    fpixels = linearize_first_ndims(pixels, n=2)
+
+    if add_revisits_deltas:
+        pixels_tdiffs = pixels[1:] - pixels[:-1]      # diffs between consecutive timesteps
+#        pixels_tdiffs2 = pixels_tdiffs[1:] - pixels_tdiffs[:-1]        
+#        pixels_tdiffssq = (pixels[1:] - pixels[:-1])**2      # diffs between consecutive timesteps
+        fpixels = np.vstack( 
+            [
+               fpixels,
+               linearize_first_ndims(pixels_tdiffs, n=2),
+#               linearize_first_ndims(pixels_tdiffs2, n=2),
+#               linearize_first_ndims(pixels_tdiffssq, n=2)
+            ]
+        )        
+
+    if add_band_deltas:
+        pixels_bdiffs = pixels[:,1:] - pixels[:,:-1]  # diffs between consecutive bands
+        fpixels = np.vstack( 
+            [
+              fpixels,
+              linearize_first_ndims(pixels_bdiffs, n=2),
+            ]
+        )        
+
+    fpixels = linearize_to_2d(fpixels, n=1).T
+
+    if field_ids is not None and fid is not None:
+        fmask = field_ids.copy()
+        fmask[fmask!=fid]=0
+        fmask[fmask==fid]=1
+        fmask = fmask.reshape(-1)
+
+        fpixels = fpixels[fmask==1]
+    
+    # aggregate all
+    fagg = np.hstack([op(fpixels, axis=0) for op in agg])
+    
+    return fagg 
+
+
+class ItemAggregatePixelFeaturesPerField:
+    
+    def __init__(self, pixels_key='chip', add_revisits_deltas=True, add_band_deltas=True, agg = [np.mean]):
+        self.add_revisits_deltas = add_revisits_deltas
+        self.add_band_deltas = add_band_deltas
+        self.agg = agg
+        self.pixels_key = pixels_key
+        
+    def __call__(self, item: dict):
+        
+        pixels = item[self.pixels_key]
+        field_ids = item['field_ids']
+
+        fids = np.unique(field_ids)
+        fids = fids[fids!=0]
+        
+        ffeatures = {}
+        for fid in fids:
+            feats = aggregate_pixels_features(
+                            pixels, 
+                            field_ids=field_ids, 
+                            fid=fid, 
+                            add_revisits_deltas=self.add_revisits_deltas, 
+                            add_band_deltas=self.add_band_deltas, 
+                            agg=self.agg
+                    )        
+
+            ffeatures[fid] = feats
+
+        item[f'fields_{self.pixels_key}_features'] = ffeatures
+        return item
+
+class ItemAddFieldInfo:
+    
+    def __call__(self, item: dict):
+        
+        field_ids = item['field_ids']
+        labels    = item['labels']
+
+        fids = np.unique(field_ids)
+        fids = fids[fids!=0]
+        
+        finfo = {}
+        
+        for fid in fids:
+            finfo[fid] = {
+                'pixel_area': np.sum(field_ids==fid),
+                'chip_id': item['chip_id'],
+                'label': int(np.round(np.mean(labels[field_ids==fid]),0))
+            }
+            
+        item['fields_info'] = finfo
+        
         return item

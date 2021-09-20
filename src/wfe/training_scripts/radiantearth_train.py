@@ -16,7 +16,7 @@ from pytorch_lightning.plugins import DDPPlugin
 from pytorch_lightning.loggers import WandbLogger
 
 from wfe.datamodules import radiant_earth_transforms  as retransforms
-from wfe.models.radiant_earth import xblockre
+from wfe.models.radiant_earth import xblockre, fieldclassifier
 import wfe.datamodules.radiant_earth_datamodule as redatamodule
 
 warnings.filterwarnings("ignore")
@@ -32,19 +32,25 @@ warnings.filterwarnings("ignore")
 
 if __name__ == '__main__':
 
+    # load args definition from specified class
+    parser = ArgumentParser()
+    parser.add_argument('--remodel_class', type=str, default='RadiantEarth_XBlock_Segmenter')
+    args,_ = parser.parse_known_args()
+
+    # now all the args
     parser = ArgumentParser()
     parser = Trainer.add_argparse_args(parser)
-    parser = xblockre.RadiantEarth_XBlock_Base.add_model_specific_args(parser)
+    parser = eval(f"{args.remodel_class}.add_model_specific_args(parser)")
     parser = ArgumentParser(
         parents=[parser],
         conflict_handler='resolve',
         add_help=False,
     )
-    parser.add_argument('--gpus', type=int, default=1)
+    parser.add_argument('--gpus', type=str, default="0")
     parser.add_argument('--cache_path', type=str, default = None)
 
     parser.add_argument('--remodel_class', type=str, default='RadiantEarth_XBlock_Segmenter')
-    parser.add_argument('--selected_bands', type=str, default='B01,B02,B03,B04')
+    parser.add_argument('--selected_bands', type=str, default='B01,B02,B03,B04,B05,B06,B07,B08,B8A,B09,B11,B12')
 
     parser.add_argument('--other_args', type=str, default="{}")
 
@@ -84,12 +90,32 @@ if __name__ == '__main__':
     model_basename = f"{args.remodel_class}_{datestr}_{args.prefix_id}"
     checkpoints_dir = f'./radiantearth_checkpoints'
 
-    model_init_str = f"xblockre.{args.remodel_class}(**json.loads(args.other_args),**vars(args))"
+    model_init_str = f"{args.remodel_class}(**json.loads(args.other_args),**vars(args))"
     model = eval(model_init_str)
 
+
+    # try load pretrained xblock_encoder
+    """
+    model_args_path = '/home/rlx/World-Food-Embeddings/radiantearth_checkpoints/RadiantEarth_XBlock_FieldEmbeddings_2021-09-17_02:54__wfe_data_rearth_cache_xtrain_args.pkl'
+    model_path      = '/home/rlx/World-Food-Embeddings/radiantearth_checkpoints/RadiantEarth_XBlock_FieldEmbeddings_2021-09-17_02:54__wfe_data_rearth_cache_xtrain.ckpt'
+
+    tmodel = xblockre.load_model(model_args_path, model_path, map_location='cuda:0')
+    model.xblock_encoder.load_state_dict(tmodel.xblock_encoder.state_dict())
+    model.fc1.load_state_dict(tmodel.fc1.state_dict())
+    model.fc2.load_state_dict(tmodel.fc2.state_dict())
+
+    for param in list(model.xblock_encoder.parameters()) + list(model.fc1.parameters()) + list(model.fc2.parameters()):
+        param.requires_grad = False    
+
+    print ("---------- loaded pretrained model ------------")
+    print ("weights checksum xblock", np.sum([param.sum().cpu().detach().numpy() for _, param in model.xblock_encoder.named_parameters()]))
+    print ("weights checksum fc1   ", np.sum([param.sum().cpu().detach().numpy() for _, param in model.fc1.named_parameters()]))
+    print ("weights checksum fc2   ", np.sum([param.sum().cpu().detach().numpy() for _, param in model.fc2.named_parameters()]))
+    print ("-----------------------------------------------")
+
+    """
     with open(f"{checkpoints_dir}/{model_basename}_args.pkl", "wb") as f:
         pickle.dump([json.loads(args.other_args), vars(args)], f)
-
 
     if args.debug:
         checkpoint_callback = None
@@ -111,7 +137,7 @@ if __name__ == '__main__':
 
     trainer = Trainer.from_argparse_args(
         args,
-        gpus = [5,6,7],
+        gpus = [int(i) for i in args.gpus.split(",")],
         logger=wandb_logger,
         limit_train_batches=1.,
         log_every_n_steps=1,
