@@ -40,3 +40,13 @@ def get_bbox_tensor(fi, val):
     c1 = idxs.min(axis=0).values
     c2 = idxs.max(axis=0).values + 1
     return [c1, c2]
+
+
+def cross_entropy(probs, target, eps=1e-5):
+    """
+    probs: array of size [n_predictions, n_classes]
+    target: array of size [n_predictions] with the class predictions
+    eps: small value added for numerica stability
+    returns: mean log loss
+    """
+    return -np.mean([np.log(p[l] + eps) for p,l in zip(probs, target)])

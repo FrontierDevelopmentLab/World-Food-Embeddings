@@ -1,0 +1,197 @@
+from torch import nn
+import numpy as np
+from loguru import logger
+import torch
+
+T = torch.Tensor
+N = lambda x: x.cpu().detach().numpy()
+
+class MLPBase(nn.Module):
+
+    def __init__(self, learning_rate = 0.001, L2coef = 0.0005):
+        super().__init__()
+
+        self.softmax = nn.Softmax(dim=1)
+        self.learning_rate = learning_rate
+        self.L2coef = L2coef
+        self.optim = None
+
+    def optimizer(self):
+        if self.optim is None:
+            self.optim = torch.optim.AdamW(self.parameters(), lr=self.learning_rate, weight_decay=0.001)
+
+        return self.optim
+
+    def predict_proba(self, x):
+        if type(x)!=T:
+            device = self.device()
+            x = T(x).to(device)
+
+        return self.softmax(self.forward(x))
+
+    def forward(self, x):
+        raise NotImplementedError
+
+    def device(self):
+        return list(self.parameters())[0].device
+
+    def compute_loss(self, x, y):
+        loss = self.loss_fn(self.forward(x), y)
+        loss += self.L2coef * torch.stack([(i).abs().sum() for i in self.fc.parameters()]).mean()
+        return loss        
+
+    def fit(self, x, y, valx=None, valy=None, batch_size=50, epochs=10, shuffle=True):
+
+        optim = self.optimizer()
+
+        if type(x)!=T:
+            device = self.device()
+            x = T(x).to(device)
+            y = T(y).to(device).long()
+
+        if valx is not None and type(valx)!=T:
+            device = self.device()
+            valx = T(valx).to(device)
+            valy = T(valy).to(device).long()
+
+
+        self.tloss = []
+        self.vloss = []
+        step = 1
+        for epoch in range(epochs):
+            print (f"epoch {epoch+1:3d}",end=" ", flush=True)
+
+            if shuffle:
+                idxs = np.array_split(np.random.permutation(len(x)),len(x)//batch_size)
+            else:
+                idxs = np.array_split(range(len(x)),len(x)//batch_size)
+
+            for i in range(len(idxs)):
+                idx = T(idxs[i]).long()
+                bx, by = x[idx], y[idx]
+
+                optim.zero_grad()
+                loss = self.compute_loss(bx, by)
+                loss.backward()
+                optim.step()
+                self.tloss.append([epoch, step, N(loss)])
+                step += 1
+
+            logs = f"loss {np.mean([i[-1] for i in self.tloss[-len(x)//batch_size:]]):.5f} "\
+                    +f" params sum {N(torch.stack([i.abs().sum() for i in self.parameters()]).sum()):.6f} "\
+                    +"grads "+" ".join([f"{(N(torch.abs(i.grad).mean())):.5f}" for i in self.parameters()])
+
+            if valx is not None and valy is not None:
+                with torch.no_grad():
+                    val_loss = self.compute_loss(valx, valy)
+                self.vloss.append([epoch, step, N(val_loss)])
+                logs  += f" val_loss {val_loss:.5f}"
+
+            print (logs)
+
+        self.tloss = np.r_[self.tloss]
+        self.vloss = np.r_[self.vloss]
+
+class MLPonFieldsAggregation(MLPBase):
+
+    def __repr__(self):
+        return f"input {self.input_features}, hidden {self.hidden_layer_sizes}, " +\
+               f"nclasses {self.num_classes}, " +\
+               f"lr {self.learning_rate}, L2 {self.L2coef}, "+\
+               f"device {self.device()}"  
+
+    def __init__(self, input_features, num_classes, hidden_layer_sizes,
+                 *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        self.input_features = input_features
+        self.num_classes = num_classes
+        self.hidden_layer_sizes = hidden_layer_sizes
+
+        self.fc = [nn.Linear(input_features, hidden_layer_sizes[0])] + \
+                  [nn.Linear(hidden_layer_sizes[i], hidden_layer_sizes[i+1]) \
+                   for i in range(len(hidden_layer_sizes)-1)] + \
+                  [nn.Linear(hidden_layer_sizes[-1], num_classes)]
+
+        self.fc = nn.ModuleList(self.fc)
+
+        self.act = nn.ReLU()
+        
+        self.loss_fn = nn.CrossEntropyLoss()
+            
+    def forward(self, x):
+        for f in self.fc[:-1]:
+            x = self.act(f(x))        
+        logits = self.fc[-1](x)
+        return logits
+    
+
+class PixelConvolutionsClassifier(MLPBase):
+    
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+                
+        n_channels = 1
+        h , w = 16, 12
+        
+        p1_channels = 10
+        p1_kernel = 10
+        p1_nlayers = 2
+
+        p2_channels = 32
+        p2_kernel  = 10
+        p2_nlayers  = 1
+
+        fc_layer_size = 128
+        fc_nlayers = 2
+                
+        num_classes = 9
+            
+        self.activation = nn.ReLU()
+        self.activation = nn.LeakyReLU()
+        self.flat = nn.Flatten()
+        
+        self.p1 = nn.ModuleList([nn.Conv2d(in_channels=(n_channels if i==0 else p1_channels), 
+                                      out_channels=p1_channels, 
+                                      kernel_size=p1_kernel, 
+                                      padding=p1_kernel//2) \
+                            for i in range(p1_nlayers)] )
+
+        self.p2 = nn.ModuleList([nn.Conv2d(in_channels=(p1_channels if i==0 else p2_channels), 
+                                      out_channels=p2_channels, 
+                                      kernel_size=p2_kernel, 
+                                      padding = p1_kernel//2,
+                                      stride=2) \
+                            for i in range(p2_nlayers)] )
+
+        # forward some sample to obtain the shape of the output of the conv layers
+        x = torch.rand((10,n_channels, h, w))
+        coutput_shape = self.forward_convs(T(x)).shape
+        input_features = np.product(coutput_shape[1:])
+
+        self.fc = nn.ModuleList([nn.Linear(in_features = input_features if i==0 else fc_layer_size, out_features=fc_layer_size ) \
+                            for i in range(fc_nlayers)])
+        
+        self.fc_out = nn.Linear(fc_layer_size, num_classes)
+
+        self.optim = torch.optim.AdamW(self.parameters(), lr=self.learning_rate, weight_decay=0.001)
+        self.loss_fn = nn.CrossEntropyLoss()        
+        
+    def forward_convs(self, x):
+        
+        for p in self.p1:
+            x = self.activation(p(x))
+
+        for p in self.p2:
+            x = self.activation(p(x))
+        
+        return x
+    
+    def forward(self, x):
+        x = self.forward_convs(x)
+        x = self.flat(x)
+
+        for f in self.fc:
+            x = self.activation(f(x))
+        logits = self.fc_out(x)
+        return logits
