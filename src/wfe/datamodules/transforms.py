@@ -404,13 +404,9 @@ class ItemBands:
 
     def __call__(self, item: dict) -> dict:
         chip = item['chip']
-        mask = item['mask']
-        perc = item['perc']
 
         # Assuming patch is zarr
-        item['chip'] = chip[:, self._bands]
-        item['mask'] = mask[:, self._bands]
-        item['perc'] = perc[:, self._bands]
+        item['chip'] = chip[self._bands]
         return item
 
 

@@ -107,6 +107,9 @@ class ItemFixTypes:
     def __call__(self, item: dict):
         item['timesteps'] = np.arange(len(item['timesteps'])).astype(np.uint8)
         item['field_ids'] = item['field_ids'].astype(np.int64)
+        item['label'] =item['labels'].copy()
+        
+        del item['labels']
         if 'timesteps_withno_clouds':
             del(item['timesteps_withno_clouds'])
         return item
