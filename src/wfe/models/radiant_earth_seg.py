@@ -122,7 +122,7 @@ class RadiantEarthSegment(LightningModule):
             pred, labels.long(),
         )  # fields_cross_entropy(pred, labels, field_ids)  #
         mask = labels != 0
-        labels = (labels[mask] - 1).unsqueeze(0)
+        labels = (labels[mask]).unsqueeze(0)
         field_ids = field_ids[mask].unsqueeze(0)
         pred = pred.transpose(0, 1)[:, mask].unsqueeze(0)
 
