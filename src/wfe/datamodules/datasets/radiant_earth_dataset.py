@@ -7,7 +7,7 @@ import tarfile
 from pathlib import Path
 from typing import Callable
 from typing import Optional
-
+from skimage.exposure import rescale_intensity
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -31,6 +31,7 @@ class RadiantEarthCachedDataset(Dataset):
 
     def __getitem__(self, index: int):
         item = decompress_pickle(self.chip_files[index])
+        item['chip'] = rescale_intensity(item['chip'], out_range=np.uint8)
         item['field_ids'] = item['field_ids'].astype(np.int32)
         if self.transform is not None:
             item = self.transform(item)
