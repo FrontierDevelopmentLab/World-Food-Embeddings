@@ -177,6 +177,12 @@ class CreateLRandHR:
         item['hr'] = hr
         return item
 
+class ItemNoFieldToZero:
+    """Converts numpy arrays to tensors all with the same type."""
+
+    def __call__(self, item: dict):
+        item["chip"][:,item["field_ids"] == 0] = 0
+        return item
 
 class ItemToTensor:
     """Converts numpy arrays to tensors all with the same type."""

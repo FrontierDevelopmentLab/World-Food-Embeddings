@@ -1,45 +1,34 @@
 from argparse import ArgumentParser
 
 import torch
-import torch.nn as nn
-import torchmetrics
-from kornia.losses import focal_loss
 from pl_bolts.models.vision.unet import UNet
 from pytorch_lightning import LightningModule
-from torch.nn import BCEWithLogitsLoss
-from torch.nn import CrossEntropyLoss
 from torch.nn.functional import cross_entropy
+from torch.nn.modules.loss import CrossEntropyLoss
 
 
-def fields_cross_entropy(chip, labels, field_ids):
-    # chip -> (B, C, H, W) donde C es 10 (los labels) (1,9, Mask)
-    # labels -> (B, H, W) (1, Mask)
-    # field_ids -> (B, H, W) (1, Mask)
-    # primero tengo que extraer los campos
-    fields, f_labels = extract_fields(
-        chip.squeeze(),
-        labels.squeeze(),
-        field_ids.squeeze(),
-    )
-    # fields -> List[(mC, fH, fW)] donde mC es el avg de los labels para ese field.
-    # f_label -> List[L] scalar repreenting the label for that field
-    return cross_entropy(fields, f_labels.long())
-
-
-def extract_fields(chips, labels, field_ids):
+def fields_cross_entropy(preds, labels, field_ids, reduce=torch.median):
+    # chip -> (C, N)
+    # labels -> (N)
+    # field_ids -> (N)
     fields = []
     field_labels = []
 
     for fid in torch.unique(field_ids):
-        if fid != 0:
-            mask = field_ids == fid
-            field = chips[:, mask]  # torch.masked_select(chip, mask)
-            label = labels[mask].max()
-            # field = field.reshape(10, -1)
-            field_preds = field.mean(axis=1)
-            fields.append(field_preds)
-            field_labels.append(label)
-    return torch.stack(fields), torch.stack(field_labels)
+        assert fid != 0
+        mask = field_ids == fid
+        field = preds[:, mask]
+        label = labels[mask].max()
+        # field = field.reshape(10, -1)
+        # field = torch.softmax(field, 1)
+
+        field_preds = reduce(field, axis=1)
+        # print(f"Field_preds {fid}", torch.softmax(field_preds,-1))
+        fields.append(field_preds)
+        field_labels.append(label)
+    fields = torch.stack(fields)
+    field_labels = torch.stack(field_labels)
+    return cross_entropy(fields.transpose(1,0).unsqueeze(0), field_labels.long().unsqueeze(0),reduce=None)
 
 
 class RadiantEarthSegment(LightningModule):
@@ -51,7 +40,8 @@ class RadiantEarthSegment(LightningModule):
         num_layers: int = 5,
         features_start: int = 64,
         bilinear: bool = False,
-        pre_model: nn.Module = None,
+        criterion: str = "field_cross_entropy",
+        field_reducer=torch.mean,
         **kwargs,
     ):
         """
@@ -75,11 +65,11 @@ class RadiantEarthSegment(LightningModule):
         self.features_start = features_start
         self.bilinear = bilinear
         self.lr = lr
-        self.pre_model = pre_model
+        self.CE = CrossEntropyLoss()
 
-        # CrossEntropyLoss(weight=torch.Tensor([1.16099583, 0.69559628, 1.22305057, 0.39957159, 1.18967825,
-        self.criterion = focal_loss
-        #    1.17309686, 0.90341817, 6.47006833, 2.34590941]))  # fields_cross_entropy
+        self.criterion = criterion
+        self.field_reducer = field_reducer
+
         self.net = UNet(
             num_classes=num_classes,
             input_channels=input_channels,
@@ -92,45 +82,81 @@ class RadiantEarthSegment(LightningModule):
         return self.net(x)
 
     def training_step(self, batch, batch_nb):
-        chip = batch["chip"]
-        labels = batch["labels"]  # (B, 1, H, W)
-        field_ids = batch["field_ids"]
+        chip = batch["chip"]  # (B, C, H, W)
+        labels = batch["labels"]  # (B, H, W)
+        field_ids = batch["field_ids"]  # (B, H, W)
 
-        pred = self(chip)
+        # set to 0 where there are no field data
+        mask = field_ids != 0
 
-        mask = labels != 0
-        labels = (labels[mask] - 1).unsqueeze(0)
-        field_ids = field_ids[mask].unsqueeze(0)
-        pred = pred.transpose(0, 1)[:, mask].unsqueeze(0)
+        B, _, H, W = chip.shape
 
-        loss = self.criterion(
-            torch.softmax(pred, -1),
-            labels.long(),
-        )  # fields_cross_entropy(pred, labels, field_ids)  #
+        preds = self(chip)  # B, C, H, W
+
+        # Get fields for field_cross_entropy
+        # as labels[mask] has no 0 the classes range from 1 to 9
+        # so we can rest one to put it on range 0 to 8
+        masked_labels = labels[mask]
+        masked_preds = preds.view(self.num_classes, B, H, W)[:, mask]
+        masked_field_ids = field_ids[mask]
+
+        if self.criterion == "field_cross_entropy":
+            f_loss = fields_cross_entropy(
+                masked_preds, masked_labels, masked_field_ids, reduce=self.field_reducer
+            )
+            loss = f_loss
+        else:
+            # remove the 0 of masked preds
+            f_loss = fields_cross_entropy(
+                masked_preds,
+                masked_labels,
+                masked_field_ids,
+                reduce=self.field_reducer,
+            )
+            loss = self.CE(preds, labels.long())
 
         self.log("train/loss", loss, prog_bar=True)
+        self.log("train/f_loss", f_loss, prog_bar=True)
 
         return loss
 
     def validation_step(self, batch, batch_idx):
-        chip = batch["chip"]
-        labels = batch["labels"].long()  # (B, 1, H, W)
-        field_ids = batch["field_ids"]
+        chip = batch["chip"]  # (B, C, H, W)
+        labels = batch["labels"]  # (B, H, W)
+        field_ids = batch["field_ids"]  # (B, H, W)
 
-        pred = self(chip)
+        # set to 0 where there are no field data
+        mask = field_ids != 0
 
-        mask = labels != 0
-        labels = (labels[mask]).unsqueeze(0)
-        field_ids = field_ids[mask].unsqueeze(0)
-        pred = pred.transpose(0, 1)[:, mask].unsqueeze(0)
-        loss = self.criterion(
-            torch.softmax(pred, -1),
-            labels.long(),
-        )  # fields_cross_entropy(pred, labels, field_ids)  #
+        B, _, H, W = chip.shape
 
-        f_loss = fields_cross_entropy(pred, labels, field_ids)
+        preds = self(chip)  # B, C, H, W
+
+        # Get fields for field_cross_entropy
+        # as labels[mask] has no 0 the classes range from 1 to 9
+        # so we can rest one to put it on range 0 to 8
+        masked_labels = labels[mask]
+        masked_preds = preds.view(self.num_classes, B, H, W)[:, mask]
+        masked_field_ids = field_ids[mask]
+
+        if self.criterion == "field_cross_entropy":
+            f_loss = fields_cross_entropy(
+                masked_preds, masked_labels, masked_field_ids, reduce=self.field_reducer
+            )
+            loss = f_loss
+        else:
+            # remove the 0 of masked preds
+            f_loss = fields_cross_entropy(
+                masked_preds,
+                masked_labels,
+                masked_field_ids,
+                reduce=self.field_reducer,
+            )
+            loss = self.CE(preds, labels.long())
+
         self.log("val/loss", loss, prog_bar=True)
         self.log("val/f_loss", f_loss, prog_bar=True)
+
         return loss
 
     def configure_optimizers(self):

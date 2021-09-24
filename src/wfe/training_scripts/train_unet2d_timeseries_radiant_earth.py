@@ -15,10 +15,11 @@ from wfe.datamodules.datasets.sentinel_datasets import MEAN
 from wfe.datamodules.datasets.sentinel_datasets import STD
 from wfe.datamodules.sentinel_datamodule import SentinelDataModule
 from wfe.models.radiant_earth_seg import RadiantEarthSegment
+
 # from wfe.models.modules.moco2_module import Moco_v2
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     """
     ## 6 mins / patch
     python train_embeddings_3D.py --gpus -1 --batch_size 8 --num_workers 8 --cache_path /mnt/cache --online_val_every_n_epoch 4
@@ -35,17 +36,18 @@ if __name__ == '__main__':
 
     parser = SentinelDataModule.add_argparse_args(parser)
 
-    parser.add_argument('--run', default=None, type=str)
-    parser.add_argument('--project', default='default', type=str)
-    parser.add_argument('--visible_gpus', type=str, default=None)
-    parser.add_argument('--checkpoint_dir', default='checkpoints', type=str)
-    parser.add_argument('--input_channels', default=3, type=int)
-    parser.add_argument('--premodel_ckpt', default=None, type=str)
+    parser.add_argument("--run", default=None, type=str)
+    parser.add_argument("--project", default="default", type=str)
+    parser.add_argument("--visible_gpus", type=str, default=None)
+    parser.add_argument("--checkpoint_dir", default="checkpoints", type=str)
+    parser.add_argument("--input_channels", default=3, type=int)
+    parser.add_argument("--criterion", default="cross_entropy", type=str)
+    parser.add_argument("--num_classes", default=10, type=int)
     seg_encoder = None
     args = parser.parse_args()
-    os.environ['CUDA_VISIBLE_DEVICES'] = args.visible_gpus
+    os.environ["CUDA_VISIBLE_DEVICES"] = args.visible_gpus
 
-    model = RadiantEarthSegment(num_classes=10, **args.__dict__)
+    model = RadiantEarthSegment(**args.__dict__)
 
     print(args)
 
@@ -55,11 +57,12 @@ if __name__ == '__main__':
     transform = Compose(
         [
             wfetransforms.ItemBands([0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11]),
-            wfetransforms.ItemToTensor(['chip', 'labels', 'field_ids'], torch.float32),
+            wfetransforms.ItemNoFieldToZero(),
+            wfetransforms.ItemToTensor(["chip", "labels", "field_ids"], torch.float32),
             wfetransforms.ItemNormalize(
                 MEAN,
                 STD,
-                keys=['chip'],
+                keys=["chip"],
             ),
             # wfetransforms.Permute(
             #     keys=["chip"],
@@ -78,21 +81,21 @@ if __name__ == '__main__':
 
     run = args.run
 
-    wandb_logger = WandbLogger(name=run, project=args.project, entity='wfe')
+    wandb_logger = WandbLogger(name=run, project=args.project, entity="wfe")
 
     checkpoint_callback = ModelCheckpoint(
         dirpath=args.checkpoint_dir,
-        filename='{epoch}',
+        filename="{epoch}",
     )
 
     trainer = pl.Trainer.from_argparse_args(
         args,
-        accelerator='ddp',
+        accelerator="ddp",
         logger=wandb_logger,
         callbacks=[
             checkpoint_callback,
             LogImagePredictionsRadiantEarth(),
-            LearningRateMonitor(logging_interval='step'),
+            LearningRateMonitor(logging_interval="step"),
         ],
         plugins=[DDPPlugin(find_unused_parameters=False)],
         precision=args.precision,
