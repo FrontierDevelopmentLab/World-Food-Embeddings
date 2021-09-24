@@ -5,8 +5,8 @@ import torch.nn as nn
 import torchmetrics
 from pl_bolts.models.vision.unet import UNet
 from pytorch_lightning import LightningModule
-from torch.nn import BCEWithLogitsLoss, CrossEntropyLoss
-
+from torch.nn import BCEWithLogitsLoss
+from torch.nn import CrossEntropyLoss
 from torch.nn.functional import cross_entropy
 
 
@@ -16,7 +16,7 @@ def fields_cross_entropy(chip, labels, field_ids):
     # field_ids -> (B, H, W) (1, Mask)
     # primero tengo que extraer los campos
     fields, f_labels = extract_fields(
-        chip.squeeze(), labels.squeeze(), field_ids.squeeze()
+        chip.squeeze(), labels.squeeze(), field_ids.squeeze(),
     )
     # fields -> List[(mC, fH, fW)] donde mC es el avg de los labels para ese field.
     # f_label -> List[L] scalar repreenting the label for that field
@@ -87,9 +87,9 @@ class RadiantEarthSegment(LightningModule):
         return self.net(x)
 
     def training_step(self, batch, batch_nb):
-        chip = batch["chip"]
-        labels = batch["labels"]  # (B, 1, H, W)
-        field_ids = batch["field_ids"]
+        chip = batch['chip']
+        labels = batch['labels']  # (B, 1, H, W)
+        field_ids = batch['field_ids']
 
         pred = self(chip)
 
@@ -98,17 +98,16 @@ class RadiantEarthSegment(LightningModule):
         field_ids = field_ids[mask].unsqueeze(0)
         pred = pred.transpose(0, 1)[:, mask].unsqueeze(0)
 
-        loss = fields_cross_entropy(pred, labels, field_ids)#self.criterion(pred, labels.long())  # , field_ids)
-        
+        loss = fields_cross_entropy(pred, labels, field_ids)  # self.criterion(pred, labels.long())  # , field_ids)
 
-        self.log("train/loss", loss, prog_bar=True)
+        self.log('train/loss', loss, prog_bar=True)
 
         return loss
 
     def validation_step(self, batch, batch_idx):
-        chip = batch["chip"]
-        labels = batch["labels"].long()  # (B, 1, H, W)
-        field_ids = batch["field_ids"]
+        chip = batch['chip']
+        labels = batch['labels'].long()  # (B, 1, H, W)
+        field_ids = batch['field_ids']
 
         pred = self(chip)
 
@@ -119,8 +118,8 @@ class RadiantEarthSegment(LightningModule):
 
         loss = self.criterion(pred, labels)  # , field_ids)
         f_loss = fields_cross_entropy(pred, labels, field_ids)
-        self.log("val/loss", loss, prog_bar=True)
-        self.log("val/f_loss", f_loss, prog_bar=True)
+        self.log('val/loss', loss, prog_bar=True)
+        self.log('val/f_loss', f_loss, prog_bar=True)
         return loss
 
     def configure_optimizers(self):
@@ -132,28 +131,28 @@ class RadiantEarthSegment(LightningModule):
     def add_model_specific_args(parent_parser):
         parser = ArgumentParser(parents=[parent_parser], add_help=False)
         parser.add_argument(
-            "--lr",
+            '--lr',
             type=float,
             default=0.01,
-            help="adam: learning rate",
+            help='adam: learning rate',
         )
         parser.add_argument(
-            "--num_layers",
+            '--num_layers',
             type=int,
             default=5,
-            help="number of layers on u-net",
+            help='number of layers on u-net',
         )
         parser.add_argument(
-            "--features_start",
+            '--features_start',
             type=float,
             default=64,
-            help="number of features in first layer",
+            help='number of features in first layer',
         )
         parser.add_argument(
-            "--bilinear",
-            action="store_true",
+            '--bilinear',
+            action='store_true',
             default=False,
-            help="whether to use bilinear interpolation or transposed",
+            help='whether to use bilinear interpolation or transposed',
         )
 
         return parser

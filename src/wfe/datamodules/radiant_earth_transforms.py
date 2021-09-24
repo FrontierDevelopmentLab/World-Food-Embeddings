@@ -1,17 +1,19 @@
+import os
+import pickle
+from typing import List
 
 import numpy as np
-from typing import List
 from PIL import Image
 from skimage.filters import gaussian
 from torchvision import transforms
-import os, pickle
 
 months = ['2017-04', '2017-05', '2017-06', '2017-07', '2017-08', '2017-09', '2017-10', '2017-11']
+
 
 class ItemRemoveCloudyTimesteps:
 
     def __call__(self, item: dict):
-        noclouds_idxs = item['timesteps_withno_clouds']==1
+        noclouds_idxs = item['timesteps_withno_clouds'] == 1
 
         item['chip'] = item['chip'][noclouds_idxs]
         item['timesteps'] = item['timesteps'][noclouds_idxs]
@@ -24,18 +26,19 @@ class ItemMedianPerMonth:
     def __call__(self, item: dict):
         km = np.zeros((len(months), *item['chip'].shape[1:])).astype(np.uint8)
         kt = []
-        for i,m in enumerate(months):
-            
+        for i, m in enumerate(months):
+
             mt = [i.startswith(m) for i in item['timesteps']]
-            if sum(mt)>0:
+            if sum(mt) > 0:
                 km[i] = np.mean(item['chip'][mt], axis=0).astype(int)
                 kt.append(m)
             else:
-                kt.append("none")
+                kt.append('none')
 
         item['chip'] = km
         item['timesteps'] = np.r_[kt]
         return item
+
 
 class ItemMedianPerMonthPeriod:
 
@@ -48,20 +51,21 @@ class ItemMedianPerMonthPeriod:
         for m in months:
 
             mt = [i.startswith(m) for i in item['timesteps']]
-            
-            idxs = np.argwhere(mt)[:,0]
+
+            idxs = np.argwhere(mt)[:, 0]
             idxs_sets = np.array_split(idxs, self.periods_per_month)
-            for n,idx_set in enumerate(idxs_sets):
-                if len(idx_set)>0:
+            for n, idx_set in enumerate(idxs_sets):
+                if len(idx_set) > 0:
                     km.append(np.median(item['chip'][idx_set], axis=0).astype(int))
-                    kt.append(f"{m}_P{n:02d}")
+                    kt.append(f'{m}_P{n:02d}')
                 else:
                     km.append(np.zeros(item['chip'].shape[1:]).astype(int))
-                    kt.append("None")
-                
+                    kt.append('None')
+
         item['chip'] = np.r_[km]
         item['timesteps'] = np.r_[kt]
         return item
+
 
 class ItemFillMissingMonths:
     """
@@ -72,43 +76,44 @@ class ItemFillMissingMonths:
 
         ts = np.r_[[i.lower() for i in item['timesteps']]]
 
-        if np.alltrue(ts=="none"):
+        if np.alltrue(ts == 'none'):
             print(f"warning chip {item['chip_id']} has no valid moth")
             return item
 
         # set first month in case it is empty
-        if ts[0]=="none":
-            idx = np.argwhere(ts!="none")[0][0]
+        if ts[0] == 'none':
+            idx = np.argwhere(ts != 'none')[0][0]
             item['chip'][0] = item['chip'][idx]
             ts[0] = ts[idx]
-            print (f"filling timestep at position zero from position {idx} on chip {item['chip_id']}")
-           
+            print(f"filling timestep at position zero from position {idx} on chip {item['chip_id']}")
+
         # set last month in case it is empty
-        if ts[-1]=="none":
-            idx = np.argwhere(ts!="none")[-1][0]
+        if ts[-1] == 'none':
+            idx = np.argwhere(ts != 'none')[-1][0]
             item['chip'][-1] = item['chip'][idx]
             ts[-1] = ts[idx]
-            print (f"filling timestep at last position from position {idx} on chip {item['chip_id']}")        
-        
+            print(f"filling timestep at last position from position {idx} on chip {item['chip_id']}")
+
         # if any month is missing interpolate prev and next
         for i in range(len(ts)):
-            if ts[i]=="none":
-                prevt = np.argwhere(ts[:i]!='none')[:,0][-1]
-                nextt = np.argwhere(ts[i+1:]!='none')[:,0][0]+i+1
+            if ts[i] == 'none':
+                prevt = np.argwhere(ts[:i] != 'none')[:, 0][-1]
+                nextt = np.argwhere(ts[i+1:] != 'none')[:, 0][0]+i+1
                 # iterpolate prev and next
-                item['chip'][i] = ((item['chip'][prevt] + item['chip'][nextt])/2).astype(int)        
+                item['chip'][i] = ((item['chip'][prevt] + item['chip'][nextt])/2).astype(int)
                 ts[i] = ts[prevt]
-                
+
         item['timesteps'] = ts
         return item
+
 
 class ItemFixTypes:
 
     def __call__(self, item: dict):
         item['timesteps'] = np.arange(len(item['timesteps'])).astype(np.uint8)
         item['field_ids'] = item['field_ids'].astype(np.int64)
-        item['label'] =item['labels'].copy()
-        
+        item['label'] = item['labels'].copy()
+
         del item['labels']
         if 'timesteps_withno_clouds':
             del(item['timesteps_withno_clouds'])
@@ -119,45 +124,47 @@ class ItemStandardizeChannels:
 
     def __call__(self, item: dict):
         c = item['chip']
-        m = c.mean(axis=(2,3))
-        s = c.std(axis=(2,3))
-        s[s==0] = 1e-5
-        item ['chip'] = (c-m[:,:,None, None])/s[:,:,None,None]
+        m = c.mean(axis=(2, 3))
+        s = c.std(axis=(2, 3))
+        s[s == 0] = 1e-5
+        item['chip'] = (c-m[:, :, None, None])/s[:, :, None, None]
         return item
-
 
 
 class ItemNormalizeChannels0to1:
 
     def __call__(self, item: dict):
         c = item['chip']
-        cmax = c.max(axis=(2,3))[:,:,None, None].astype(np.float32)
-        cmin = c.min(axis=(2,3))[:,:,None, None].astype(np.float32)
+        cmax = c.max(axis=(2, 3))[:, :, None, None].astype(np.float32)
+        cmin = c.min(axis=(2, 3))[:, :, None, None].astype(np.float32)
         crange = cmax-cmin
-        crange[crange==0] = 1e-5
-        item ['chip'] = (c-cmin)/crange
+        crange[crange == 0] = 1e-5
+        item['chip'] = (c-cmin)/crange
         return item
+
 
 class ItemSetNoFieldToZero:
     def __call__(self, item: dict):
         c = item['chip']
         f = item['field_ids']
-        fzero = f==0
+        fzero = f == 0
         for t in range(c.shape[0]):
             for b in range(c.shape[1]):
-                c[t,b,:,:][fzero]=0
+                c[t, b, :, :][fzero] = 0
         item['chip'] = c
-        item['labels'][fzero] = 0 # just in case
+        item['labels'][fzero] = 0  # just in case
         return item
+
 
 class ItemRevisitsMedian:
 
     def __call__(self, item: dict):
-        item['chip'] = np.median(item['chip'], axis=0)[None,:,:,:]
+        item['chip'] = np.median(item['chip'], axis=0)[None, :, :, :]
         return item
 
+
 # inverts the order of the dimensions
-flip = lambda x: x.transpose(range(len(x.shape))[::-1])
+def flip(x): return x.transpose(range(len(x.shape))[::-1])
 
 
 class ItemExtractFields:
@@ -171,13 +178,13 @@ class ItemExtractFields:
         c = item['chip']
 
         fids = np.unique(f)
-        fids = fids[fids!=0]
+        fids = fids[fids != 0]
 
         r = []
 
-        for fid in fids:            
+        for fid in fids:
             # find the bbox corners
-            fidxs = np.argwhere(f==fid)           
+            fidxs = np.argwhere(f == fid)
             corner1 = fidxs.min(axis=0)
             corner2 = fidxs.max(axis=0)
 
@@ -185,30 +192,30 @@ class ItemExtractFields:
             corner1 -= self.padding
             corner2 += self.padding
 
-            corner1[corner1<0]=0
-            
-            h,w = item['chip'].shape[-2:]
-            if corner2[0]>h:
-                corner2[0]=h
+            corner1[corner1 < 0] = 0
 
-            if corner2[1]>w:
-                corner2[1]=w
+            h, w = item['chip'].shape[-2:]
+            if corner2[0] > h:
+                corner2[0] = h
+
+            if corner2[1] > w:
+                corner2[1] = w
 
             # get the field bounding box image
             cf = flip(flip(c)[corner1[1]:(corner2[1]+1), corner1[0]:(corner2[0]+1)])
-            ff = f[corner1[0]:(corner2[0]+1), corner1[1]:(corner2[1]+1)] 
+            ff = f[corner1[0]:(corner2[0]+1), corner1[1]:(corner2[1]+1)]
 
-            data = { 
-                        'field_id': fid,
-                        'chip_id': item['chip_id'],
-                        'field_content': cf,
-                        'field_mask': ff,
-                    }
+            data = {
+                'field_id': fid,
+                'chip_id': item['chip_id'],
+                'field_content': cf,
+                'field_mask': ff,
+            }
 
             if 'labels' in item.keys() and item['labels'] is not None:
                 l = item['labels']
-                lf = l[corner1[0]:(corner2[0]+1), corner1[1]:(corner2[1]+1)] 
-                data['label'] = l[f==fid].mean()
+                lf = l[corner1[0]:(corner2[0]+1), corner1[1]:(corner2[1]+1)]
+                data['label'] = l[f == fid].mean()
                 data['label_mask'] = lf
 
             if 'pixel_embedding' in item.keys() and item['pixel_embedding'] is not None:
@@ -222,39 +229,43 @@ class ItemExtractFields:
 
         return item
 
+
 class ItemSelectBands:
-    
+
     def __init__(self, selected_bands: List[str]):
-        
+
         self.selected_bands = selected_bands
-        
+
     def __call__(self, item):
-        
+
         c = item['chip']
         selected_bands_idxs = np.r_[[i in self.selected_bands for i in item['bands']]]
-        assert np.sum(selected_bands_idxs)>0, "no bands found"
-        
-        item['chip'] = c[:, selected_bands_idxs,:,:]
+        assert np.sum(selected_bands_idxs) > 0, 'no bands found'
+
+        item['chip'] = c[:, selected_bands_idxs, :, :]
         return item
 
 
 class ItemAugmentPerRevisit:
-    
+
     def __init__(self, prob_colorjitter=0.8, prob_gaussianblur=0.2, prob_flip=0.5, output_range=None):
         self.prob_colorjitter = prob_colorjitter
         self.prob_gaussianblur = prob_gaussianblur
         self.prob_flip = prob_flip
         self.output_range = output_range
-        
+
     def __call__(self, item: dict):
         """
         assumes a 4d structure: revisit x bands x H x W
         """
         c = item['chip'].astype(np.float32)
         for i in range(len(c)):
-            
-            c[i] = allbands_augment(c[i], self.prob_colorjitter, self.prob_gaussianblur, self.prob_flip, self.output_range)
-            
+
+            c[i] = allbands_augment(
+                c[i], self.prob_colorjitter, self.prob_gaussianblur,
+                self.prob_flip, self.output_range,
+            )
+
         item['chip'] = c
         return item
 
@@ -308,18 +319,19 @@ def allbands_random_gaussian_blur(img, prob, verbose=False):
 
 
 def allbands_to_range(img, output_range):
-        
+
     imin, imax = output_range
     img = (img-img.min())/(img.max()-img.min()+1e-7)
     img = img*(imax-imin) + imin
-    
+
     return img
+
 
 def allbands_augment(k, prob_colorjitter=0.8, prob_gaussianblur=0.2, prob_flip=0.5, output_range=None, verbose=False):
 
     output_range = (np.min(k), np.max(k)) if output_range is None else output_range
-    
-    k = allbands_to_range(k, (0,1))
+
+    k = allbands_to_range(k, (0, 1))
     k = allbands_random_colorjitter(k, prob_colorjitter, verbose)
     k = allbands_to_range(k, output_range)
     k = allbands_random_gaussian_blur(k, prob_gaussianblur, verbose)
@@ -331,127 +343,124 @@ def allbands_augment(k, prob_colorjitter=0.8, prob_gaussianblur=0.2, prob_flip=0
 
 
 class ItemAddEmbedding:
-    
+
     def __init__(self, basedir):
         self.basedir = basedir
-        
+
     def __call__(self, item: dict):
-        
+
         fname = f"{self.basedir}/{item['chip_id']}.pkl"
         if os.path.isfile(fname):
-            with open(fname, "rb") as f:
+            with open(fname, 'rb') as f:
                 item['pixel_embedding'] = pickle.load(f)
-            
+
         return item
 
 
-
-def aggregate_pixels_features(pixels, field_ids=None, fid=None, add_revisits_deltas=True, add_band_deltas=True, agg = [np.mean]):
-    
+def aggregate_pixels_features(pixels, field_ids=None, fid=None, add_revisits_deltas=True, add_band_deltas=True, agg=[np.mean]):
     """
     computes deltas, linearizes pixels, applies mask and aggregates pixel features
     pixels: [revisits x bands x H x W] of pixel values
     fields: [H x W] of field_id values
-    
+
     output: [1xfeatures]
     """
-    
 
-    linearize_first_ndims = lambda x, n: x.reshape(-1, *x.shape[n:])
-    linearize_to_2d = lambda x,n: x.reshape(-1, np.product(x.shape[n:]))
-
+    def linearize_first_ndims(x, n): return x.reshape(-1, *x.shape[n:])
+    def linearize_to_2d(x, n): return x.reshape(-1, np.product(x.shape[n:]))
 
     fpixels = linearize_first_ndims(pixels, n=2)
 
     if add_revisits_deltas:
         pixels_tdiffs = pixels[1:] - pixels[:-1]      # diffs between consecutive timesteps
-#        pixels_tdiffs2 = pixels_tdiffs[1:] - pixels_tdiffs[:-1]        
+#        pixels_tdiffs2 = pixels_tdiffs[1:] - pixels_tdiffs[:-1]
 #        pixels_tdiffssq = (pixels[1:] - pixels[:-1])**2      # diffs between consecutive timesteps
-        fpixels = np.vstack( 
+        fpixels = np.vstack(
             [
-               fpixels,
-               linearize_first_ndims(pixels_tdiffs, n=2),
-#               linearize_first_ndims(pixels_tdiffs2, n=2),
-#               linearize_first_ndims(pixels_tdiffssq, n=2)
-            ]
-        )        
+                fpixels,
+                linearize_first_ndims(pixels_tdiffs, n=2),
+                #               linearize_first_ndims(pixels_tdiffs2, n=2),
+                #               linearize_first_ndims(pixels_tdiffssq, n=2)
+            ],
+        )
 
     if add_band_deltas:
-        pixels_bdiffs = pixels[:,1:] - pixels[:,:-1]  # diffs between consecutive bands
-        fpixels = np.vstack( 
+        pixels_bdiffs = pixels[:, 1:] - pixels[:, :-1]  # diffs between consecutive bands
+        fpixels = np.vstack(
             [
-              fpixels,
-              linearize_first_ndims(pixels_bdiffs, n=2),
-            ]
-        )        
+                fpixels,
+                linearize_first_ndims(pixels_bdiffs, n=2),
+            ],
+        )
 
     fpixels = linearize_to_2d(fpixels, n=1).T
 
     if field_ids is not None and fid is not None:
         fmask = field_ids.copy()
-        fmask[fmask!=fid]=0
-        fmask[fmask==fid]=1
+        fmask[fmask != fid] = 0
+        fmask[fmask == fid] = 1
         fmask = fmask.reshape(-1)
 
-        fpixels = fpixels[fmask==1]
-    
+        fpixels = fpixels[fmask == 1]
+
     # aggregate all
     fagg = np.hstack([op(fpixels, axis=0) for op in agg])
-    
-    return fagg 
+
+    return fagg
 
 
 class ItemAggregatePixelFeaturesPerField:
-    
-    def __init__(self, pixels_key='chip', add_revisits_deltas=True, add_band_deltas=True, agg = [np.mean]):
+
+    def __init__(self, pixels_key='chip', add_revisits_deltas=True, add_band_deltas=True, agg=[np.mean]):
         self.add_revisits_deltas = add_revisits_deltas
         self.add_band_deltas = add_band_deltas
         self.agg = agg
         self.pixels_key = pixels_key
-        
+
     def __call__(self, item: dict):
-        
+
         pixels = item[self.pixels_key]
         field_ids = item['field_ids']
 
         fids = np.unique(field_ids)
-        fids = fids[fids!=0]
-        
+        fids = fids[fids != 0]
+
         ffeatures = {}
         for fid in fids:
             feats = aggregate_pixels_features(
-                            pixels, 
-                            field_ids=field_ids, 
-                            fid=fid, 
-                            add_revisits_deltas=self.add_revisits_deltas, 
-                            add_band_deltas=self.add_band_deltas, 
-                            agg=self.agg
-                    )        
+                pixels,
+                field_ids=field_ids,
+                fid=fid,
+                add_revisits_deltas=self.add_revisits_deltas,
+                add_band_deltas=self.add_band_deltas,
+                agg=self.agg,
+            )
 
             ffeatures[fid] = feats
 
         item[f'fields_{self.pixels_key}_features'] = ffeatures
         return item
 
+
 class ItemAddFieldInfo:
-    
+
     def __call__(self, item: dict):
-        
+
         field_ids = item['field_ids']
-        labels    = item['labels']
+        labels = item['labels']
 
         fids = np.unique(field_ids)
-        fids = fids[fids!=0]
-        
+        fids = fids[fids != 0]
+
         finfo = {}
-        
+
         for fid in fids:
             finfo[fid] = {
-                'pixel_area': np.sum(field_ids==fid),
+                'pixel_area': np.sum(field_ids == fid),
                 'chip_id': item['chip_id'],
-                'label': int(np.round(np.mean(labels[field_ids==fid]),0))
+                'label': int(np.round(np.mean(labels[field_ids == fid]), 0)),
             }
-            
+
         item['fields_info'] = finfo
-        
+
         return item

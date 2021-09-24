@@ -1,4 +1,5 @@
 import os
+import pickle
 from glob import glob
 from itertools import product
 from typing import Any
@@ -7,14 +8,13 @@ from typing import Tuple
 
 import numpy as np
 import torch
-import pickle
 from joblib import delayed
 from loguru import logger
-import pickle
 from progressbar import progressbar as pbar
 from pytorch_lightning import LightningDataModule
 from torch.utils.data import DataLoader
 from wfe.datamodules.datasets.radiant_earth_dataset import RadiantEarthCachedDataset
+
 
 class RadiantEarthDataModule(LightningDataModule):
     def __init__(
@@ -24,7 +24,7 @@ class RadiantEarthDataModule(LightningDataModule):
         cache_path: Optional[str] = None,
         transform: Optional[Any] = None,
         split: Tuple[int, int, int] = (80, 20, 0),
-        seed: int = 72
+        seed: int = 72,
     ):
         """
         Radiant Earth South Africa challenge data module.
@@ -50,7 +50,6 @@ class RadiantEarthDataModule(LightningDataModule):
         self.seed = seed
         self.chip_files = glob(f'{self.cache_path}/**/*.pbz2', recursive=True)
 
-
     def setup(self, stage=None):
         ntest = int(self.split[2] / 100 * len(self.chip_files))
         nval = int(self.split[1] / 100 * len(self.chip_files))
@@ -64,7 +63,7 @@ class RadiantEarthDataModule(LightningDataModule):
         )
 
         self.train_dataset = RadiantEarthCachedDataset(self.train_chip_files, transform=self.transform)
-        self.val_dataset   = RadiantEarthCachedDataset(self.val_chip_files, transform=self.transform)
+        self.val_dataset = RadiantEarthCachedDataset(self.val_chip_files, transform=self.transform)
 
     def train_dataloader(self):
         return DataLoader(
@@ -89,4 +88,3 @@ class RadiantEarthDataModule(LightningDataModule):
             shuffle=False,
             pin_memory=True,
         )
-

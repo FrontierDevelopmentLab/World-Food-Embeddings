@@ -5,7 +5,8 @@ import torch.nn as nn
 import torchmetrics
 from pl_bolts.models.vision.unet import UNet
 from pytorch_lightning import LightningModule
-from torch.nn import BCEWithLogitsLoss, CrossEntropyLoss
+from torch.nn import BCEWithLogitsLoss
+from torch.nn import CrossEntropyLoss
 
 
 class SemSegment(LightningModule):
@@ -67,8 +68,8 @@ class SemSegment(LightningModule):
         return self.net(x)
 
     def training_step(self, batch, batch_nb):
-        img = batch["chip"]
-        label = batch["label"]  # (B, 1, H, W)
+        img = batch['chip']
+        label = batch['label']  # (B, 1, H, W)
 
         pred = self(img)
         labels = torch.unique(label)
@@ -79,11 +80,11 @@ class SemSegment(LightningModule):
             masked_a = a_t[..., mask]
             shape = masked_a.shape
             masked_a = torch.repeat_interleave(
-                torch.median(masked_a, 1)[0], shape[1]
+                torch.median(masked_a, 1)[0], shape[1],
             ).reshape((shape[0], shape[1]))
 
         pred = a_t.reshape(
-            (pred_shape[1], pred_shape[0], pred_shape[2], pred_shape[3])
+            (pred_shape[1], pred_shape[0], pred_shape[2], pred_shape[3]),
         ).transpose(1, 0)
 
         loss = self.criterion(pred, label.long())
@@ -93,13 +94,13 @@ class SemSegment(LightningModule):
         # iou = torchmetrics.functional.iou(sig_pred, label.int(), num_classes=2)
         # self.log("train/iou", iou, prog_bar=True)
         # self.log("train/acc", acc, prog_bar=True)
-        self.log("train/loss", loss, prog_bar=True)
+        self.log('train/loss', loss, prog_bar=True)
 
         return loss
 
     def validation_step(self, batch, batch_idx):
-        img = batch["chip"]
-        label = batch["label"]
+        img = batch['chip']
+        label = batch['label']
 
         pred = self(img)
         loss = self.criterion(pred, label.long())
@@ -109,7 +110,7 @@ class SemSegment(LightningModule):
         # iou = torchmetrics.functional.iou(sig_pred, label.int(), num_classes=2)
         # self.log("val/acc", acc, prog_bar=True)
         # self.log("val/iou", iou, prog_bar=True)
-        self.log("val/loss", loss, prog_bar=True)
+        self.log('val/loss', loss, prog_bar=True)
 
         return loss
 
@@ -122,28 +123,28 @@ class SemSegment(LightningModule):
     def add_model_specific_args(parent_parser):
         parser = ArgumentParser(parents=[parent_parser], add_help=False)
         parser.add_argument(
-            "--lr",
+            '--lr',
             type=float,
             default=0.01,
-            help="adam: learning rate",
+            help='adam: learning rate',
         )
         parser.add_argument(
-            "--num_layers",
+            '--num_layers',
             type=int,
             default=5,
-            help="number of layers on u-net",
+            help='number of layers on u-net',
         )
         parser.add_argument(
-            "--features_start",
+            '--features_start',
             type=float,
             default=64,
-            help="number of features in first layer",
+            help='number of features in first layer',
         )
         parser.add_argument(
-            "--bilinear",
-            action="store_true",
+            '--bilinear',
+            action='store_true',
             default=False,
-            help="whether to use bilinear interpolation or transposed",
+            help='whether to use bilinear interpolation or transposed',
         )
 
         return parser

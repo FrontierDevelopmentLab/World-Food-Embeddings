@@ -19,8 +19,9 @@ def get_wandb_logger(trainer: Trainer) -> WandbLogger:
                 return logger
 
     raise Exception(
-        "You are using wandb related callback, but WandbLogger was not found for some reason...",
+        'You are using wandb related callback, but WandbLogger was not found for some reason...',
     )
+
 
 class LogImagePredictionsRadiantEarth(Callback):
     """Logs a validation batch and their predictions to wandb.
@@ -47,12 +48,11 @@ class LogImagePredictionsRadiantEarth(Callback):
 
             # get a validation batch from the validation dat loader
             val_samples = next(iter(trainer.datamodule.val_dataloader()))
-            val_imgs = val_samples["chip"]
-            val_labels = val_samples["labels"]
+            val_imgs = val_samples['chip']
+            val_labels = val_samples['labels']
             # run the batch through the network
             val_imgs = val_imgs.to(device=pl_module.device)
 
-            
             logits = pl_module(val_imgs)
 
             preds = torch.softmax(logits, -1)
@@ -62,20 +62,22 @@ class LogImagePredictionsRadiantEarth(Callback):
             # log the images as wandb Image
             experiment.log(
                 {
-                    "inputs": [
-                        wandb.Image(x, caption="input")
+                    'inputs': [
+                        wandb.Image(x, caption='input')
                         for x in val_imgs[: self.num_samples, 1:2, :, :]
                     ],
-                    "y_preds": [
-                        wandb.Image(x.float(), caption="y_pred")
+                    'y_preds': [
+                        wandb.Image(x.float(), caption='y_pred')
                         for x in preds[: self.num_samples]
                     ],
-                    "y_true": [
-                        wandb.Image(x.float(), caption="y_true")
+                    'y_true': [
+                        wandb.Image(x.float(), caption='y_true')
                         for x in val_labels[: self.num_samples]
                     ],
                 },
             )
+
+
 class LogImagePredictions(Callback):
     """Logs a validation batch and their predictions to wandb.
     Example adapted from:
@@ -101,8 +103,8 @@ class LogImagePredictions(Callback):
 
             # get a validation batch from the validation dat loader
             val_samples = next(iter(trainer.datamodule.val_dataloader()))
-            val_imgs = val_samples["chip"]
-            val_labels = val_samples["label"]
+            val_imgs = val_samples['chip']
+            val_labels = val_samples['label']
             # run the batch through the network
             val_imgs = val_imgs.to(device=pl_module.device)
 
@@ -120,16 +122,16 @@ class LogImagePredictions(Callback):
             # log the images as wandb Image
             experiment.log(
                 {
-                    "inputs": [
-                        wandb.Image(x, caption="input")
+                    'inputs': [
+                        wandb.Image(x, caption='input')
                         for x in val_imgs[: self.num_samples, :1, :, :]
                     ],
-                    "y_preds": [
-                        wandb.Image(x.float(), caption="y_pred")
+                    'y_preds': [
+                        wandb.Image(x.float(), caption='y_pred')
                         for x in preds[: self.num_samples]
                     ],
-                    "y_true": [
-                        wandb.Image(x.float(), caption="y_true")
+                    'y_true': [
+                        wandb.Image(x.float(), caption='y_true')
                         for x in val_labels[: self.num_samples]
                     ],
                 },
@@ -161,8 +163,8 @@ class LogImagePredictionsSR(Callback):
 
             # get a validation batch from the validation dat loader
             val_samples = next(iter(trainer.datamodule.val_dataloader()))
-            val_imgs = val_samples["lr"]
-            hr = val_samples["hr"]
+            val_imgs = val_samples['lr']
+            hr = val_samples['hr']
             # run the batch through the network
             val_imgs = val_imgs.to(device=pl_module.device)
 
@@ -171,16 +173,16 @@ class LogImagePredictionsSR(Callback):
             # log the images as wandb Image
             experiment.log(
                 {
-                    "inputs": [
-                        wandb.Image(x, caption="input")
+                    'inputs': [
+                        wandb.Image(x, caption='input')
                         for x in val_imgs[: self.num_samples, :3, 0, :, :]
                     ],
-                    "y_preds": [
-                        wandb.Image(x.float(), caption="y_pred")
+                    'y_preds': [
+                        wandb.Image(x.float(), caption='y_pred')
                         for x in sr[: self.num_samples, :3, :, :]
                     ],
-                    "y_true": [
-                        wandb.Image(x.float(), caption="y_true")
+                    'y_true': [
+                        wandb.Image(x.float(), caption='y_true')
                         for x in hr[: self.num_samples, :3, :, :]
                     ],
                 },
