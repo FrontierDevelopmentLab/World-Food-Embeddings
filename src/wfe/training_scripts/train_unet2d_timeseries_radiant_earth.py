@@ -45,7 +45,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     os.environ['CUDA_VISIBLE_DEVICES'] = args.visible_gpus
 
-    model = RadiantEarthSegment(num_classes=9, **args.__dict__)
+    model = RadiantEarthSegment(num_classes=10, **args.__dict__)
 
     print(args)
 

@@ -98,14 +98,14 @@ class RadiantEarthSegment(LightningModule):
 
         pred = self(chip)
 
-        mask = labels != 0
-        labels = (labels[mask] - 1).unsqueeze(0)
-        field_ids = field_ids[mask].unsqueeze(0)
-        pred = pred.transpose(0, 1)[:, mask].unsqueeze(0)
-
         loss = self.criterion(
             pred, labels.long(),
         )  # fields_cross_entropy(pred, labels, field_ids)  #
+        # mask = labels != 0
+        # labels = (labels[mask] - 1).unsqueeze(0)
+        # field_ids = field_ids[mask].unsqueeze(0)
+        # pred = pred.transpose(0, 1)[:, mask].unsqueeze(0)
+
 
         self.log('train/loss', loss, prog_bar=True)
 
@@ -118,14 +118,14 @@ class RadiantEarthSegment(LightningModule):
 
         pred = self(chip)
 
+        loss = self.criterion(
+            pred, labels.long(),
+        )  # fields_cross_entropy(pred, labels, field_ids)  #
         mask = labels != 0
         labels = (labels[mask] - 1).unsqueeze(0)
         field_ids = field_ids[mask].unsqueeze(0)
         pred = pred.transpose(0, 1)[:, mask].unsqueeze(0)
 
-        loss = self.criterion(
-            pred, labels.long(),
-        )  # fields_cross_entropy(pred, labels, field_ids)  #
         f_loss = fields_cross_entropy(pred, labels, field_ids)
         self.log('val/loss', loss, prog_bar=True)
         self.log('val/f_loss', f_loss, prog_bar=True)
