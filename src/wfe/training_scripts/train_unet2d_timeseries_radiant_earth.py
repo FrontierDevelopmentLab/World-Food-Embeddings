@@ -57,13 +57,15 @@ if __name__ == "__main__":
     transform = Compose(
         [
             wfetransforms.ItemBands([0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11]),
-            wfetransforms.ItemNoFieldToZero(),
+            wfetransforms.RescaleIntensity(),
+            # wfetransforms.ItemNoFieldToZero(),
             wfetransforms.ItemToTensor(["chip", "labels", "field_ids"], torch.float32),
-            wfetransforms.ItemNormalize(
-                MEAN,
-                STD,
-                keys=["chip"],
-            ),
+            # wfetransforms.ShiftLabels(),
+            # wfetransforms.ItemNormalize(
+            #     MEAN,
+            #     STD,
+            #     keys=["chip"],
+            # ),
             # wfetransforms.Permute(
             #     keys=["chip"],
             #     dims=[1, 0, 2, 3],

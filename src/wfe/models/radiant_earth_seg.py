@@ -5,30 +5,33 @@ from pl_bolts.models.vision.unet import UNet
 from pytorch_lightning import LightningModule
 from torch.nn.functional import cross_entropy
 from torch.nn.modules.loss import CrossEntropyLoss
+from sklearn.metrics import log_loss
 
 
-def fields_cross_entropy(preds, labels, field_ids, reduce=torch.median):
+def fields_cross_entropy(
+    masked_preds, masked_labels, masked_field_ids, reduce=torch.median
+):
     # chip -> (C, N)
     # labels -> (N)
     # field_ids -> (N)
     fields = []
     field_labels = []
 
-    for fid in torch.unique(field_ids):
-        assert fid != 0
-        mask = field_ids == fid
-        field = preds[:, mask]
-        label = labels[mask].max()
+    for fid in torch.unique(masked_field_ids):
+        f_mask = masked_field_ids == fid
+        field = masked_preds.transpose(1, 0)[:, f_mask]
+        field = field.transpose(1, 0)
+        label = masked_labels[f_mask][0]
         # field = field.reshape(10, -1)
         # field = torch.softmax(field, 1)
 
-        field_preds = reduce(field, axis=1)
+        field_preds = reduce(field, axis=0)[0]
         # print(f"Field_preds {fid}", torch.softmax(field_preds,-1))
         fields.append(field_preds)
         field_labels.append(label)
     fields = torch.stack(fields)
     field_labels = torch.stack(field_labels)
-    return cross_entropy(fields.transpose(1,0).unsqueeze(0), field_labels.long().unsqueeze(0),reduce=None)
+    return cross_entropy(fields, field_labels.long())
 
 
 class RadiantEarthSegment(LightningModule):
@@ -87,7 +90,7 @@ class RadiantEarthSegment(LightningModule):
         field_ids = batch["field_ids"]  # (B, H, W)
 
         # set to 0 where there are no field data
-        mask = field_ids != 0
+        mask = (field_ids != 0) & (labels != 0)
 
         B, _, H, W = chip.shape
 
@@ -96,22 +99,27 @@ class RadiantEarthSegment(LightningModule):
         # Get fields for field_cross_entropy
         # as labels[mask] has no 0 the classes range from 1 to 9
         # so we can rest one to put it on range 0 to 8
-        masked_labels = labels[mask]
-        masked_preds = preds.view(self.num_classes, B, H, W)[:, mask]
+        masked_labels = labels[mask] - 1
+        masked_preds = preds.transpose(1, 0)[:, mask]
+        masked_preds = masked_preds.transpose(1, 0)  # B*H*W, num_classes
         masked_field_ids = field_ids[mask]
-
         if self.criterion == "field_cross_entropy":
-            f_loss = fields_cross_entropy(
-                masked_preds, masked_labels, masked_field_ids, reduce=self.field_reducer
+            f_loss = torch.nn.functional.cross_entropy(
+                masked_preds[:, 1:], masked_labels.long()
             )
-            loss = f_loss
+            loss = fields_cross_entropy(
+                masked_preds[:, 1:], masked_labels.long(), masked_field_ids
+            )
         else:
-            # remove the 0 of masked preds
-            f_loss = fields_cross_entropy(
-                masked_preds,
-                masked_labels,
-                masked_field_ids,
-                reduce=self.field_reducer,
+            # # remove the 0 of masked preds
+            # f_loss = fields_cross_entropy(
+            #     masked_preds,
+            #     masked_labels,
+            #     masked_field_ids,
+            #     reduce=self.field_reducer,
+            # )
+            f_loss = torch.nn.functional.cross_entropy(
+                masked_preds[:, 1:], masked_labels.long()
             )
             loss = self.CE(preds, labels.long())
 
@@ -126,7 +134,7 @@ class RadiantEarthSegment(LightningModule):
         field_ids = batch["field_ids"]  # (B, H, W)
 
         # set to 0 where there are no field data
-        mask = field_ids != 0
+        mask = (field_ids != 0) & (labels != 0)
 
         B, _, H, W = chip.shape
 
@@ -135,22 +143,27 @@ class RadiantEarthSegment(LightningModule):
         # Get fields for field_cross_entropy
         # as labels[mask] has no 0 the classes range from 1 to 9
         # so we can rest one to put it on range 0 to 8
-        masked_labels = labels[mask]
-        masked_preds = preds.view(self.num_classes, B, H, W)[:, mask]
+        masked_labels = labels[mask] - 1
+        masked_preds = preds.transpose(1, 0)[:, mask]
+        masked_preds = masked_preds.transpose(1, 0)  # B*H*W, num_classes
         masked_field_ids = field_ids[mask]
-
         if self.criterion == "field_cross_entropy":
-            f_loss = fields_cross_entropy(
-                masked_preds, masked_labels, masked_field_ids, reduce=self.field_reducer
+            f_loss = torch.nn.functional.cross_entropy(
+                masked_preds[:, 1:], masked_labels.long()
             )
-            loss = f_loss
+            loss = fields_cross_entropy(
+                masked_preds[:, 1:], masked_labels.long(), masked_field_ids
+            )
         else:
-            # remove the 0 of masked preds
-            f_loss = fields_cross_entropy(
-                masked_preds,
-                masked_labels,
-                masked_field_ids,
-                reduce=self.field_reducer,
+            # # remove the 0 of masked preds
+            # f_loss = fields_cross_entropy(
+            #     masked_preds,
+            #     masked_labels,
+            #     masked_field_ids,
+            #     reduce=self.field_reducer,
+            # )
+            f_loss = torch.nn.functional.cross_entropy(
+                masked_preds[:, 1:], masked_labels.long()
             )
             loss = self.CE(preds, labels.long())
 
