@@ -2,7 +2,7 @@ from torch import nn
 import numpy as np
 from loguru import logger
 import torch
-
+from progressbar import progressbar as pbar
 T = torch.Tensor
 N = lambda x: x.cpu().detach().numpy()
 
@@ -40,7 +40,7 @@ class MLPBase(nn.Module):
         loss += self.L2coef * torch.stack([(i).abs().sum() for i in self.fc.parameters()]).mean()
         return loss        
 
-    def fit(self, x, y, valx=None, valy=None, batch_size=50, epochs=10, shuffle=True):
+    def fit(self, x, y, valx=None, valy=None, batch_size=50, epochs=10, shuffle=True, use_pbar=False):
 
         optim = self.optimizer()
 
@@ -54,6 +54,8 @@ class MLPBase(nn.Module):
             valx = T(valx).to(device)
             valy = T(valy).to(device).long()
 
+        ipbar = pbar if use_pbar else lambda x: x
+
 
         self.tloss = []
         self.vloss = []
@@ -66,7 +68,7 @@ class MLPBase(nn.Module):
             else:
                 idxs = np.array_split(range(len(x)),len(x)//batch_size)
 
-            for i in range(len(idxs)):
+            for i in ipbar(range(len(idxs))):
                 idx = T(idxs[i]).long()
                 bx, by = x[idx], y[idx]
 
@@ -128,21 +130,20 @@ class MLPonFieldsAggregation(MLPBase):
 
 class PixelConvolutionsClassifier(MLPBase):
     
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
+    def __init__(self, h=16, w=12, *args, **kwargs):
+        super().__init__( *args, **kwargs)
                 
         n_channels = 1
-        h , w = 16, 12
         
-        p1_channels = 10
-        p1_kernel = 10
-        p1_nlayers = 2
+        p1_channels = 16
+        p1_kernel = 5
+        p1_nlayers = 3
 
-        p2_channels = 32
-        p2_kernel  = 10
-        p2_nlayers  = 1
+        p2_channels = 10
+        p2_kernel  = 3
+        p2_nlayers  = 2
 
-        fc_layer_size = 128
+        fc_layer_size = 256
         fc_nlayers = 2
                 
         num_classes = 9
