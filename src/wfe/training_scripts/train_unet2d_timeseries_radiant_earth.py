@@ -54,11 +54,31 @@ if __name__ == "__main__":
     # Data ###################################################
 
     # Define some transforms
-    transform = Compose(
+    train_transform = Compose(
         [
             wfetransforms.ItemBands([0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11]),
             wfetransforms.RescaleIntensity(),
-            # wfetransforms.ItemNoFieldToZero(),
+            wfetransforms.ItemNoFieldToZero(),
+            wfetransforms.ImageAug(),
+            wfetransforms.ItemToTensor(["chip", "labels", "field_ids"], torch.float32),
+            # wfetransforms.ShiftLabels(),
+            # wfetransforms.ItemNormalize(
+            #     MEAN,
+            #     STD,
+            #     keys=["chip"],
+            # ),
+            # wfetransforms.Permute(
+            #     keys=["chip"],
+            #     dims=[1, 0, 2, 3],
+            # ),  # (B, C, T, H, W)
+        ],
+    )
+
+    val_transform = Compose(
+        [
+            wfetransforms.ItemBands([0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11]),
+            wfetransforms.RescaleIntensity(),
+            wfetransforms.ItemNoFieldToZero(),
             wfetransforms.ItemToTensor(["chip", "labels", "field_ids"], torch.float32),
             # wfetransforms.ShiftLabels(),
             # wfetransforms.ItemNormalize(
@@ -75,7 +95,8 @@ if __name__ == "__main__":
 
     # Instantiate it (we are using here the Embeddings data module, without labels)
     sdm = redatamodule.RadiantEarthDataModule(
-        transform=transform,
+        train_transform=train_transform,
+        val_transform=val_transform,
         batch_size=args.batch_size,
         num_workers=args.num_workers,
         cache_path=args.cache_path,

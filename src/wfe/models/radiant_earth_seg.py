@@ -25,7 +25,7 @@ def fields_cross_entropy(
         # field = field.reshape(10, -1)
         # field = torch.softmax(field, 1)
 
-        field_preds = reduce(field, axis=0)[0]
+        field_preds = torch.mean(field,axis=0)#reduce(field, axis=0)[0]
         # print(f"Field_preds {fid}", torch.softmax(field_preds,-1))
         fields.append(field_preds)
         field_labels.append(label)
@@ -175,7 +175,8 @@ class RadiantEarthSegment(LightningModule):
     def configure_optimizers(self):
         opt = torch.optim.AdamW(self.parameters(), lr=self.lr)
         # sch = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=10)
-        return opt  # [opt],[sch]
+        sch = torch.optim.lr_scheduler.ExponentialLR(opt, gamma=0.99)
+        return [opt], [sch]
 
     @staticmethod
     def add_model_specific_args(parent_parser):

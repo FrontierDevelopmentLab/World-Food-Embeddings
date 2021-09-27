@@ -22,7 +22,8 @@ class RadiantEarthDataModule(LightningDataModule):
         batch_size: int = 8,
         num_workers: int = 16,
         cache_path: Optional[str] = None,
-        transform: Optional[Any] = None,
+        train_transform: Optional[Any] = None,
+        val_transform: Optional[Any] = None,
         split: Tuple[int, int, int] = (80, 20, 0),
         seed: int = 72,
     ):
@@ -45,7 +46,8 @@ class RadiantEarthDataModule(LightningDataModule):
         self.batch_size = batch_size
         self.num_workers = num_workers
         self.cache_path = cache_path
-        self.transform = transform
+        self.train_transform = train_transform
+        self.val_transform = val_transform
         self.split = split
         self.seed = seed
         self.chip_files = glob(f'{self.cache_path}/**/*.pbz2', recursive=True)
@@ -62,8 +64,8 @@ class RadiantEarthDataModule(LightningDataModule):
             generator=torch.Generator().manual_seed(self.seed),
         )
 
-        self.train_dataset = RadiantEarthCachedDataset(self.train_chip_files, transform=self.transform)
-        self.val_dataset = RadiantEarthCachedDataset(self.val_chip_files, transform=self.transform)
+        self.train_dataset = RadiantEarthCachedDataset(self.train_chip_files, transform=self.train_transform)
+        self.val_dataset = RadiantEarthCachedDataset(self.val_chip_files, transform=self.val_transform)
 
     def train_dataloader(self):
         return DataLoader(

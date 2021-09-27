@@ -181,6 +181,33 @@ class CreateLRandHR:
         return item
 
 
+import albumentations as A
+
+
+class ImageAug:
+    def __init__(self):
+
+        self.transform = A.Compose(
+            [
+                A.HorizontalFlip(p=0.5),
+                A.VerticalFlip(p=0.5),
+                A.RandomRotate90(p=0.5),
+                # A.RandomBrightnessContrast(p=0.3),
+            ],
+            p=1,
+        )
+
+    def __call__(self, item: dict):
+        transformed = self.transform(
+            image=item["chip"].transpose(1, 2, 0),
+            masks=[item["labels"], item["field_ids"]],
+        )
+        item["chip"] = transformed["image"].transpose(2, 0, 1)
+        item["labels"] = transformed["masks"][0]
+        item["field_ids"] = transformed["masks"][1]
+        return item
+
+
 class ItemNoFieldToZero:
     """Converts numpy arrays to tensors all with the same type."""
 
@@ -194,11 +221,13 @@ class RescaleIntensity:
         item["chip"] = rescale_intensity(item["chip"], out_range=np.uint8)
         return item
 
+
 class ShiftLabels:
     def __call__(self, item: dict):
-        # NoData label will go from 0 to 255 
-        item["labels"] = item["labels"] - 1 
+        # NoData label will go from 0 to 255
+        item["labels"] = item["labels"] - 1
         return item
+
 
 class ItemToTensor:
     """Converts numpy arrays to tensors all with the same type."""
