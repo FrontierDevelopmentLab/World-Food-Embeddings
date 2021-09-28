@@ -213,7 +213,10 @@ class ItemExtractFields:
                         'pixels': cf,
                         'mask': fm,
                         'area': np.sum(fm==fid),
-                        'pixel_corners': np.r_[[corner1, corner2]]
+                        'pixel_corners': np.r_[[corner1, corner2]],
+                        'shape_ratio': np.max([fm.shape[1]/fm.shape[0], fm.shape[0]/fm.shape[1]]),
+                        'shape_oriented_ratio': fm.shape[1]/fm.shape[0],
+                        'fill_ratio': (fm == fid).mean()
                     }
 
 
@@ -366,6 +369,26 @@ class ItemAddEmbedding:
             
         return item
 
+
+class ItemAddFieldPixelEmbeddings:
+    
+    def __init__(self, chip_embeddings):
+        """
+        chip_embeddings: a dictionary with chip_id as key and a numpy array as value [embeddings_size x H x W]
+        """
+        self.embs = chip_embeddings
+    
+    def __call__(self, item: dict):
+        if item['chip_id'] in self.embs.keys():
+            emb = self.embs[item['chip_id']]
+            for f in item['fields']:
+                fm = f['mask']==f['field_id']
+                c = f['pixel_corners']
+                f['embedding'] = emb[:,c[0,0]:c[1,0]+1, c[0,1]:c[1,1]+1]
+                if len(f['pixels'].shape)==3: # pixels list:
+                    f['embedding'] = f['embedding'][:,fm]
+
+        return item
 
 
 def aggregate_pixels_features(pixels, field_ids=None, fid=None, add_revisits_deltas=True, add_band_deltas=True, agg = [np.mean]):

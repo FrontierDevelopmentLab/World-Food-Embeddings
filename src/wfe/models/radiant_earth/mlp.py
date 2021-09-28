@@ -3,6 +3,7 @@ import numpy as np
 from loguru import logger
 import torch
 from progressbar import progressbar as pbar
+from wfe.utils import cross_entropy
 T = torch.Tensor
 N = lambda x: x.cpu().detach().numpy()
 
@@ -40,7 +41,7 @@ class MLPBase(nn.Module):
         loss += self.L2coef * torch.stack([(i).abs().sum() for i in self.fc.parameters()]).mean()
         return loss        
 
-    def fit(self, x, y, valx=None, valy=None, batch_size=50, epochs=10, shuffle=True, use_pbar=False):
+    def fit(self, x, y, valx=None, valy=None, batch_size=50, epochs=10, shuffle=True, use_pbar=False, verbose=True):
 
         optim = self.optimizer()
 
@@ -61,7 +62,8 @@ class MLPBase(nn.Module):
         self.vloss = []
         step = 1
         for epoch in range(epochs):
-            print (f"epoch {epoch+1:3d}",end=" ", flush=True)
+            if verbose:
+                print (f"epoch {epoch+1:3d}",end=" ", flush=True)
 
             if shuffle:
                 idxs = np.array_split(np.random.permutation(len(x)),len(x)//batch_size)
@@ -89,10 +91,111 @@ class MLPBase(nn.Module):
                 self.vloss.append([epoch, step, N(val_loss)])
                 logs  += f" val_loss {val_loss:.5f}"
 
-            print (logs)
+            if verbose:
+                print (logs)
 
         self.tloss = np.r_[self.tloss]
         self.vloss = np.r_[self.vloss]
+
+
+
+class MLP_Field_Aggregation_GPUBuffer_Base(MLPBase):
+
+    def __repr__(self):
+        return f"input {self.input_features}, hidden {self.hidden_layer_sizes}, " +\
+               f"nclasses {self.num_classes}, " +\
+               f"lr {self.learning_rate}, L2 {self.L2coef}, "+\
+               f"device {self.device()}"  
+
+    def __init__(self, input_features, num_classes, hidden_layer_sizes,
+                 *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+        self.input_features = input_features
+        self.num_classes = num_classes
+        self.hidden_layer_sizes = hidden_layer_sizes
+
+
+        #self.lagg = nn.ModuleList([
+        #                nn.Linear(input_features, input_features//2),
+        #                nn.Linear(input_features//2, input_features//2),
+        #                nn.Linear(input_features//2, input_features//4),
+        #                nn.Linear(input_features//2, input_features//2),
+        #                nn.Linear(input_features//2, input_features)
+        #            ]
+        #            )
+
+
+
+        self.fc = [nn.Linear(input_features, hidden_layer_sizes[0])] + \
+                  [nn.Linear(hidden_layer_sizes[i], hidden_layer_sizes[i+1]) \
+                   for i in range(len(hidden_layer_sizes)-1)] + \
+                  [nn.Linear(hidden_layer_sizes[-1], num_classes)]
+
+        self.fc = nn.ModuleList(self.fc)
+
+
+
+        self.act = nn.ReLU()
+        
+        self.loss_fn = nn.CrossEntropyLoss()
+            
+    def forward(self, x):
+        for f in self.fc[:-1]:
+            x = self.act(f(x))        
+        logits = self.fc[-1](x)
+        return logits
+
+    def aggregate_group(self, x):
+        #for f in self.lagg:
+        #    x = f(x)
+        #    x = self.act(x)
+        r = x.mean(axis=0)
+        return r
+        
+    def step(self, X,y,groups):
+        with torch.no_grad():        
+            group_ids = torch.unique(groups)
+            tX, ty = [], []
+
+            for group_id in group_ids:
+                gidxs = torch.nonzero(groups == group_id).flatten()
+
+                # aggregate
+                gX = self.aggregate_group(X[gidxs])
+            
+                # store
+                tX.append(gX.flatten())
+                ty.append(y[gidxs][0])
+
+            tX = torch.stack(tX)
+            ty = torch.stack(ty)
+
+        loss = self.compute_loss(tX, ty-1)     
+        return loss
+
+    def fit(self, bs_tr, bs_val=None, epochs=10):
+        step = 1
+        self.h_train, self.h_val = [], []
+        optim = self.optimizer()
+        for epoch in range(epochs):
+
+            for bX, by, bg in pbar(bs_tr):
+                
+                optim.zero_grad()    
+                loss = self.step(bX, by, bg)      
+                loss.backward()
+                optim.step()
+                
+                step += 1
+                self.h_train.append({'step':step, 'loss':loss})
+
+            with torch.no_grad():
+                val_loss = np.mean([float(self.step(vbX, vby, vbg).detach().cpu().numpy()) for vbX, vby, vbg in pbar(bs_val)])
+                self.h_val.append({'step': step, 'loss': val_loss})
+
+            print (f"epoch {epoch:3d} loss {loss:.5f} val_loss {val_loss:.5f}", flush=True)
+            
 
 class MLPonFieldsAggregation(MLPBase):
 
@@ -117,13 +220,15 @@ class MLPonFieldsAggregation(MLPBase):
 
         self.fc = nn.ModuleList(self.fc)
 
+        self.bn = nn.ModuleList([nn.BatchNorm1d(i.out_features) for i in self.fc[:-1]])
+
         self.act = nn.ReLU()
         
         self.loss_fn = nn.CrossEntropyLoss()
             
     def forward(self, x):
-        for f in self.fc[:-1]:
-            x = self.act(f(x))        
+        for f,b in zip(self.fc[:-1], self.bn):
+            x = self.act(b(f(x)))       
         logits = self.fc[-1](x)
         return logits
     

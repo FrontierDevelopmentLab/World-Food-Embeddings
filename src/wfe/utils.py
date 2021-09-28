@@ -5,6 +5,7 @@ import gc
 from joblib import Parallel
 import sys
 from time import time
+from progressbar import progressbar as pbar
 T = torch.Tensor
 
 class mParallel(Parallel):
@@ -131,15 +132,21 @@ class ElapsedTimes:
         self.start_times = {}
         self.elapsed_times = {}
 
-    def start(self, key):
-        self.start_times[key] = time()
-
-    def stop(self, key):
+    def __enter__(self):
+        self.start_times[self.current_key] = time()
+        return self        
+        
+    def __exit__(self, exc_type, exc_value, exc_traceback):
+        key = self.current_key
         if key not in self.elapsed_times.keys():
             self.elapsed_times[key] = 0
 
         if key in self.start_times.keys():
             self.elapsed_times[key] += time() - self.start_times[key]
+        
+    def __call__(self, key):
+        self.current_key = key
+        return self
 
     def __repr__(self):
         return str(self.elapsed_times)
@@ -155,47 +162,62 @@ class GPUBuffer:
     and the rest of the iterations with the regular RAM -> GPU speed
     """
     
-    def __init__(self, data, buffer_nbatches, batch_size, shuffle=True):
+    def __init__(self, data, batch_size, buffer_nbatches=None, delay_fill_buffer=False, name="", shuffle=True):
         
+        self.num_batches = len(data)//batch_size + int(len(data)%batch_size!=0)
+        self.name = name
+        if buffer_nbatches is None:
+            buffer_nbatches = self.num_batches - int(len(data)%batch_size!=0)
+
         self.buffer_nbatches = buffer_nbatches
         self.batch_size = batch_size
         self.shuffle = shuffle
         self.data = data
-        
-        self.num_batches = len(data)//batch_size + int(len(data)%batch_size!=0)
-        
-        assert buffer_nbatches <= len(self.data)//self.batch_size, "too many batches in buffer" 
+                
+        assert buffer_nbatches - 1 <= len(self.data)//self.batch_size, "too many batches in buffer" 
         assert isinstance(data, T), "'data' must be a torch.Tensor"        
         
-        self.buffer = torch.zeros( size =(batch_size *buffer_nbatches, *data.shape[1:]), dtype=data.dtype, device=torch.device("cuda:0"))
+        self.buffer_size = batch_size * buffer_nbatches
+
+        self.buffer = torch.zeros( size =(self.buffer_size, *data.shape[1:]), dtype=data.dtype, device=torch.device("cuda:0"))
         self.transient = torch.zeros( size =(batch_size, *data.shape[1:]), dtype=data.dtype, device=torch.device("cuda:0"))
         
+
         op = (np.random.permutation if self.shuffle else np.arange)
 
-        self.batches_idxs  = split(op(len(self.data)), self.batch_size)
+        self.batches_idxs_on_data  = split(op(len(self.data)), self.batch_size)
 
         # data idxs going to the buffer
-        self.buffered_idxs = np.r_[self.batches_idxs[:self.buffer_nbatches]].flatten()
+        self.data_idxs_for_buffer = np.r_[[j for i in self.batches_idxs_on_data[:self.buffer_nbatches] for j in i]]
 
         # data idxs that will be fetched into trainsient every time
         if self.num_batches>self.buffer_nbatches:
-            self.fetched_idxs  = self.batches_idxs[self.buffer_nbatches:] 
-            self.fetched_idxs = [j for i in self.fetched_idxs for j in i] # flatten
+            self.data_idxs_for_transient  = self.batches_idxs_on_data[self.buffer_nbatches:] 
+            self.data_idxs_for_transient = np.r_[[j for i in self.data_idxs_for_transient for j in i]] # flatten
         else:
-            self.fetched_idxs = None
+            self.data_idxs_for_transient = None
                 
-        # fill in the fixed buffer
-        self.buffer[:] = self.data[self.buffered_idxs]
+        # idxs on buffer now range from 0 to the len of the buffer
+        self.buffer_idxs = op(self.buffer_size)
 
-        # idxs on buffer
-        self.buffer_order = op(len(self.buffer))
+        # finally fill the buffer
+        if not delay_fill_buffer :
+            self.fill_buffer()
+
+    def fill_buffer(self):
+        # fill in the fixed buffer
+        self.buffer[:] = self.data[self.data_idxs_for_buffer]
+
 
     def __iter__(self):
 
+        if not "buffer" in dir(self):
+            raise ValueError("the buffer has been freed from GPU memory, create a new one")
+
         if self.shuffle:
-            if self.fetched_idxs is not None:
-                self.fetched_idxs = np.random.permutation(self.fetched_idxs)
-            self.buffer_order = np.random.permutation(len(self.buffer))
+            if self.data_idxs_for_transient is not None:
+                self.data_idxs_for_transient = np.random.permutation(self.data_idxs_for_transient)
+            self.buffer_idxs = np.random.permutation(self.buffer_size)
 
         self.n = 0
         return self
@@ -205,11 +227,11 @@ class GPUBuffer:
         if self.n < self.num_batches:
             self.n += 1            
             if self.n<=self.buffer_nbatches:
-                idxs = self.buffer_order[(self.n-1)*self.batch_size:self.n*self.batch_size]
+                idxs = self.buffer_idxs[(self.n-1)*self.batch_size:self.n*self.batch_size]
                 # use data from the fixed buffer
                 return self.buffer[idxs]
             else:
-                idxs = self.fetched_idxs[(self.n-1-self.buffer_nbatches)*self.batch_size:(self.n-self.buffer_nbatches)*self.batch_size]
+                idxs = self.data_idxs_for_transient[(self.n-1-self.buffer_nbatches)*self.batch_size:(self.n-self.buffer_nbatches)*self.batch_size]
                 # load data into transient buffer
                 self.transient[:len(idxs)] = self.data[idxs]
                 return self.transient[:len(idxs)]
@@ -221,25 +243,52 @@ class GPUBuffer:
         return self.num_batches 
 
     def free(self):
-        del self.buffer
-        del self.transient
+        if "buffer" in dir(self):
+            del self.buffer
+
+        if "transient" in dir(self):
+            del self.transient
         gc.collect()
         torch.cuda.empty_cache()
 
-    def copy_idxs_to(self, other):
-        other.buffer_order = self.buffer_order
-        other.fetched_idxs = self.fetched_idxs
-        other.batches_idxs = self.batches_idxs
-        other.buffered_idxs = self.buffered_idxs
+    def __del__(self):
+        self.free()
+
+    def copy_idxs_from(self, other):
+        self.buffer_idxs = other.buffer_idxs
+        self.data_idxs_for_transient = other.data_idxs_for_transient
+        self.data_idxs_for_buffer = other.data_idxs_for_buffer
+        self.batches_idxs_on_data = other.batches_idxs_on_data
 
 class GPUBufferSet:
+
+    """
+    runs simultaneous GPUBuffers that must be of the same length
+    """
     
-    def __init__(self, datas, buffer_nbatches, batch_size, shuffle=True):
+    def __init__(self, datas, batch_size, buffer_nbatches=None, shuffle=True):
+
         assert np.std([len(data) for data in datas])==0, "all datas must have the same len"
-        
-        self.buffers = [GPUBuffer(data, buffer_nbatches, batch_size, shuffle) for data in datas]
+        self.shuffle = shuffle
+        # the first buffer sets the batches, shuffles, etc. and the rest follo
+
+        self.buffers = [
+                        GPUBuffer(datas[0], buffer_nbatches=buffer_nbatches, batch_size=batch_size, shuffle=shuffle) 
+                       ]
+
+        self.buffers += [
+                          GPUBuffer(data, 
+                                    buffer_nbatches=buffer_nbatches, 
+                                    batch_size=batch_size, 
+                                    shuffle=False, 
+                                    delay_fill_buffer=True) \
+                          for i,data in enumerate(datas[1:])
+                        ]
+
+        # ensure all buffers have the same indices on data
         for b in self.buffers[1:]:
-            self.buffers[0].copy_idxs_to(b)
+            b.copy_idxs_from(self.buffers[0])
+            b.fill_buffer()
         
     def __iter__(self):
         
@@ -247,7 +296,7 @@ class GPUBufferSet:
         
         for b in self.buffers[1:]:
             b.__iter__()
-            self.buffers[0].copy_idxs_to(b)
+            b.copy_idxs_from(self.buffers[0])
             
         return self
     
@@ -258,5 +307,49 @@ class GPUBufferSet:
         return len(self.buffers[0])
 
     def free(self):
-        for b in self.buffers:
-            b.free()
+        if "buffers" in dir(self):
+            for b in self.buffers:
+                b.free()
+
+    def __del__(self):
+        self.free()
+
+
+class GPUGroupedBufferSet():
+    
+    def __init__(self, buffer_set, group_batch_size, group_index):
+                
+        self.buffer_set = buffer_set
+        self.group_batch_size = group_batch_size
+        self.group_index = group_index
+        
+        # do an iteration on the group set to findout the number of groups
+        print ("initializing groups", flush=True)
+        self.num_groups = np.sum([len(torch.unique(buffers[group_index])) for buffers in pbar(buffer_set)])
+        print (f"there are {self.num_groups} groups")
+        
+        if buffer_set.shuffle:
+            print ("warn, it is recommended that shuffle on the bufferset is turned off")
+        
+    def __call__(self):
+        
+        for b in self.buffer_set:
+            groups = b[-1]
+            group_ids = torch.unique(groups)
+            group_ids = group_ids[torch.randperm(len(group_ids))]
+            
+            idx = 0
+            while idx < len(group_ids):
+                bgroup_ids = group_ids[idx:idx+self.group_batch_size]
+                idx += len(bgroup_ids)
+                
+                bdata = []
+                
+                for group_id in bgroup_ids:
+                    gidxs = groups == group_id
+                    bdata.append( [d[gidxs] for d in b[:-1]] + [group_id])
+                
+                yield bdata
+                
+    def __len__(self):
+        return self.num_groups
