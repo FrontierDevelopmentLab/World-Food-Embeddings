@@ -54,33 +54,47 @@ CMAP = {
 }
 
 params = dict(
-    
+    model_choice = 'conv_lstm',
     model = dict(
-        encoder=dict(
-            in_channels = 12,
-            out_channels = 64,
-            bypass_channels = 32,
-            stem_channels = 32,
-            block_channels = [32],
-            block_n_channels = 64,
-            pool=None,
-            flatten=False
+        conv_lstm = dict(
+            input_dim=12, 
+            hidden_dim=[36, 36, 36], 
+            kernel_size=(3,3), 
+            num_layers=3,
+            header_dim=32,
+            N_classes=10,
+            batch_first=True, 
+            bias=True, 
+            return_all_layers=False
         ),
-        LSTM = dict(
-            hidden_size=16, 
-            num_layers = 2, 
-            dropout=0.1, 
-            batch_first=True
-        ),
-        header= dict(
-            hidden_dim=16,
-            out_dim=10,
-        ),
-        activation=None,
-        batch_size = 5,
-        timestep=16,
-        pixel_dim=256,
+        conv_px_lstm = dict(
+            encoder=dict(
+                in_channels = 12,
+                out_channels = 64,
+                bypass_channels = 32,
+                stem_channels = 32,
+                block_channels = [16,16,16],
+                block_n_channels = 64,
+                pool=None,
+                flatten=False
+            ),
+            LSTM = dict(
+                hidden_size=20, 
+                num_layers = 2, 
+                dropout=0.1, 
+                batch_first=True
+            ),
+            header= dict(
+                hidden_dim=20,
+                out_dim=10,
+            ),
+            activation=None,
+            batch_size = 5,
+            timestep=16,
+            pixel_dim=256,
+        )
     ),
+    batch_size = 8,
     vis_params = dict(
         CMAP = CMAP,
         N_SAMPLES = 16,
@@ -89,8 +103,7 @@ params = dict(
     ),
     lr=1e-3,
     N_classes = 10,
-    EPOCHS=30,
-    
+    EPOCHS=50,
 )
 
 model = RESupLightning(params)
@@ -111,9 +124,9 @@ rdm = redatamodule.RadiantEarthDataModule(
             cache_path="/home/lucas/World-Food-Embeddings/data/cache/",
             generate_cache=False,
             transform = transform,
-            batch_size = params['model']['batch_size'], 
+            batch_size = params['batch_size'], 
             num_workers = 10,
-            split = [80,10,10]
+            split = [40,10,0]
       )
 
 rdm.prepare_data()
@@ -124,9 +137,9 @@ rdm.setup()
 ######################
 
 
-logger = TensorBoardLogger('logs/tensorboard', name='re_sup_convpxlstm')
+logger = TensorBoardLogger('logs/tensorboard', name='re_sup_convlstm-40-10')
 
-checkpoint_callback = ModelCheckpoint(dirpath=os.path.join(root, 'data'), filename='re_convpxlstm_sup_{epoch}')
+checkpoint_callback = ModelCheckpoint(dirpath=os.path.join(root, 'data'), filename='re_convlstm_sup_{epoch}')
 
 trainer = Trainer(
     gpus=-1,
