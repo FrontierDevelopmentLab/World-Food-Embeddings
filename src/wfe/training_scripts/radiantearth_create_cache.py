@@ -4,7 +4,7 @@ from wfe.datamodules import radiant_earth_transforms  as retransforms
 import psutil
 from loguru import logger
 
-def create_cache(target='test'):
+def create_cache(target='train'):
     assert target in ['train', 'test'], f"invalid target {target}"
 
     basedir="/wfe/data/rearth"
@@ -22,7 +22,7 @@ def create_cache(target='test'):
     rdm = redatamodule.RadiantEarthDataModule(
                 radiant_earth_source_dataset=ctrain,
                 cache_path=f"{basedir}/cache/{target}",
-                cache_jobs=5,
+                cache_jobs=1,
                 generate_cache=True,
                 cache_preprocess = cache_preprocess
         )

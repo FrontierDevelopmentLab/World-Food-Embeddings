@@ -227,8 +227,14 @@ flip = lambda x: x.transpose(range(len(x.shape))[::-1])
 
 class ItemExtractFields:
 
-    def __init__(self, padding=0):
+    def __init__(self, padding=0, mode='bbox'):
+        assert mode in ['bbox', 'list']
+        assert padding>=0
+        if mode=='list' and padding>0:
+            raise ValueError("'list' mode only accepts padding=0")
+
         self.padding = padding
+        self.mode = mode
 
     def __call__(self, item: dict):
 
@@ -246,29 +252,48 @@ class ItemExtractFields:
             corner1 = fidxs.min(axis=0)
             corner2 = fidxs.max(axis=0)
 
-            # adjust bbox for padding
-            corner1 -= self.padding
-            corner2 += self.padding
+            if self.mode=="bbox":
 
-            corner1[corner1<0]=0
-            
-            h,w = item['chip'].shape[-2:]
-            if corner2[0]>h:
-                corner2[0]=h
+                # adjust bbox for padding
+                corner1 -= self.padding
+                corner2 += self.padding
 
-            if corner2[1]>w:
-                corner2[1]=w
+                corner1[corner1<0]=0
+                
+                h,w = item['chip'].shape[-2:]
+                if corner2[0]>h:
+                    corner2[0]=h
+
+                if corner2[1]>w:
+                    corner2[1]=w
 
             # get the field bounding box image
             cf = flip(flip(c)[corner1[1]:(corner2[1]+1), corner1[0]:(corner2[0]+1)])
-            ff = f[corner1[0]:(corner2[0]+1), corner1[1]:(corner2[1]+1)] 
+            fm = f[corner1[0]:(corner2[0]+1), corner1[1]:(corner2[1]+1)] 
+
+            if self.mode == "list":
+                cf = cf[:,:,fm==fid]
+
 
             data = { 
                         'field_id': fid,
                         'chip_id': item['chip_id'],
-                        'field_content': cf,
-                        'field_mask': ff,
+                        'pixels': cf,
+                        'mask': fm,
+                        'area': np.sum(fm==fid),
+                        'pixel_corners': np.r_[[corner1, corner2]],
+                        'shape_ratio': np.max([fm.shape[1]/fm.shape[0], fm.shape[0]/fm.shape[1]]),
+                        'shape_oriented_ratio': fm.shape[1]/fm.shape[0],
+                        'fill_ratio': (fm == fid).mean()
                     }
+
+
+            # compute lotlan center for the field
+            crnrs = (data['pixel_corners']/255).mean(axis=0)
+            crnrs[0] = 1-crnrs[0]
+            lonlat1 = np.r_[item['bbox'][:2]]
+            lonlat2 = np.r_[item['bbox'][2:]]
+            data['lonlat'] = lonlat1 + (lonlat2 - lonlat1)*crnrs[::-1]            
 
             if 'labels' in item.keys() and item['labels'] is not None:
                 l = item['labels']
@@ -279,7 +304,10 @@ class ItemExtractFields:
             if 'pixel_embedding' in item.keys() and item['pixel_embedding'] is not None:
                 e = item['pixel_embedding']
                 ef = flip(flip(e)[corner1[1]:(corner2[1]+1), corner1[0]:(corner2[0]+1)])
+                if self.mode == "list":
+                    ef = ef[fm==fid]
                 data['pixel_embedding'] = ef
+
 
             r.append(data)
 
@@ -409,6 +437,26 @@ class ItemAddEmbedding:
             
         return item
 
+
+class ItemAddFieldPixelEmbeddings:
+    
+    def __init__(self, chip_embeddings):
+        """
+        chip_embeddings: a dictionary with chip_id as key and a numpy array as value [embeddings_size x H x W]
+        """
+        self.embs = chip_embeddings
+    
+    def __call__(self, item: dict):
+        if item['chip_id'] in self.embs.keys():
+            emb = self.embs[item['chip_id']]
+            for f in item['fields']:
+                fm = f['mask']==f['field_id']
+                c = f['pixel_corners']
+                f['embedding'] = emb[:,c[0,0]:c[1,0]+1, c[0,1]:c[1,1]+1]
+                if len(f['pixels'].shape)==3: # pixels list:
+                    f['embedding'] = f['embedding'][:,fm]
+
+        return item
 
 
 def aggregate_pixels_features(pixels, field_ids=None, fid=None, add_revisits_deltas=True, add_band_deltas=True, agg = [np.mean]):

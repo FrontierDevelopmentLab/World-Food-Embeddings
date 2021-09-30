@@ -4,7 +4,7 @@ import torch
 from argparse import ArgumentParser
 import numpy as np
 from wfe.utils import get_bbox_tensor
-from .utils import extract_fields
+from .utils import extract_fields, iterfields
 
 def load_model(model_args_path, model_path, map_location=None):
 
@@ -238,40 +238,6 @@ class CNNFieldClassifier(BaseModule):
 class BasePixelClassifier(BaseModule):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.softmax = nn.Softmax(dim=1)
-
-
-    def compute_loss(self, batch, batch_idx):
-
-        floss_logitsmean, floss, ploss, n_fields = 0,0,0,0
-        for fid, cid, fpixels, flabel, fmask in iterfields(batch, mode="list"):
-            x = fpixels.permute(2,0,1)[:,None,:,:].type(torch.float32)
-            
-            # forward each pixel through the architecture
-            #pixellogits = self.forward(x)
-            # average pixel logits for field logits
-            #f_logitsmean = pixellogits.mean(axis=0)
-
-            # forward the pixel means through the architecture
-            field_logits = self.forward(x.mean(axis=0)[None,:,:,:])
-            
-            # all pixels in this field have the same label,
-            # use minus 1 to make RadiantEarth labels 0..8
-            flabel = flabel.type(torch.long)-1
-
-            # cross entropy on the label column
-            #ploss  += -torch.log(self.softmax(pixellogits)[:,flabel]+1e-7).mean()
-            #floss_logitsmean += -torch.log(self.softmax(f_logitsmean[None,:])[0,flabel]+1e-7)            
-            floss += -torch.log(self.softmax(field_logits)[0,flabel]+1e-7)            
-                        
-            n_fields +=1
-
-        # average for all fields in this batch
-        #ploss /= n_fields
-        #floss_logitsmean /= n_fields
-        floss /= n_fields
-
-        return {'loss': floss} #, "floss_logitsmean": floss_logitsmean, 'ploss': ploss, 'floss': floss}
 
     @classmethod
     def add_model_specific_args(cls, parent_parser):
@@ -326,48 +292,65 @@ class CNNPixelClassifier(BasePixelClassifier):
         return logits
     
     
-class NNPixelClassifier(BasePixelClassifier):
+class NNFieldAggClassifier(BasePixelClassifier):
     def __init__(self, *args, **kwargs):
 
         super().__init__(*args, **kwargs)
 
-        self.n_bands = len(self.hparams.selected_bands.split(","))        
+        self.hparams.hidden_layer_sizes = [int(i) for i in self.hparams.hidden_layer_sizes.split(",")]
 
-        n = 128
-
-        self.fc = [
-                nn.Linear(in_features=self.n_bands * self.hparams.revisits, out_features=n)    
-        ] \
-        + [nn.Linear(in_features=n, out_features=n) for _ in range(10)] \
-        + [nn.Linear(in_features=n, out_features=9)]
-
-        self.bn = [nn.BatchNorm1d(num_features=n) for _  in range(len(self.fc)-1)]
+        self.fc = [nn.Linear(self.hparams.input_features, self.hparams.hidden_layer_sizes[0])] + \
+                  [nn.Linear(self.hparams.hidden_layer_sizes[i], self.hparams.hidden_layer_sizes[i+1]) \
+                   for i in range(len(self.hparams.hidden_layer_sizes)-1)] + \
+                  [nn.Linear(self.hparams.hidden_layer_sizes[-1], self.hparams.num_classes)]
 
         self.fc = nn.ModuleList(self.fc)
-        self.bn = nn.ModuleList(self.bn)
 
-        for k in self.fc:
-            initialize_weights(k)
-
-        for k in self.bn:
-            initialize_weights(k)
-
-        self.flat = nn.Flatten()
-        self.activation = nn.LeakyReLU()
+        self.act = nn.ReLU()
         
         self.loss_fn = nn.CrossEntropyLoss()
         
     def forward(self, x):
-        x = self.flat(x)
-
-        for l,b in zip(self.fc[:-1], self.bn):
-            x = l(x)
-            if len(x)>1:
-                x = b(x)
-            x = self.activation(x)
-
+        for f in self.fc[:-1]:
+            x = self.act(f(x))        
         logits = self.fc[-1](x)
         return logits
+
+    def compute_loss(self, batch, batch_idx):
+        
+        aggfields = []
+        labels = []
+        
+        for field in iterfields(batch, mode="list"):
+            fpixels = field['pixels'].type(torch.float32)
+            flabel  =  field['label'].long()-1
+
+            # aggregate pixels
+            fagg = fpixels.view(-1, fpixels.shape[-1]).mean(axis=1)
+
+            aggfields.append(fagg)
+            labels.append(flabel)
+                        
+        aggfields = torch.stack(aggfields)
+        labels = torch.stack(labels)
+
+        logits = self.forward(aggfields)
+        loss = self.loss_fn(logits, labels)
+        
+        return {'loss':loss}
+
+    @classmethod
+    def add_model_specific_args(cls, parent_parser):
+
+        parent_parser = super().add_model_specific_args(parent_parser)
+
+        # whatever is not on this list can be specified through 'other_args' string json
+        parser = ArgumentParser(parents=[parent_parser], add_help=False)
+        parser.add_argument('--input_features', type=int, default=192)
+        parser.add_argument('--hidden_layer_sizes', type=str, default="96,96")
+        parser.add_argument('--num_classes', type=int, default=9)
+
+        return parser
 
 def initialize_weights(m):
     if isinstance(m, nn.Conv2d):
@@ -380,42 +363,3 @@ def initialize_weights(m):
     elif isinstance(m, nn.Linear):
         nn.init.kaiming_uniform_(m.weight.data)
         nn.init.constant_(m.bias.data, 0)
-
-
-def iterfields(batch, mode="list"):
-    """
-    returns an iterator over the fields of the batch
-    mode: if list, returns a list of pixels: [revisits x bands x n_pixels]
-          if bbox, returns the bounding box: [revisits x bands x field_H x field_W]
-    """
-    assert mode in ['bbox', 'list' ]
-    
-    cid = batch['chip_id']
-    c = batch['chip']
-    f = batch['field_ids']
-    l = batch['labels']
-
-    n_fields = 0
-    loss = 0
-    for idx in range(len(c)):
-        ci = c[idx].clone()
-        fi = f[idx]
-        li = l[idx]
-
-        fids = torch.unique(fi)
-        fids = fids[fids!=0]
-
-        for fid in fids:
-            c1,c2 = get_bbox_tensor(fi, fid)
-            fmask = fi[c1[0]:c2[0], c1[1]:c2[1]].clone()
-            fmask[fmask!=fid] = 0
-            fmask[fmask==fid] = 1
-            
-            # extract pixels and labels for this field
-            if mode=="list":
-                fpixels = ci[:,:,fi==fid]        
-            else:
-                fpixels = ci[:,:,c1[0]:c2[0],c1[1]:c2[1]]
-                
-            flabel  = li[fi==fid].type(torch.float32).mean().round()
-            yield fid, cid[idx], fpixels, flabel, fmask

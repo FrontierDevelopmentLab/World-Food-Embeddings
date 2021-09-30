@@ -29,7 +29,6 @@ warnings.filterwarnings("ignore")
 #          --cache_path /wfe/data/kenya
 # -------------------------------------------------------------------
 
-
 if __name__ == '__main__':
 
     # load args definition from specified class

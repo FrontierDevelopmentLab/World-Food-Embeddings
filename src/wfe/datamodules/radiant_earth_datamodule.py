@@ -6,6 +6,7 @@ from typing import Optional
 from typing import Tuple
 
 import numpy as np
+import pandas as pd
 import torch
 import pickle
 from joblib import delayed
@@ -27,7 +28,6 @@ class RadiantEarthDataModule(LightningDataModule):
         cache_path: Optional[str] = None,
         generate_cache: bool = False,
         cache_preprocess: Optional[Any] = None,
-        cache_jobs: Optional[int] = 10,
         transform: Optional[Any] = None,
         radiant_earth_source_dataset: Optional[Any] = None,
         split: Tuple[int, int, int] = (80, 20, 0),
@@ -44,7 +44,6 @@ class RadiantEarthDataModule(LightningDataModule):
             cache_path (Optional[str], optional): cache path. Defaults to None.
             generate_cache (bool, optional): Set to true if you want to generarte new cache. Defaults to False.
             cache_preprocess (Optional[Any], optional): The preprocess transforms to apply before caching. Defaults to None.
-            cache_jobs (Optional[int], optional): Number of joblib jobs to use at cache creation time. Defaults to 10.
             radiant_earth_source_dataset (Optional[int]): A RadiantEarthSourceDataset object, only needed to create cache
             split (Tuple[int,int,int]): The dataset split in train,val,test.
             seed (int): seed for random split
@@ -57,7 +56,6 @@ class RadiantEarthDataModule(LightningDataModule):
         self.generate_cache = generate_cache
         self.cache_preprocess = cache_preprocess
         self.transform = transform
-        self.cache_jobs = cache_jobs
         self.radiant_earth_source_dataset = radiant_earth_source_dataset 
         self.chip_files = None  # to be populated in prepare
         self.split = split
@@ -79,18 +77,18 @@ class RadiantEarthDataModule(LightningDataModule):
             os.makedirs(self.cache_path, exist_ok=True)
 
 
+            fields_info = []
             for c in pbar(redset.chips):
                 c = c.as_dict()
                 if "chip_id" in c.keys():
                     save_chip(c, self.cache_preprocess, self.cache_path)
+                    fields_info.append(get_fields_info(c))
                 else:
                     print ("skipping")
-            """
-            chips = [i for i in redset.chips]
-            res = mParallel(n_jobs=self.cache_jobs, verbose=30)(
-                delayed(save_chip)(c.as_dict(), self.cache_preprocess, self.cache_path) for c in chips
-            )
-            """
+
+            fields_info = pd.concat(fields_info)
+            fields_info.to_hdf(f'{self.cache_path}/fields_info.hdf', 'data')
+
             self.chip_files = glob(f'{self.cache_path}/**/*.pkl', recursive=True)
 
     def setup(self, stage=None):
@@ -139,3 +137,27 @@ def save_chip(chip_dict, cache_preprocess, cache_path):
 
     with open(f"{cache_path}/{chip_dict['chip_id']}.pkl", "wb") as f:
         pickle.dump(chip_dict, f)
+
+
+def get_fields_info(item):
+    f = item['field_ids']
+    fids = np.unique(f)
+    fids = fids[fids!=0]
+    finfo = []
+    for fid in fids:
+        fidxs = np.argwhere(f==fid)
+        corner1 = fidxs.min(axis=0)
+        corner2 = fidxs.max(axis=0)       
+        bbox = np.r_[[corner1, corner2]]
+
+        npixels = np.sum(f==fid)
+        info = {"field_id": fid, 
+                "chip_id": item['chip_id'],
+                "npixels": npixels,
+                "bbox": bbox
+                }
+        if 'labels' in item.keys():
+            info['label'] = int(np.round(np.mean(item['labels'][f==fid]), 0))
+
+        finfo.append(info)
+    return pd.DataFrame(finfo)
