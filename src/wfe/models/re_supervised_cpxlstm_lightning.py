@@ -12,6 +12,15 @@ from torch import Tensor
 import torch.nn.functional as F
 from scipy.stats import mode
 from wfe.models.radiant_earth.conv_px_lstm import ConvPxLSTM
+from wfe.models.radiant_earth.conv_lstm import REConvLSTM
+
+def np_softmax(x):
+    """Compute softmax values for each sets of scores in x."""
+    e_x = np.exp(x - np.max(x))
+    return e_x / e_x.sum()
+
+def np_sigmoid(x):
+    return 1/(1 + np.exp(-x))
 
 
 class RESupLightning(LightningModule):
@@ -36,7 +45,13 @@ class RESupLightning(LightningModule):
         self.val_fieldwise: list = []
         
         # build model
-        self.model = ConvPxLSTM(params['model'])
+        if params['model_choice']=='conv_px_lstm':
+            self.model = ConvPxLSTM(params['model'][params['model_choice']])
+        elif params['model_choice']=='conv_lstm':
+            self.model = REConvLSTM(**params['model'][params['model_choice']])
+            
+        # maybe load weights
+        
         
         self.image_key = 'chip'
         self.target_key = 'labels'
@@ -60,11 +75,11 @@ class RESupLightning(LightningModule):
         targets = batch[self.target_key].long()
 
         Y_hat = self(imgs)
+        
         loss = self.loss_fn(Y_hat, targets)
 
         self.logger.experiment.add_scalar(
-            'trn/loss', loss.to('cpu').detach().numpy() /
-            batch[self.image_key].shape[0], self.global_step,
+            'trn/loss', loss.to('cpu').detach().numpy(), self.global_step,
         )
 
         if (self.global_step % 40 == 0) and (str(self.device) == 'cuda:0'):
@@ -121,8 +136,8 @@ class RESupLightning(LightningModule):
             labels=list(self.vis_params['NAMES'].keys()),
         )
 
-        self.cms.append(cm)
-        self.val_losses.append(loss.detach().to('cpu').numpy()/batch[self.image_key].shape[0])
+        self.cms.append(cm[1:,1:])
+        self.val_losses.append(loss.detach().to('cpu').numpy())
         
         for ii in range(imgs.shape[0]):
             
@@ -155,6 +170,7 @@ class RESupLightning(LightningModule):
         cm = np.stack(self.cms).sum(axis=0)
         cm_fig = plot_confusion_matrix(cm/cm.sum(axis=1), list(self.vis_params['NAMES'].values()))
         self.logger.experiment.add_figure('val/confusion_matrix', cm_fig, self.global_step)
+        plt.close('all')
 
         # accuracies
         acc_dict = dict(zip(list(self.vis_params['NAMES'].values()), np.diag(cm)/cm.sum(axis=1)))
@@ -166,6 +182,9 @@ class RESupLightning(LightningModule):
         
         fieldwise_crossentropy = F.cross_entropy(torch.from_numpy(fields_logits),torch.from_numpy(fields_targets).long())
         self.logger.experiment.add_scalar('val/fieldwise_crossentropy', fieldwise_crossentropy.numpy(), self.global_step)
+        
+        self.cms = []
+        self.val_losses = []
 
     def test_step(self, batch: dict, batch_idx: int) -> Tensor:
         return self.training_step(batch, batch_idx)

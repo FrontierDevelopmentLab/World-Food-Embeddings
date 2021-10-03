@@ -1,4 +1,4 @@
-
+import torch
 import numpy as np
 from typing import List
 from PIL import Image
@@ -7,6 +7,74 @@ from torchvision import transforms
 import os, pickle
 
 months = ['2017-04', '2017-05', '2017-06', '2017-07', '2017-08', '2017-09', '2017-10', '2017-11']
+
+class ItemRandCrop:
+    
+    def __init__(self,dim):
+        self.dim = dim
+        
+    def __call__(self, item:dict):
+        
+        offset_x = np.random.choice(item['chip'].shape[2]-self.dim)
+        offset_y = np.random.choice(item['chip'].shape[3]-self.dim)
+            
+        # use reverse the chip index
+        item['chip'] = item['chip'][:,:,offset_x:offset_x+self.dim,offset_y:offset_y+self.dim]
+        item['labels'] = item['labels'][offset_x:offset_x+self.dim,offset_y:offset_y+self.dim]
+        item['field_ids'] = item['field_ids'][offset_x:offset_x+self.dim,offset_y:offset_y+self.dim]
+            
+        return item
+
+class ItemPretrainRandReverse:
+    
+    def __init__(self,likelihood):
+        self.likelihood = likelihood
+        
+    def __call__(self, item:dict):
+        
+        if np.random.rand()>self.likelihood:
+            
+            # use reverse the chip index
+            item['chip'] = item['chip'][::-1,...].copy()
+            item['timesteps'] = item['timesteps'][::-1].copy()
+            
+            item['pretrain_label'] = np.array([1], dtype=np.float32)
+            
+        else:
+            item['pretrain_label'] = np.array([0], dtype=np.float32)
+            
+        return item
+    
+class ItemPretrainRandSwaps:
+    
+    def __init__(self,likelihood,n_swaps):
+        self.likelihood = likelihood
+        self.n_swaps = n_swaps
+        
+    def __call__(self, item:dict):
+        
+        if np.random.rand()>self.likelihood:
+            
+            # create reorder indexes
+            idxs = np.arange(item['chip'].shape[0]).astype(float)
+            
+            targets = np.random.choice(item['chip'].shape[0], self.n_swaps)
+            sources = np.random.choice(item['chip'].shape[0], self.n_swaps)
+            
+            idxs[targets] = np.nan
+            np.insert(idxs,targets,sources)
+            idxs = idxs[~np.isnan(idxs)].astype(int)
+            
+            # use reordered index
+            item['chip'] = item['chip'][idxs,...]
+            item['timesteps'] = item['timesteps'][idxs]
+            
+            item['pretrain_label'] = np.array([1], dtype=np.float32)
+            
+        else:
+            item['pretrain_label'] = np.array([0], dtype=np.float32)
+            
+        return item
 
 class ItemRemoveCloudyTimesteps:
 
