@@ -50,22 +50,22 @@ class RadiantEarthDataModule(LightningDataModule):
         self.val_transform = val_transform
         self.split = split
         self.seed = seed
-        self.chip_files = glob(f'{self.cache_path}/**/*.pbz2', recursive=True)
 
-    def setup(self, stage=None):
-        ntest = int(self.split[2] / 100 * len(self.chip_files))
-        nval = int(self.split[1] / 100 * len(self.chip_files))
-        ntrain = len(self.chip_files) - ntest - nval
-        self.train_chip_files, self.val_chip_files, _ = torch.utils.data.random_split(
-            self.chip_files,
-            [
-                ntrain, nval, ntest,
-            ],
-            generator=torch.Generator().manual_seed(self.seed),
+        self.chip_dirs = glob(f"{self.cache_path}/*")
+        self.train_chip_files = glob(
+            f"{self.cache_path}/train/**/*patch*.pbz2", recursive=True
+        )
+        self.val_chip_files = glob(
+            f"{self.cache_path}/val/**/*patch*.pbz2", recursive=True
         )
 
-        self.train_dataset = RadiantEarthCachedDataset(self.train_chip_files, transform=self.train_transform)
-        self.val_dataset = RadiantEarthCachedDataset(self.val_chip_files, transform=self.val_transform)
+    def setup(self, stage=None):
+        self.train_dataset = RadiantEarthCachedDataset(
+            self.train_chip_files, transform=self.train_transform
+        )
+        self.val_dataset = RadiantEarthCachedDataset(
+            self.val_chip_files, transform=self.val_transform
+        )
 
     def train_dataloader(self):
         return DataLoader(

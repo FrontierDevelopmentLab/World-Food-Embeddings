@@ -66,9 +66,7 @@ class ItemRandomChip:
         y, x = self._random_state.randint(grid_size, size=2)
         # Works for both numpy as zarr.
         item["chip"] = chip[
-            ...,
-            y * ps : (y + 1) * ps,
-            x * ps : (x + 1) * ps,
+            ..., y * ps : (y + 1) * ps, x * ps : (x + 1) * ps,
         ]
 
         if "label" in item.keys():
@@ -168,10 +166,7 @@ class CreateLRandHR:
     def __call__(self, item: dict):
         chip = item["chip"]
         lr = torch.nn.functional.interpolate(
-            chip,
-            size=self._size,
-            mode="bicubic",
-            align_corners=True,
+            chip, size=self._size, mode="bicubic", align_corners=True,
         )
 
         hr = torch.median(chip, axis=0)[0]
@@ -184,35 +179,96 @@ class CreateLRandHR:
 import albumentations as A
 
 
+class ChipMedianAsTarget:
+    def __call__(self, item: dict):
+        item["labels"] = np.median(item["chip"], axis=0)
+        return item
+
+
+class Cutout:
+    def __init__(self):
+
+        self.transform = A.CoarseDropout(
+            max_holes=2,
+            max_height=8,
+            max_width=8,
+            min_holes=1,
+            min_height=4,
+            min_width=4,
+            fill_value=0,
+            mask_fill_value=None,
+            always_apply=False,
+            p=1.0,
+        )
+
+    def __call__(self, item: dict):
+        seed = random.randint(0, 99999)
+        aug_revisits = []
+        for x in item["chip"]:
+            random.seed(seed)
+            transformed = self.transform(
+                image=x.transpose(1, 2, 0), masks=[item["labels"], item["field_ids"]],
+            )
+            aug_revisits.append(transformed["image"].transpose(2, 0, 1))
+        item["chip"] = torch.from_numpy(np.stack(aug_revisits))
+        item["labels"] = transformed["masks"][0]
+        item["field_ids"] = transformed["masks"][1]
+
+        return item
+
+
 class ImageAug:
     def __init__(self):
 
         self.transform = A.Compose(
             [
-                A.HorizontalFlip(p=0.5),
+                A.HorizontalFlip(p=0.0),
                 A.VerticalFlip(p=0.5),
                 A.RandomRotate90(p=0.5),
-                # A.RandomBrightnessContrast(p=0.3),
+                A.RandomBrightnessContrast(p=0.5),
             ],
             p=1,
         )
 
     def __call__(self, item: dict):
-        transformed = self.transform(
-            image=item["chip"].transpose(1, 2, 0),
-            masks=[item["labels"], item["field_ids"]],
-        )
-        item["chip"] = transformed["image"].transpose(2, 0, 1)
+        seed = random.randint(0, 99999)
+        aug_revisits = []
+        for x in item["chip"]:
+            random.seed(seed)
+            transformed = self.transform(
+                image=x.transpose(1, 2, 0), masks=[item["labels"], item["field_ids"]],
+            )
+            aug_revisits.append(transformed["image"].transpose(2, 0, 1))
+        item["chip"] = np.stack(aug_revisits)
         item["labels"] = transformed["masks"][0]
         item["field_ids"] = transformed["masks"][1]
+
         return item
+
+        # transformed = self.transform(
+        #     image=item["chip"],
+        #     masks=[item["labels"], item["field_ids"]],
+        # )
+        # item["chip"] = transformed["image"]
+        # item["labels"] = transformed["masks"][0]
+        # item["field_ids"] = transformed["masks"][1]
+        # return item
+
+
+def aug_video(vid, tfms):
+    seed = random.randint(0, 99999)
+    aug_vid = []
+    for x in vid:
+        random.seed(seed)
+        aug_vid.append((tfms(image=np.asarray(x)))["image"])
+    return torch.from_numpy(np.stack(aug_vid))
 
 
 class ItemNoFieldToZero:
     """Converts numpy arrays to tensors all with the same type."""
 
     def __call__(self, item: dict):
-        item["chip"][:, item["field_ids"] == 0] = 0
+        item["chip"][:, :, item["field_ids"] == 0] = 0
         return item
 
 
@@ -470,7 +526,7 @@ class ItemBands:
         chip = item["chip"]
 
         # Assuming patch is zarr
-        item["chip"] = chip[self._bands]
+        item["chip"] = chip[:, self._bands]
         return item
 
 
@@ -615,9 +671,7 @@ def allbands_random_grayscale(img, prob, verbose=False):
         if verbose:
             print("grayscale")
         img = np.repeat(
-            img.mean(axis=0)[None, :, :],
-            repeats=img.shape[0],
-            axis=0,
+            img.mean(axis=0)[None, :, :], repeats=img.shape[0], axis=0,
         ).astype(img.dtype)
 
     return img

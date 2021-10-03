@@ -16,6 +16,7 @@ from wfe.datamodules.datasets.sentinel_datasets import STD
 from wfe.datamodules.sentinel_datamodule import SentinelDataModule
 from wfe.models.radiant_earth_seg import RadiantEarthSegment
 
+
 # from wfe.models.modules.moco2_module import Moco_v2
 
 
@@ -43,7 +44,8 @@ if __name__ == "__main__":
     parser.add_argument("--input_channels", default=3, type=int)
     parser.add_argument("--criterion", default="cross_entropy", type=str)
     parser.add_argument("--num_classes", default=10, type=int)
-    seg_encoder = None
+    parser.add_argument("--timestamps", default=7, type=int)
+
     args = parser.parse_args()
     os.environ["CUDA_VISIBLE_DEVICES"] = args.visible_gpus
 
@@ -57,9 +59,10 @@ if __name__ == "__main__":
     train_transform = Compose(
         [
             wfetransforms.ItemBands([0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11]),
-            wfetransforms.RescaleIntensity(),
+            # wfetransforms.ItemBands([1, 2, 3, 4]),
+            # wfetransforms.RescaleIntensity(),
+            wfetransforms.ImageAug(),  # input: T, C, H, W
             wfetransforms.ItemNoFieldToZero(),
-            wfetransforms.ImageAug(),
             wfetransforms.ItemToTensor(["chip", "labels", "field_ids"], torch.float32),
             # wfetransforms.ShiftLabels(),
             # wfetransforms.ItemNormalize(
@@ -67,17 +70,15 @@ if __name__ == "__main__":
             #     STD,
             #     keys=["chip"],
             # ),
-            # wfetransforms.Permute(
-            #     keys=["chip"],
-            #     dims=[1, 0, 2, 3],
-            # ),  # (B, C, T, H, W)
+            wfetransforms.Permute(keys=["chip"], dims=[1, 0, 2, 3],),  # (C, T, H, W)
         ],
     )
 
     val_transform = Compose(
         [
             wfetransforms.ItemBands([0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11]),
-            wfetransforms.RescaleIntensity(),
+            # wfetransforms.ItemBands([1, 2, 3, 4]), # T, C, H, W
+            # wfetransforms.RescaleIntensity(),
             wfetransforms.ItemNoFieldToZero(),
             wfetransforms.ItemToTensor(["chip", "labels", "field_ids"], torch.float32),
             # wfetransforms.ShiftLabels(),
@@ -86,10 +87,7 @@ if __name__ == "__main__":
             #     STD,
             #     keys=["chip"],
             # ),
-            # wfetransforms.Permute(
-            #     keys=["chip"],
-            #     dims=[1, 0, 2, 3],
-            # ),  # (B, C, T, H, W)
+            wfetransforms.Permute(keys=["chip"], dims=[1, 0, 2, 3],),  # (B, C, T, H, W)
         ],
     )
 
@@ -107,22 +105,20 @@ if __name__ == "__main__":
     wandb_logger = WandbLogger(name=run, project=args.project, entity="wfe")
 
     checkpoint_callback = ModelCheckpoint(
+        monitor="val_f_loss",
         dirpath=args.checkpoint_dir,
-        filename="{epoch}",
+        filename="supervised-wdsr-patch-32-{epoch:02d}-{val_f_loss:.2f}",
+        save_top_k=3,
+        mode="min",
     )
 
     trainer = pl.Trainer.from_argparse_args(
         args,
         accelerator="ddp",
         logger=wandb_logger,
-        callbacks=[
-            checkpoint_callback,
-            LogImagePredictionsRadiantEarth(),
-            LearningRateMonitor(logging_interval="step"),
-        ],
+        callbacks=[checkpoint_callback, LogImagePredictionsRadiantEarth(),],
         plugins=[DDPPlugin(find_unused_parameters=False)],
         precision=args.precision,
-        limit_train_batches=args.limit_train_batches,
         max_epochs=args.max_epochs,
     )
 

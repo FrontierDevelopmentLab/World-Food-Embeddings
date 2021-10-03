@@ -1,16 +1,39 @@
 from argparse import ArgumentParser
 
 import torch
-from pl_bolts.models.vision.unet import UNet
+
 from pytorch_lightning import LightningModule
-from torch.nn.functional import cross_entropy
-from torch.nn.modules.loss import CrossEntropyLoss
-from sklearn.metrics import log_loss
+from kornia.losses.dice import dice_loss
+import torch.nn.functional as F
+import os
+
+import torch
+import torch.nn as nn
+from tensorboardX import SummaryWriter
+from torch.optim.lr_scheduler import ReduceLROnPlateau
+from torch.nn import CrossEntropyLoss
+from pytorch3dunet.datasets.utils import get_train_loaders
+from pytorch3dunet.unet3d.losses import (
+    DiceLoss,
+    GeneralizedDiceLoss,
+    PixelWiseCrossEntropyLoss,
+)
+from pytorch3dunet.unet3d.metrics import get_evaluation_metric
+from pytorch3dunet.unet3d.model import ResidualUNet3D
+from pytorch3dunet.unet3d.utils import (
+    get_logger,
+    get_tensorboard_formatter,
+    create_sample_plotter,
+    create_optimizer,
+    create_lr_scheduler,
+    get_number_of_learnable_parameters,
+)
+from . import utils
+
+from wfe.models.wdsrnet3D_model import WDSRnet3D
 
 
-def fields_cross_entropy(
-    masked_preds, masked_labels, masked_field_ids, reduce=torch.median
-):
+def fields_dice(masked_preds, masked_labels, masked_field_ids, reduce=torch.median):
     # chip -> (C, N)
     # labels -> (N)
     # field_ids -> (N)
@@ -25,23 +48,27 @@ def fields_cross_entropy(
         # field = field.reshape(10, -1)
         # field = torch.softmax(field, 1)
 
-        field_preds = torch.mean(field,axis=0)#reduce(field, axis=0)[0]
+        field_preds = torch.mean(field, axis=0)  # reduce(field, axis=0)[0]
         # print(f"Field_preds {fid}", torch.softmax(field_preds,-1))
         fields.append(field_preds)
         field_labels.append(label)
     fields = torch.stack(fields)
     field_labels = torch.stack(field_labels)
-    return cross_entropy(fields, field_labels.long())
+    return dice_loss(
+        fields.unsqueeze(-1).unsqueeze(-1),
+        field_labels.long().unsqueeze(-1).unsqueeze(-1),
+    )
 
 
 class RadiantEarthSegment(LightningModule):
     def __init__(
         self,
+        model: str = "ResidualUNet3D",
         lr: float = 0.01,
         num_classes: int = 19,
         input_channels: int = 3,
         num_layers: int = 5,
-        features_start: int = 64,
+        features_start: int = 256,
         bilinear: bool = False,
         criterion: str = "field_cross_entropy",
         field_reducer=torch.mean,
@@ -61,137 +88,113 @@ class RadiantEarthSegment(LightningModule):
             lr: learning (default 0.01)
         """
         super().__init__()
-
         self.num_classes = num_classes
         self.input_channels = input_channels
-        self.num_layers = num_layers
-        self.features_start = features_start
+        self.num_layers = int(num_layers)
+        self.features_start = int(features_start)
         self.bilinear = bilinear
         self.lr = lr
         self.CE = CrossEntropyLoss()
-
-        self.criterion = criterion
-        self.field_reducer = field_reducer
-
-        self.net = UNet(
-            num_classes=num_classes,
-            input_channels=input_channels,
-            num_layers=self.num_layers,
-            features_start=self.features_start,
-            bilinear=self.bilinear,
+        self.model = WDSRnet3D(
+            input_channels,
+            self.features_start,
+            12,
+            6,
+            1,
+            out_classes=num_classes,
+            **kwargs,
         )
 
-    def forward(self, x):
-        return self.net(x)
+        self.criterion = CrossEntropyLoss()  # DiceLoss(normalization="softmax")
+        self.field_reducer = field_reducer
 
-    def training_step(self, batch, batch_nb):
+    def fields_cross_entropy(
+        self, masked_preds, masked_labels, masked_field_ids, reduce=torch.median
+    ):
+
+        # chip -> (C, N)
+        # labels -> (N)
+        # field_ids -> (N)
+        fields = []
+        field_labels = []
+
+        for fid in torch.unique(masked_field_ids):
+            f_mask = masked_field_ids == fid
+            field = masked_preds.transpose(1, 0)[:, f_mask]
+            field = field.transpose(1, 0)
+            field_label = masked_labels[f_mask & (masked_labels > 0)]
+            label = field_label[0] - 1
+            # field = field.reshape(10, -1)
+            # field = torch.softmax(field, 1)
+
+            field_preds = torch.median(field, axis=0)[0]  # reduce(field, axis=0)[0]
+            # print(f"Field_preds {fid}", torch.softmax(field_preds,-1))
+            fields.append(field_preds)
+            field_labels.append(label)
+        fields = torch.stack(fields)
+        field_labels = torch.stack(field_labels)
+        f_loss = torch.nn.functional.cross_entropy(fields, field_labels.long())
+        return f_loss
+
+    def forward(self, x):
+        # x = x.unsqueeze(1)
+        return self.model(x)
+
+    def calculate_loss(self, batch):
         chip = batch["chip"]  # (B, C, H, W)
         labels = batch["labels"]  # (B, H, W)
         field_ids = batch["field_ids"]  # (B, H, W)
 
         # set to 0 where there are no field data
-        mask = (field_ids != 0) & (labels != 0)
-
-        B, _, H, W = chip.shape
-
-        preds = self(chip)  # B, C, H, W
+        mask = field_ids != 0
+        preds = self(chip)  # B, T, C, H, W
 
         # Get fields for field_cross_entropy
         # as labels[mask] has no 0 the classes range from 1 to 9
         # so we can rest one to put it on range 0 to 8
-        masked_labels = labels[mask] - 1
-        masked_preds = preds.transpose(1, 0)[:, mask]
-        masked_preds = masked_preds.transpose(1, 0)  # B*H*W, num_classes
-        masked_field_ids = field_ids[mask]
-        if self.criterion == "field_cross_entropy":
-            f_loss = torch.nn.functional.cross_entropy(
-                masked_preds[:, 1:], masked_labels.long()
-            )
-            loss = fields_cross_entropy(
-                masked_preds[:, 1:], masked_labels.long(), masked_field_ids
-            )
-        else:
-            # # remove the 0 of masked preds
-            # f_loss = fields_cross_entropy(
-            #     masked_preds,
-            #     masked_labels,
-            #     masked_field_ids,
-            #     reduce=self.field_reducer,
-            # )
-            f_loss = torch.nn.functional.cross_entropy(
-                masked_preds[:, 1:], masked_labels.long()
-            )
-            loss = self.CE(preds, labels.long())
+        masked_labels = labels[mask]
 
+        masked_preds = preds.transpose(1, 0)[:, mask]  # C, B, H, W
+        masked_preds = masked_preds.transpose(1, 0)[:, 1:]  # B*H*W, C
+
+        masked_field_ids = field_ids[mask]
+        # preds = torch.median(preds, 1)[0]
+        # labels = labels - 1
+        # labels = F.one_hot(labels.long(), num_classes=10)
+        # labels = labels.permute((0, 3, 1, 2))
+        # print(preds.shape, labels.shape)
+        loss = self.criterion(preds, labels.long())
+        f_loss = self.fields_cross_entropy(
+            masked_preds, masked_labels.long(), masked_field_ids,
+        )
+        return loss, f_loss
+
+    def training_step(self, batch, batch_nb):
+        loss, f_loss = self.calculate_loss(batch)
         self.log("train/loss", loss, prog_bar=True)
         self.log("train/f_loss", f_loss, prog_bar=True)
-
         return loss
 
     def validation_step(self, batch, batch_idx):
-        chip = batch["chip"]  # (B, C, H, W)
-        labels = batch["labels"]  # (B, H, W)
-        field_ids = batch["field_ids"]  # (B, H, W)
-
-        # set to 0 where there are no field data
-        mask = (field_ids != 0) & (labels != 0)
-
-        B, _, H, W = chip.shape
-
-        preds = self(chip)  # B, C, H, W
-
-        # Get fields for field_cross_entropy
-        # as labels[mask] has no 0 the classes range from 1 to 9
-        # so we can rest one to put it on range 0 to 8
-        masked_labels = labels[mask] - 1
-        masked_preds = preds.transpose(1, 0)[:, mask]
-        masked_preds = masked_preds.transpose(1, 0)  # B*H*W, num_classes
-        masked_field_ids = field_ids[mask]
-        if self.criterion == "field_cross_entropy":
-            f_loss = torch.nn.functional.cross_entropy(
-                masked_preds[:, 1:], masked_labels.long()
-            )
-            loss = fields_cross_entropy(
-                masked_preds[:, 1:], masked_labels.long(), masked_field_ids
-            )
-        else:
-            # # remove the 0 of masked preds
-            # f_loss = fields_cross_entropy(
-            #     masked_preds,
-            #     masked_labels,
-            #     masked_field_ids,
-            #     reduce=self.field_reducer,
-            # )
-            f_loss = torch.nn.functional.cross_entropy(
-                masked_preds[:, 1:], masked_labels.long()
-            )
-            loss = self.CE(preds, labels.long())
-
+        loss, f_loss = self.calculate_loss(batch)
         self.log("val/loss", loss, prog_bar=True)
         self.log("val/f_loss", f_loss, prog_bar=True)
-
         return loss
 
     def configure_optimizers(self):
-        opt = torch.optim.AdamW(self.parameters(), lr=self.lr)
+        opt = torch.optim.Adam(self.parameters(), lr=self.lr)
         # sch = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=10)
-        sch = torch.optim.lr_scheduler.ExponentialLR(opt, gamma=0.99)
-        return [opt], [sch]
+        # sch = torch.optim.lr_scheduler.ExponentialLR(opt, gamma=0.99)
+        return opt  # [sch]
 
     @staticmethod
     def add_model_specific_args(parent_parser):
         parser = ArgumentParser(parents=[parent_parser], add_help=False)
         parser.add_argument(
-            "--lr",
-            type=float,
-            default=0.01,
-            help="adam: learning rate",
+            "--lr", type=float, default=0.01, help="adam: learning rate",
         )
         parser.add_argument(
-            "--num_layers",
-            type=int,
-            default=5,
-            help="number of layers on u-net",
+            "--num_layers", type=int, default=5, help="number of layers on u-net",
         )
         parser.add_argument(
             "--features_start",
@@ -207,3 +210,4 @@ class RadiantEarthSegment(LightningModule):
         )
 
         return parser
+
