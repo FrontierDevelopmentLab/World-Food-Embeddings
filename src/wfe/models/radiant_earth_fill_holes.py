@@ -3,7 +3,7 @@ from argparse import ArgumentParser
 import torch
 
 from pytorch_lightning import LightningModule
-from torch.nn import MSELoss
+from torch.nn import MSELoss, L1Loss
 import torch
 
 from wfe.models.wdsrnet3D_model import WDSRnet3D
@@ -39,16 +39,10 @@ class RadiantEarthFillHoles(LightningModule):
         self.bilinear = bilinear
         self.lr = lr
         self.model = WDSRnet3D(
-            input_channels,
-            self.features_start,
-            12,
-            6,
-            1,
-            out_classes=None,
-            **kwargs,
+            input_channels, self.features_start, 12, 6, 1, out_classes=None, **kwargs,
         )
 
-        self.criterion = MSELoss()  # DiceLoss(normalization="softmax")
+        self.criterion = L1Loss()  # DiceLoss(normalization="softmax")
 
     def forward(self, x):
         # x = x.unsqueeze(1)
@@ -65,12 +59,12 @@ class RadiantEarthFillHoles(LightningModule):
 
     def training_step(self, batch, batch_nb):
         loss = self.calculate_loss(batch)
-        self.log("train/loss", loss, prog_bar=True)
+        self.log("train_loss", loss, prog_bar=True)
         return loss
 
     def validation_step(self, batch, batch_idx):
         loss = self.calculate_loss(batch)
-        self.log("val/loss", loss, prog_bar=True)
+        self.log("val_loss", loss, prog_bar=True)
         return loss
 
     def configure_optimizers(self):

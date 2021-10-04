@@ -12,6 +12,8 @@ from torchvision.transforms import Compose
 from wfe.callbacks.wandb_callbacks import LogImagePredictionsRadiantEarthSSL
 from wfe.datamodules.sentinel_datamodule import SentinelDataModule
 from wfe.models.radiant_earth_fill_holes import RadiantEarthFillHoles
+from wfe.models.modules.moco2_module import Moco_v2
+from wfe.models.wdsrnet3D_model import WDSRnet3D
 
 
 # from wfe.models.modules.moco2_module import Moco_v2
@@ -42,6 +44,7 @@ if __name__ == "__main__":
     parser.add_argument("--criterion", default="cross_entropy", type=str)
     parser.add_argument("--num_classes", default=10, type=int)
     parser.add_argument("--timestamps", default=7, type=int)
+    parser.add_argument('--num_negatives_factor', default=100, type=int)
 
     args = parser.parse_args()
     os.environ["CUDA_VISIBLE_DEVICES"] = args.visible_gpus
@@ -58,9 +61,9 @@ if __name__ == "__main__":
             wfetransforms.ItemBands([0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11]),
             # wfetransforms.ItemBands([1, 2, 3, 4]),
             # wfetransforms.RescaleIntensity(),
-            wfetransforms.ImageAug(),  # input: T, C, H, W
-            wfetransforms.ChipMedianAsTarget(),  # make labels = chip for SSL
-            wfetransforms.Cutout(),
+            wfetransforms.ChipAsTarget(),  # make labels = chip for SSL
+            wfetransforms.KAug(),  # input: T, C, H, W
+            # wfetransforms.Cutout(),
             # wfetransforms.ItemNoFieldToZero(),
             wfetransforms.ItemToTensor(["chip", "labels", "field_ids"], torch.float32),
             # wfetransforms.ShiftLabels(),
@@ -69,17 +72,18 @@ if __name__ == "__main__":
             #     STD,
             #     keys=["chip"],
             # ),
-            wfetransforms.Permute(keys=["chip"], dims=[1, 0, 2, 3],),  # (C, T, H, W)
+            wfetransforms.Permute(keys=["chip", "labels"], dims=[1, 0, 2, 3],),  # (C, T, H, W)
         ],
     )
 
     val_transform = Compose(
         [
             wfetransforms.ItemBands([0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11]),
-            wfetransforms.ChipMedianAsTarget(),  # make labels = chip for SSL
+            wfetransforms.ChipAsTarget(),  # make labels = chip for SSL
+            wfetransforms.KAug(),
             # wfetransforms.ItemBands([1, 2, 3, 4]), # T, C, H, W
             # wfetransforms.RescaleIntensity(),
-            wfetransforms.Cutout(),  # make hole to fill
+            # wfetransforms.Cutout(),  # make hole to fill
             # wfetransforms.ItemNoFieldToZero(),
             wfetransforms.ItemToTensor(["chip", "labels", "field_ids"], torch.float32),
             # wfetransforms.ShiftLabels(),
@@ -88,7 +92,7 @@ if __name__ == "__main__":
             #     STD,
             #     keys=["chip"],
             # ),
-            wfetransforms.Permute(keys=["chip"], dims=[1, 0, 2, 3],),  # (B, C, T, H, W)
+            wfetransforms.Permute(keys=["chip", "labels"], dims=[1, 0, 2, 3],),  # (B, C, T, H, W)
         ],
     )
 
@@ -105,8 +109,25 @@ if __name__ == "__main__":
 
     wandb_logger = WandbLogger(name=run, project=args.project, entity="wfe")
 
+
+    encoder = WDSRnet3D(
+            int(args.input_channels),
+            int(args.features_start),
+            12,
+            6,
+            1,
+            moco=True
+        )
+
+    model = Moco_v2(
+        learning_rate=args.lr,
+        base_encoder=encoder,
+        num_negatives=args.batch_size * args.num_negatives_factor,
+        use_mlp=True,
+    )
+
     checkpoint_callback = ModelCheckpoint(
-        monitor="val/loss",
+        monitor="val_loss",
         dirpath=args.checkpoint_dir,
         filename="ssl-wdsr-patch-32-{epoch:02d}-{val_loss:.2f}",
         save_top_k=3,
@@ -117,8 +138,8 @@ if __name__ == "__main__":
         args,
         accelerator="ddp",
         logger=wandb_logger,
-        callbacks=[checkpoint_callback, LogImagePredictionsRadiantEarthSSL(),],
-        plugins=[DDPPlugin(find_unused_parameters=True)],
+        callbacks=[checkpoint_callback],
+        plugins=[DDPPlugin(find_unused_parameters=False)],
         precision=args.precision,
         max_epochs=args.max_epochs,
     )

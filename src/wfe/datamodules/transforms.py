@@ -179,9 +179,9 @@ class CreateLRandHR:
 import albumentations as A
 
 
-class ChipMedianAsTarget:
+class ChipAsTarget:
     def __call__(self, item: dict):
-        item["labels"] = np.median(item["chip"], axis=0)
+        item["labels"] = item["chip"].copy()  # np.median(item["chip"], axis=0)
         return item
 
 
@@ -217,12 +217,36 @@ class Cutout:
         return item
 
 
+class KAug:
+    def __init__(self):
+
+        self.transform = A.Compose(
+            [
+                A.HorizontalFlip(p=0.5),
+                A.VerticalFlip(p=0.5),
+                A.RandomRotate90(p=0.5),
+                A.RandomBrightnessContrast(p=0.5),
+            ],
+            p=1,
+        )
+
+    def __call__(self, item: dict):
+        seed = random.randint(0, 99999)
+        aug_revisits = []
+        for x in item["labels"]:
+            random.seed(seed)
+            transformed = self.transform(image=x.transpose(1, 2, 0),)
+            aug_revisits.append(transformed["image"].transpose(2, 0, 1))
+        item["labels"] = np.stack(aug_revisits)
+        return item
+
+
 class ImageAug:
     def __init__(self):
 
         self.transform = A.Compose(
             [
-                A.HorizontalFlip(p=0.0),
+                A.HorizontalFlip(p=0.5),
                 A.VerticalFlip(p=0.5),
                 A.RandomRotate90(p=0.5),
                 A.RandomBrightnessContrast(p=0.5),

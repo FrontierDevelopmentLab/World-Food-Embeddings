@@ -171,14 +171,14 @@ class RadiantEarthSegment(LightningModule):
 
     def training_step(self, batch, batch_nb):
         loss, f_loss = self.calculate_loss(batch)
-        self.log("train/loss", loss, prog_bar=True)
-        self.log("train/f_loss", f_loss, prog_bar=True)
+        self.log("train_loss", loss, prog_bar=True)
+        self.log("train_f_loss", f_loss, prog_bar=True)
         return loss
 
     def validation_step(self, batch, batch_idx):
         loss, f_loss = self.calculate_loss(batch)
-        self.log("val/loss", loss, prog_bar=True)
-        self.log("val/f_loss", f_loss, prog_bar=True)
+        self.log("val_loss", loss, prog_bar=True)
+        self.log("val_f_loss", f_loss, prog_bar=True)
         return loss
 
     def configure_optimizers(self):

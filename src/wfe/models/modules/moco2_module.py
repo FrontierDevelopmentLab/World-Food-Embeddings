@@ -266,8 +266,8 @@ class Moco_v2(pl.LightningModule):
             unlabeled_batch = batch[0]
             batch = unlabeled_batch
 
-        img_1 = batch['q']
-        img_2 = batch['k'][0]
+        img_1 = batch['chip']
+        img_2 = batch['labels']#[0]
 
         output, target = self(img_q=img_1, img_k=img_2)
         loss = F.cross_entropy(output.float(), target.long())
@@ -275,7 +275,8 @@ class Moco_v2(pl.LightningModule):
         acc1, acc5 = precision_at_k(output, target, top_k=(1, 5))
 
         log = {'train_loss': loss, 'train_acc1': acc1, 'train_acc5': acc5}
-        self.log_dict(log)
+        self.log_dict(log, prog_bar=True)
+        
         return loss
 
     def validation_step(self, batch, batch_idx):
@@ -285,8 +286,8 @@ class Moco_v2(pl.LightningModule):
             unlabeled_batch = batch[0]
             batch = unlabeled_batch
 
-        img_1 = batch['q']
-        img_2 = batch['k'][0]
+        img_1 = batch['chip']
+        img_2 = batch['labels']#[0]
 
         output, target = self(img_q=img_1, img_k=img_2)
         loss = F.cross_entropy(output, target.long())

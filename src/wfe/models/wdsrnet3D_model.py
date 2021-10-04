@@ -111,10 +111,13 @@ class WDSRnet3D(LightningModule):
         avg_pooling=512,
         fc_output=128,
         out_classes=None,
+        moco=False,
         **kwargs,
     ):
         super().__init__()
         self.save_hyperparameters()
+        self.moco = moco
+        print(self.moco)
         self.in_channels = in_channels
         self.normalize = Normalize(mean=MEAN, std=STD)
         self.timestamps = timestamps
@@ -218,7 +221,7 @@ class WDSRnet3D(LightningModule):
         else:
             self.final_conv = None
 
-        self.adaptive_avg_pool_2d = nn.AdaptiveAvgPool2d((avg_pooling, 1))
+        self.adaptive_avg_pool_3d = nn.AdaptiveAvgPool3d((1,1,avg_pooling))
         self.flatten = nn.Flatten()
         self.fc = nn.Linear(avg_pooling, fc_output)
 
@@ -245,11 +248,15 @@ class WDSRnet3D(LightningModule):
         if self.final_conv is not None:
             # if it's segmentation
             output = self.final_conv(output)
+        elif self.moco:
+            # If it's Moco
+            output = self.adaptive_avg_pool_3d(output)
+            output = self.flatten(output)
+            output = self.fc(output)
         else:
             # If it's SR
             output = self.denormalize(output)
         return output
 
-        # output = self.adaptive_avg_pool_2d(output)
         # output = self.flatten(output)
         # output = self.fc(output)

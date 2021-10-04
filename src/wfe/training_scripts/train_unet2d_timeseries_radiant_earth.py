@@ -1,6 +1,6 @@
 import os
 from argparse import ArgumentParser
-
+from collections import OrderedDict
 import pytorch_lightning as pl
 import torch
 import wfe.datamodules.radiant_earth_datamodule as redatamodule
@@ -15,6 +15,8 @@ from wfe.datamodules.datasets.sentinel_datasets import MEAN
 from wfe.datamodules.datasets.sentinel_datasets import STD
 from wfe.datamodules.sentinel_datamodule import SentinelDataModule
 from wfe.models.radiant_earth_seg import RadiantEarthSegment
+from wfe.models.modules.moco2_module import Moco_v2
+from wfe.models.wdsrnet3D_model import WDSRnet3D
 
 
 # from wfe.models.modules.moco2_module import Moco_v2
@@ -45,6 +47,7 @@ if __name__ == "__main__":
     parser.add_argument("--criterion", default="cross_entropy", type=str)
     parser.add_argument("--num_classes", default=10, type=int)
     parser.add_argument("--timestamps", default=7, type=int)
+    parser.add_argument("--load_ckpt", default=None, type=str)
 
     args = parser.parse_args()
     os.environ["CUDA_VISIBLE_DEVICES"] = args.visible_gpus
@@ -112,12 +115,37 @@ if __name__ == "__main__":
         mode="min",
     )
 
+
+    encoder = WDSRnet3D(
+            int(args.input_channels),
+            int(args.features_start),
+            12,
+            6,
+            1,
+            out_classes = args.num_classes,
+            moco=False
+        )
+
+    if args.load_ckpt is not None:
+
+        moco_model = Moco_v2.load_from_checkpoint(
+            args.load_ckpt,
+            **args.__dict__,
+            base_encoder=encoder, 
+            strict=False
+            # num_classes=None,
+            # input_channels=args.input_channels,
+            # features_start=args.features_start,
+        )
+
+        model.model = moco_model.encoder_q
+
     trainer = pl.Trainer.from_argparse_args(
         args,
         accelerator="ddp",
         logger=wandb_logger,
         callbacks=[checkpoint_callback, LogImagePredictionsRadiantEarth(),],
-        plugins=[DDPPlugin(find_unused_parameters=False)],
+        plugins=[DDPPlugin(find_unused_parameters=True)],
         precision=args.precision,
         max_epochs=args.max_epochs,
     )
