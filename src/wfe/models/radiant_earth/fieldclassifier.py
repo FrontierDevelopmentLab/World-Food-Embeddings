@@ -453,7 +453,8 @@ class NNFieldCNNAggClassifier(NNFieldAggClassifier):
             initialize_weights(k)            
 
     def aggregation_field_size(self):
-        return 7744
+        return 1936
+        
         
     def forward_field_as_chip_step1(self, field):
         x = field['field_as_chip'].float()
