@@ -431,9 +431,9 @@ class NNFieldCNNAggClassifier(NNFieldAggClassifier):
         super().__init__(*args, **kwargs)
 
         self.cc1 = nn.Conv2d(self.hparams.input_features, 128, kernel_size=3, padding=1, stride=3)
-        self.cc2 = nn.Conv2d(128, 64,  kernel_size=3, padding=1, stride=2)
-        self.cc3 = nn.Conv2d(64, 32, kernel_size=3, padding=1, stride=2)
-        self.cc4 = nn.Conv2d(32, 16, kernel_size=3, padding=1, stride=2)
+        self.cc2 = nn.Conv2d(128, 128,  kernel_size=3, padding=1, stride=2)
+        self.cc3 = nn.Conv2d(128, 128, kernel_size=3, padding=1, stride=2)
+        self.cc4 = nn.Conv2d(128, 128, kernel_size=3, padding=1, stride=2)
         self.cc = [self.cc1, self.cc2, self.cc3, self.cc4]
         self.act = nn.LeakyReLU()
         field = {
@@ -454,7 +454,7 @@ class NNFieldCNNAggClassifier(NNFieldAggClassifier):
 
     def aggregation_field_size(self):
         return 1936
-        
+
         
     def forward_field_as_chip_step1(self, field):
         x = field['field_as_chip'].float()
