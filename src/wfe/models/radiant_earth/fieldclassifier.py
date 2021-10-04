@@ -431,9 +431,9 @@ class NNFieldCNNAggClassifier(NNFieldAggClassifier):
         super().__init__(*args, **kwargs)
 
         self.cc1 = nn.Conv2d(self.hparams.input_features, 64, kernel_size=3, padding=1, stride=3)
-        self.cc2 = nn.Conv2d(64, 32,  kernel_size=10, padding=1, stride=2)
-        self.cc3 = nn.Conv2d(32, 16, kernel_size=10, padding=1, stride=2)
-        self.cc4 = nn.Conv2d(16, 64, kernel_size=10, padding=1, stride=2)
+        self.cc2 = nn.Conv2d(64, 32,  kernel_size=3, padding=1, stride=2)
+        self.cc3 = nn.Conv2d(32, 16, kernel_size=3, padding=1, stride=2)
+        self.cc4 = nn.Conv2d(16, 64, kernel_size=3, padding=1, stride=2)
         self.cc = [self.cc1, self.cc2, self.cc3, self.cc4]
         self.act = nn.LeakyReLU()
         field = {
@@ -444,8 +444,8 @@ class NNFieldCNNAggClassifier(NNFieldAggClassifier):
         x = self.forward_field_as_chip_step1(field).view(-1)
         cnn_output_len = x.shape[0]
         print ("CNN output len", cnn_output_len)
-        self.cc_fc1 = nn.Linear(cnn_output_len, self.hparams.input_features//2)
-        self.cc_fc2 = nn.Linear(self.hparams.input_features//2, self.aggregation_field_size())
+        #self.cc_fc1 = nn.Linear(cnn_output_len, self.hparams.input_features//2)
+        #self.cc_fc2 = nn.Linear(self.hparams.input_features//2, self.aggregation_field_size())
 
         self.flat = nn.Flatten()
 
@@ -453,7 +453,7 @@ class NNFieldCNNAggClassifier(NNFieldAggClassifier):
             initialize_weights(k)            
 
     def aggregation_field_size(self):
-        return self.hparams.input_features
+        return 16
         
     def forward_field_as_chip_step1(self, field):
         x = field['field_as_chip'].float()
@@ -472,8 +472,8 @@ class NNFieldCNNAggClassifier(NNFieldAggClassifier):
     def aggregate_field(self, field):
         x = self.forward_field_as_chip_step1(field)
         x = self.flat(x)
-        x = self.act(self.cc_fc1(x))
-        x = self.act(self.cc_fc2(x))
+        #x = self.act(self.cc_fc1(x))
+        #x = self.act(self.cc_fc2(x))
         return x[0]
 
     def compute_loss(self, batch, batch_idx):
@@ -488,7 +488,6 @@ class NNFieldCNNAggClassifier(NNFieldAggClassifier):
             labels.append(field['label'])
             fcount += 1
             if fcount>400:
-                print ("breaking")
                 break
 
         aggfields = torch.stack(aggfields)
