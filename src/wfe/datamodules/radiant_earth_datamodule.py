@@ -26,6 +26,7 @@ class RadiantEarthDataModule(LightningDataModule):
         val_transform: Optional[Any] = None,
         split: Tuple[int, int, int] = (80, 20, 0),
         seed: int = 72,
+        ssl = True,
     ):
         """
         Radiant Earth South Africa challenge data module.
@@ -52,8 +53,12 @@ class RadiantEarthDataModule(LightningDataModule):
         self.seed = seed
 
         self.chip_dirs = glob(f"{self.cache_path}/*")
+        if ssl:
+            train_dir = "*"
+        else:
+            train_dir = "train"
         self.train_chip_files = glob(
-            f"{self.cache_path}/train/**/*patch*.pbz2", recursive=True
+            f"{self.cache_path}/{train_dir}/**/*patch*.pbz2", recursive=True
         )
         self.val_chip_files = glob(
             f"{self.cache_path}/val/**/*patch*.pbz2", recursive=True
@@ -66,6 +71,7 @@ class RadiantEarthDataModule(LightningDataModule):
         self.val_dataset = RadiantEarthCachedDataset(
             self.val_chip_files, transform=self.val_transform
         )
+        
 
     def train_dataloader(self):
         return DataLoader(

@@ -242,8 +242,8 @@ class KAug:
 
 
 class ImageAug:
-    def __init__(self):
-
+    def __init__(self, shuffle_time=True):
+        self.shuffle_time = shuffle_time
         self.transform = A.Compose(
             [
                 A.HorizontalFlip(p=0.5),
@@ -263,7 +263,12 @@ class ImageAug:
                 image=x.transpose(1, 2, 0), masks=[item["labels"], item["field_ids"]],
             )
             aug_revisits.append(transformed["image"].transpose(2, 0, 1))
-        item["chip"] = np.stack(aug_revisits)
+        chip = np.stack(aug_revisits)
+        if self.shuffle_time:
+            ch_arr = list(range(chip.shape[0]))
+            random.shuffle(ch_arr)
+            chip = chip[ch_arr]
+        item["chip"] = chip
         item["labels"] = transformed["masks"][0]
         item["field_ids"] = transformed["masks"][1]
 

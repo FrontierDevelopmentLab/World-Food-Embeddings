@@ -44,7 +44,7 @@ if __name__ == "__main__":
     parser.add_argument("--criterion", default="cross_entropy", type=str)
     parser.add_argument("--num_classes", default=10, type=int)
     parser.add_argument("--timestamps", default=7, type=int)
-    parser.add_argument('--num_negatives_factor', default=100, type=int)
+    parser.add_argument("--num_negatives_factor", default=100, type=int)
 
     args = parser.parse_args()
     os.environ["CUDA_VISIBLE_DEVICES"] = args.visible_gpus
@@ -61,6 +61,7 @@ if __name__ == "__main__":
             wfetransforms.ItemBands([0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11]),
             # wfetransforms.ItemBands([1, 2, 3, 4]),
             # wfetransforms.RescaleIntensity(),
+            wfetransforms.ImageAug(shuffle_time=True),
             wfetransforms.ChipAsTarget(),  # make labels = chip for SSL
             wfetransforms.KAug(),  # input: T, C, H, W
             # wfetransforms.Cutout(),
@@ -72,7 +73,9 @@ if __name__ == "__main__":
             #     STD,
             #     keys=["chip"],
             # ),
-            wfetransforms.Permute(keys=["chip", "labels"], dims=[1, 0, 2, 3],),  # (C, T, H, W)
+            wfetransforms.Permute(
+                keys=["chip", "labels"], dims=[1, 0, 2, 3],
+            ),  # (C, T, H, W)
         ],
     )
 
@@ -92,7 +95,9 @@ if __name__ == "__main__":
             #     STD,
             #     keys=["chip"],
             # ),
-            wfetransforms.Permute(keys=["chip", "labels"], dims=[1, 0, 2, 3],),  # (B, C, T, H, W)
+            wfetransforms.Permute(
+                keys=["chip", "labels"], dims=[1, 0, 2, 3],
+            ),  # (B, C, T, H, W)
         ],
     )
 
@@ -103,21 +108,16 @@ if __name__ == "__main__":
         batch_size=args.batch_size,
         num_workers=args.num_workers,
         cache_path=args.cache_path,
+        ssl = True,
     )
 
     run = args.run
 
     wandb_logger = WandbLogger(name=run, project=args.project, entity="wfe")
 
-
     encoder = WDSRnet3D(
-            int(args.input_channels),
-            int(args.features_start),
-            12,
-            6,
-            1,
-            moco=True
-        )
+        int(args.input_channels), int(args.features_start), 12, 6, 1, moco=True
+    )
 
     model = Moco_v2(
         learning_rate=args.lr,
@@ -127,10 +127,10 @@ if __name__ == "__main__":
     )
 
     checkpoint_callback = ModelCheckpoint(
-        monitor="val_loss",
+        monitor="train_loss",
         dirpath=args.checkpoint_dir,
-        filename="ssl-wdsr-patch-32-{epoch:02d}-{val_loss:.2f}",
-        save_top_k=3,
+        filename="ssl-wdsr-patch-32-{epoch:02d}-{train_loss:.2f}",
+        save_top_k=1,
         mode="min",
     )
 
