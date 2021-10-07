@@ -3,12 +3,17 @@ from torch import nn
 import torch
 from argparse import ArgumentParser
 import numpy as np
-from wfe.utils import get_bbox_tensor
+from wfe.utils import get_bbox_tensor, ElapsedTimes
 from .utils import extract_fields, iterfields, iterfields_as_chip, initialize_weights
+from .utils import times as xtimes
 import pandas as pd
 from datetime import datetime
 import gc
+import sys
+import pickle
 from wfe.models.unet.unet_model import UNet
+
+times = ElapsedTimes()
 
 def load_model(model_args_path, model_path, map_location=None):
 
@@ -16,8 +21,8 @@ def load_model(model_args_path, model_path, map_location=None):
         args1, args2 = pickle.load(f)
 
     classname = args2['remodel_class']
-    if classname.startswith("field_classifier."):
-        classname = classname[17:]
+    if classname.startswith("fields."):
+        classname = classname[7:]
 
     model = eval(f"{classname}(**args1, **args2)")
     state_dict = torch.load(model_path, map_location=map_location)
@@ -243,7 +248,7 @@ class CNNFieldClassifier(BaseModule):
         return parser
 
 
-class BasePixelClassifier(BaseModule):
+class BasePixelNN(BaseModule):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
@@ -259,7 +264,7 @@ class BasePixelClassifier(BaseModule):
 
         return parser
 
-class CNNPixelClassifier(BasePixelClassifier):
+class CNNPixelClassifier(BasePixelNN):
     def __init__(self, *args, **kwargs):
 
         super().__init__(*args, **kwargs)
@@ -300,17 +305,20 @@ class CNNPixelClassifier(BasePixelClassifier):
         return logits
     
     
-class NNFieldAggClassifier(BasePixelClassifier):
+class NNFieldAgg(BasePixelNN):
     def __init__(self, *args, **kwargs):
 
         super().__init__(*args, **kwargs)
 
         self.hparams.hidden_layer_sizes = [int(i) for i in self.hparams.hidden_layer_sizes.split(",")]
+        if self.hparams.dropout!=0:
+            self.dropout = nn.Dropout(self.hparams.dropout)
 
-        self.fc = [nn.Linear(self.aggregation_field_size(), self.hparams.hidden_layer_sizes[0])] + \
+    def build_mlp(self):
+        self.fc = [nn.Linear(self.get_aggregation_field_size(), self.hparams.hidden_layer_sizes[0])] + \
                   [nn.Linear(self.hparams.hidden_layer_sizes[i], self.hparams.hidden_layer_sizes[i+1]) \
                    for i in range(len(self.hparams.hidden_layer_sizes)-1)] + \
-                  [nn.Linear(self.hparams.hidden_layer_sizes[-1], self.hparams.num_classes)]
+                  [nn.Linear(self.hparams.hidden_layer_sizes[-1], self.get_nb_output_neurons())]
 
         self.fc = nn.ModuleList(self.fc)
 
@@ -321,34 +329,47 @@ class NNFieldAggClassifier(BasePixelClassifier):
         for f in self.fc:
             initialize_weights(f)
 
+        if self.hparams.batch_normalization:
+            print ("using batch normalization on output head")
+            self.bn = [nn.BatchNorm1d(i) for i in self.hparams.hidden_layer_sizes]
+            self.bn = nn.ModuleList(self.bn)
+            initialize_weights(self.bn)
+
+
+
+
     def forward(self, x):
-        for f in self.fc[:-1]:
-            x = self.act(f(x))        
+        for i,f in enumerate(self.fc[:-1]):
+            x = f(x)
+            if self.hparams.batch_normalization:
+                x = self.bn[i](x)
+            x = self.act(x)      
+
+            if self.hparams.dropout!=0:
+                x = self.dropout(x)
+
         logits = self.fc[-1](x)
         return logits
 
-    def aggregation_field_size(self):
-        return self.hparams.input_features
+    def get_nb_input_channels(self):
+        raise NotImplementedError
+
+    def get_aggregation_field_size(self):
+        raise NotImplementedError
+
+    def get_nb_output_neurons(self):
+        raise NotImplementedError
 
     def aggregate_field(self, field):
-        fpixels = field['field_as_chip'].type(torch.float32)
-        field_mean = (fpixels.sum(axis=(2,3))/field['area']).view(-1)
-        field_mean = (field_mean-field_mean.mean()) / (field_mean.std()+1e-5)        
-        return field_mean
-
-    def xaggregate_field(self, field):
-        fpixels = field['field_as_chip'].type(torch.float32)
-        fpixels = fpixels.view(-1,256,256)[:,field['field_ids']==field['field_id']]
-        fpixels = torch.cat((fpixels, fpixels[1:]-fpixels[:-1]))
-        field_mean = fpixels.mean(axis=1)
-        field_mean = (field_mean-field_mean.mean()) / (field_mean.std()+1e-5)        
-        return field_mean
+        raise NotImplementedError
 
     def compute_loss(self, batch, batch_idx):
         
         aggfields, labels = [], []
 
-        for field in iterfields_as_chip(batch):
+        for field in iterfields_as_chip(batch, 
+                                        max_fields=self.hparams.max_fields_per_batch, 
+                                        skip_probability = self.hparams.skip_probability_in_train if self.mode=="train" else 0):
             aggfields.append(self.aggregate_field(field))
             labels.append(field['label'])
 
@@ -378,23 +399,55 @@ class NNFieldAggClassifier(BasePixelClassifier):
 
         # whatever is not on this list can be specified through 'other_args' string json
         parser = ArgumentParser(parents=[parent_parser], add_help=False)
-        parser.add_argument('--input_features', type=int, default=192)
         parser.add_argument('--hidden_layer_sizes', type=str, default="96,96")
-        parser.add_argument('--num_classes', type=int, default=9)
+        parser.add_argument('--max_fields_per_batch', type=int, default=sys.maxsize)
+        parser.add_argument('--skip_probability_in_train', type=float, default=0)
+        parser.add_argument('--batch_normalization', type=bool, default=False)
+        parser.add_argument('--dropout', type=float, default=0.)
 
         return parser
 
-class NNFieldMLPAggClassifier(NNFieldAggClassifier):
+class NNFieldMeanAggClassifier(NNFieldAgg):
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.build_mlp()
+
+    def get_nb_input_channels(self):
+        return None # we don't care aggregation is done with the mean
+
+    def get_aggregation_field_size(self):
+        return 192
+
+    def get_nb_output_neurons(self):
+        return 9
+
+    def aggregate_field(self, field):
+        fpixels = field['field_as_chip'].type(torch.float32)
+        field_mean = (fpixels.sum(axis=(2,3))/field['area']).view(-1)
+        field_mean = (field_mean-field_mean.mean()) / (field_mean.std()+1e-5)        
+        return field_mean
+
+
+class NNFieldMLPAggClassifier(NNFieldAgg):
     def __init__(self, *args, **kwargs):
 
         super().__init__(*args, **kwargs)
 
-        self.cc_fc1 = nn.Linear(self.hparams.input_features, 64)
+        self.cc_fc1 = nn.Linear(self.get_nb_input_channels(), 64)
         self.cc_fc2 = nn.Linear(64, 128)
         self.cc_fc3 = nn.Linear(128, 512)
     
-    def aggregation_field_size(self):
+        self.build_mlp()
+
+    def get_nb_input_channels(self):
+        return 192
+
+    def get_aggregation_field_size(self):
         return 512
+
+    def get_nb_output_neurons(self):
+        return 9
 
     def aggregate_field(self, field):
         fpixels = field['field_as_chip'].type(torch.float32)
@@ -410,9 +463,20 @@ class NNFieldMLPAggClassifier(NNFieldAggClassifier):
         return x
 
 
-class NNFieldMLPConcatRandomPixelsAggClassifier(NNFieldAggClassifier):
-    def aggregation_field_size(self):
-        return self.hparams.input_features * 10
+class NNFieldMLPConcatRandomPixelsAggClassifier(NNFieldAgg):
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.build_mlp()    
+
+    def get_aggregation_field_size(self):
+        return self.get_nb_input_channels() * 10
+
+    def get_nb_input_channels(self):
+        return 192
+
+    def get_nb_output_neurons(self):
+        return 9
 
     def aggregate_field(self, field):
 
@@ -425,80 +489,278 @@ class NNFieldMLPConcatRandomPixelsAggClassifier(NNFieldAggClassifier):
         return spixels
 
 
-class NNFieldCNNAggClassifier(NNFieldAggClassifier):
+class NNFieldCNNAgg(NNFieldAgg):
     def __init__(self, *args, **kwargs):
 
         super().__init__(*args, **kwargs)
+        assert "input_features" not in dir(self.hparams) or self.hparams.input_features == 192, "do not change input_features, the class will set it"
 
-        self.cc1 = nn.Conv2d(self.hparams.input_features, 64, kernel_size=3, padding=1, stride=3)
-        self.cc2 = nn.Conv2d(64, 64,  kernel_size=3, padding=1, stride=2)
-        self.cc3 = nn.Conv2d(64, 64, kernel_size=3, padding=1, stride=2)
-        self.cc4 = nn.Conv2d(64, 64, kernel_size=3, padding=1, stride=2)
-        self.cc = [self.cc1, self.cc2, self.cc3, self.cc4]
+        # parse cnn spec
+        self.cnn_spec = []
+        for n_channels, kernel, stride in [[int(j) for j in i.split(",")] for i in self.hparams.cnn_spec.split(":") ]:
+            self.cnn_spec.append( 
+                {
+                    "n_channels": n_channels, 
+                    "kernel": kernel, 
+                    "stride": stride 
+                }
+            )
+
+        print ("CNN SPEC", self.cnn_spec)
+
+        self.build_convs()
+
+        # forward something through the CNN to get its output size
         self.act = nn.LeakyReLU()
         field = {
-                 'field_as_chip': torch.rand(1,self.hparams.input_features, 256, 256),
+                 'field_as_chip': torch.rand(16, 12, 256, 256),
                  'area': 1,
                  'field_id': 10,
                  }
-        x = self.forward_field_as_chip_step1(field).view(-1)
-        cnn_output_len = x.shape[0]
-        print ("CNN output len", cnn_output_len)
-        #self.cc_fc1 = nn.Linear(cnn_output_len, self.hparams.input_features//2)
-        #self.cc_fc2 = nn.Linear(self.hparams.input_features//2, self.aggregation_field_size())
+        x = self.forward_field_as_chip(field).view(-1)
+        self.cnn_output_len = x.shape[0]
+        print ("CNN output len", self.cnn_output_len)
 
         self.flat = nn.Flatten()
 
-        for k in self.cc:# + [ self.cc_fc1, self.cc_fc2]:
+        # build mlp
+        self.build_mlp()
+
+        for k in self.conv_layers:
             initialize_weights(k)            
 
-    def aggregation_field_size(self):
-        return 7744
+    def build_convs(self):
 
-        
-    def forward_field_as_chip_step1(self, field):
-        x = field['field_as_chip'].float()
-        x = x.view(1,self.hparams.input_features,256,256)
+        conv, bn = self.get_conv_layer()
+
+        self.conv_layers = []
+        input_channels = self.get_nb_input_channels()
+        for s in self.cnn_spec:
+            layer = conv (
+                        input_channels, 
+                        s['n_channels'], 
+                        kernel_size = s['kernel'], 
+                        padding = s['kernel']//2, 
+                        stride = s['stride'] if conv==nn.Conv2d else (1,s['stride'], s['stride'])
+                    )
+
+            input_channels = s['n_channels']
+            self.conv_layers.append(layer)
+        self.conv_layers = nn.ModuleList(self.conv_layers)
+
+        if self.hparams.batch_normalization:
+            self.conv_bn = [bn(s['n_channels']) for s in self.cnn_spec]
+            self.conv_bn = nn.ModuleList(self.conv_bn)
+
+    def get_nb_input_channels(self):
+        return 192
+
+    def get_aggregation_field_size(self):
+        return self.cnn_output_len
+
+    def forward_field_as_chip(self, field):
+        x = self.get_field_as_chip(field)
 
         xidxs = x!=0
         xmean = x[xidxs].mean()
         xstd  = x[xidxs].std()
         x[xidxs] = (x[xidxs]-xmean)/(xstd+1e-5)
-
-        for cc in self.cc:
-            x = self.act(cc(x))
-
+        for i,cc in enumerate(self.conv_layers):
+            x = cc(x)
+            if self.hparams.batch_normalization:
+                x = self.conv_bn[i](x)
+            x = self.act(x)
+            if self.hparams.dropout!=0:
+                x = self.dropout(x)
         return x
 
     def aggregate_field(self, field):
-        x = self.forward_field_as_chip_step1(field)
+        x = self.forward_field_as_chip(field)
         x = self.flat(x)
-        #x = self.act(self.cc_fc1(x))
-        #x = self.act(self.cc_fc2(x))
         return x[0]
+
+    @classmethod
+    def add_model_specific_args(cls, parent_parser):
+
+        parent_parser = super().add_model_specific_args(parent_parser)
+
+        # whatever is not on this list can be specified through 'other_args' string json
+        parser = ArgumentParser(parents=[parent_parser], add_help=False)
+        parser.add_argument('--cnn_spec', type=str, default="64,3,3:64,3,2")
+
+        return parser
+
+
+class NNFieldCNNAggClassifier(NNFieldCNNAgg):
+    def get_nb_output_neurons(self):
+        return 9
 
     def compute_loss(self, batch, batch_idx):
 
         aggfields, labels = [], []
 
-        fcount = 0
-        for field in iterfields_as_chip(batch):
-            if np.random.random()>.5 and self.mode=="train":
-                continue
+        for field in iterfields_as_chip(batch, 
+                                        max_fields=self.hparams.max_fields_per_batch, 
+                                        skip_probability = self.hparams.skip_probability_in_train if self.mode=="train" else 0):
+
             aggfields.append(self.aggregate_field(field))
             labels.append(field['label'])
-            fcount += 1
-            if fcount>400:
-                break
 
         aggfields = torch.stack(aggfields)
         labels    = torch.stack(labels).long()-1
 
-        logits    = self.forward(aggfields)
-        loss      = self.loss_fn(logits, labels)
+        if len(aggfields)==0:
+            loss = 0
+        else:
+            logits    = self.forward(aggfields)
+            loss      = self.loss_fn(logits, labels)
 
         del(labels)
         del(aggfields)
+        gc.collect()
+        torch.cuda.empty_cache()
+
+        return {'loss':loss}
+
+class NNFieldCNN2dFlatAggClassifier(NNFieldCNNAggClassifier):
+
+    def get_conv_layer(self):
+        return nn.Conv2d, nn.BatchNorm2d
+
+    def get_field_as_chip(self, field):
+        x = field['field_as_chip'].float()
+        x = x.view(1,192,256,256)
+        return x
+
+    def get_nb_input_channels(self):
+        return 192
+
+
+class NNFieldCNN2dPerRevisitAggClassifier(NNFieldCNNAggClassifier):
+
+    def aggregate_field(self, field):
+        x = self.forward_field_as_chip(field)
+        x = x.view(-1)
+        return x
+
+    def get_conv_layer(self):
+        return nn.Conv2d, nn.BatchNorm2d
+
+    def get_field_as_chip(self, field):
+        x = field['field_as_chip'].float()
+        return x
+
+    def get_nb_input_channels(self):
+        return 12
+
+class NNFieldCNN3dAggClassifier(NNFieldCNNAggClassifier):
+
+    def get_conv_layer(self):
+        return nn.Conv3d, nn.BatchNorm3d
+
+    def get_nb_input_channels(self):
+        return 12
+
+    def get_field_as_chip(self, field):
+        x = field['field_as_chip'].float().transpose(0,1)
+        x = x.view(1,*x.shape)
+        return x
+
+class NNFieldCNN3dAggLatlonPredict(NNFieldCNNAgg):
+
+    def get_conv_layer(self):
+        return nn.Conv3d, nn.BatchNorm3d
+    
+    def get_nb_input_channels(self):
+        return 12
+
+    def get_field_as_chip(self, field):
+        x = field['field_as_chip'].float().transpose(0,1)
+        x = x.view(1,*x.shape)
+        return x
+
+    def build_convs(self):
+        super().build_convs()
+        self.sigm = nn.Sigmoid()
+
+    def get_field_as_chip(self, field):
+        x = field['field_as_chip'].float().transpose(0,1)
+        x = x.view(1,*x.shape)
+        return x
+
+    def get_nb_output_neurons(self):
+        return 2
+
+    def compute_loss(self, batch, batch_idx):
+
+        aggfields, lonlats = [], []
+ 
+        fcount = 0
+        for field in iterfields_as_chip(batch, 
+                                        include_lonlat = True,
+                                        max_fields = self.hparams.max_fields_per_batch, 
+                                        skip_probability = self.hparams.skip_probability_in_train if self.mode=="train" else 0):
+            aggfields.append(self.aggregate_field(field))
+            lonlats.append(field['lonlat'])
+
+        if len(aggfields)==0:
+            return {'loss': 0}
+
+        aggfields = torch.stack(aggfields)
+        lonlats    = torch.stack(lonlats)
+
+        logits = self.forward(aggfields)
+        loss   = torch.sqrt(((lonlats - logits)**2).mean())
+        
+        del(lonlats)
+        del(aggfields)
+        gc.collect()
+        torch.cuda.empty_cache()
+
+        return {'loss':loss}
+
+
+
+class NNFieldCNN2dPerRevisitUnsupervisedNeighbourMonths(NNFieldCNNAggClassifier):
+
+    def aggregate_field(self, field):
+        x = self.forward_field_as_chip(field)
+        x = x.view(x.shape[0],-1)
+        return x
+
+    def get_conv_layer(self):
+        return nn.Conv2d, nn.BatchNorm2d
+
+    def get_field_as_chip(self, field):
+        x = field['field_as_chip'].float()
+        return x
+
+    def get_nb_input_channels(self):
+        return 12
+    
+    def compute_loss(self, batch, batch_idx):
+
+        dist = lambda x,y: torch.abs(x-y).mean()
+        
+        floss = []
+        for field in iterfields_as_chip(batch, 
+                                        include_lonlat = True,
+                                        max_fields = self.hparams.max_fields_per_batch, 
+                                        skip_probability = self.hparams.skip_probability_in_train if self.mode=="train" else 0):
+            
+            femb = self.aggregate_field(field)
+            pos, neg = [], []
+            for i in range(femb.shape[0]):
+                for j in range(i):
+                    d = dist(femb[i], femb[j])
+                    if i-j>1: 
+                        neg.append(d)
+                    else:
+                        pos.append(d)
+            floss.append(- torch.stack(neg).mean() + torch.stack(pos).mean())
+
+        loss = torch.stack(floss).mean()
+
         gc.collect()
         torch.cuda.empty_cache()
 
