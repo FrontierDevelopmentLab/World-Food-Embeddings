@@ -16,18 +16,10 @@ from pytorch_lightning.plugins import DDPPlugin
 from pytorch_lightning.loggers import WandbLogger
 
 from wfe.datamodules import radiant_earth_transforms  as retransforms
-from wfe.models.radiant_earth import xblockre, fieldclassifier
+from wfe.models.radiant_earth import xblockre, fields
 import wfe.datamodules.radiant_earth_datamodule as redatamodule
 
 warnings.filterwarnings("ignore")
-
-# ------------------ example cmd line for cache creation -------------------------------
-# python src/wfe/training_scripts/train_xblocktc.py 
-#          --only_create_cache true 
-#          --data_dir gcs://wfe-main-eu-west4/data/kenya/s2_data/01_L1_kenya__2019-01-01__2021-05-30_ 
-#          --labels_dir gcs://wfe-main-eu-west4/data/kenya/labels/radiant_earth 
-#          --cache_path /wfe/data/kenya
-# -------------------------------------------------------------------
 
 if __name__ == '__main__':
 
@@ -57,6 +49,7 @@ if __name__ == '__main__':
     parser.add_argument('--prefix_id', type=str, default=None)
     parser.add_argument('--batch_size', type=int, default=4)
     parser.add_argument('--num_workers', type=int, default=0)
+    parser.add_argument('--source_model_checkpoint', type=str, default=None)
     parser.add_argument('--debug', action='store_true')
     args = parser.parse_args()
 
@@ -89,32 +82,19 @@ if __name__ == '__main__':
     model_basename = f"{args.remodel_class}_{datestr}_{args.prefix_id}"
     checkpoints_dir = f'./radiantearth_checkpoints'
 
-    model_init_str = f"{args.remodel_class}(**json.loads(args.other_args),**vars(args))"
-    model = eval(model_init_str)
+    if args.source_model_checkpoint is not None:
+        print ("----- transferring weights from checkpoint ---- all model params will be ignored ---- ")
+        source_model = fields.load_model(model_args_path=None, model_path=args.source_model_checkpoint)
+        model = fields.transfer_model(source_model, eval(args.remodel_class))
+        del(source_model)
+        with open(f"{checkpoints_dir}/{model_basename}_args.pkl", "wb") as f:
+            pickle.dump([{}, dict(model.hparams)], f)
 
-
-    # try load pretrained xblock_encoder
-    """
-    model_args_path = '/home/rlx/World-Food-Embeddings/radiantearth_checkpoints/RadiantEarth_XBlock_FieldEmbeddings_2021-09-17_02:54__wfe_data_rearth_cache_xtrain_args.pkl'
-    model_path      = '/home/rlx/World-Food-Embeddings/radiantearth_checkpoints/RadiantEarth_XBlock_FieldEmbeddings_2021-09-17_02:54__wfe_data_rearth_cache_xtrain.ckpt'
-
-    tmodel = xblockre.load_model(model_args_path, model_path, map_location='cuda:0')
-    model.xblock_encoder.load_state_dict(tmodel.xblock_encoder.state_dict())
-    model.fc1.load_state_dict(tmodel.fc1.state_dict())
-    model.fc2.load_state_dict(tmodel.fc2.state_dict())
-
-    for param in list(model.xblock_encoder.parameters()) + list(model.fc1.parameters()) + list(model.fc2.parameters()):
-        param.requires_grad = False    
-
-    print ("---------- loaded pretrained model ------------")
-    print ("weights checksum xblock", np.sum([param.sum().cpu().detach().numpy() for _, param in model.xblock_encoder.named_parameters()]))
-    print ("weights checksum fc1   ", np.sum([param.sum().cpu().detach().numpy() for _, param in model.fc1.named_parameters()]))
-    print ("weights checksum fc2   ", np.sum([param.sum().cpu().detach().numpy() for _, param in model.fc2.named_parameters()]))
-    print ("-----------------------------------------------")
-
-    """
-    with open(f"{checkpoints_dir}/{model_basename}_args.pkl", "wb") as f:
-        pickle.dump([json.loads(args.other_args), vars(args)], f)
+    else:
+        model_init_str = f"{args.remodel_class}(**json.loads(args.other_args),**vars(args))"
+        model = eval(model_init_str)
+        with open(f"{checkpoints_dir}/{model_basename}_args.pkl", "wb") as f:
+            pickle.dump([json.loads(args.other_args), vars(args)], f)
 
     if args.debug:
         checkpoint_callback = None
@@ -138,7 +118,6 @@ if __name__ == '__main__':
         args,
         gpus = [int(i) for i in args.gpus.split(",")],
         logger=wandb_logger,
-        limit_train_batches=1.,
         log_every_n_steps=1,
         callbacks=[
             checkpoint_callback
@@ -146,5 +125,7 @@ if __name__ == '__main__':
         max_epochs=args.max_epochs,
         accelerator = 'ddp'
     )
+
+    print ("XXX trainer limit_train_batches", trainer.limit_train_batches)
     trainer.step_checkpoint_model_path = f"{checkpoints_dir}/{model_basename}.ckpt"
     trainer.fit(model, datamodule=rdm)

@@ -4,6 +4,8 @@ from loguru import logger
 import torch
 from progressbar import progressbar as pbar
 from wfe.utils import cross_entropy
+import pandas as pd
+import matplotlib.pyplot as plt
 T = torch.Tensor
 N = lambda x: x.cpu().detach().numpy()
 
@@ -41,7 +43,7 @@ class MLPBase(nn.Module):
         loss += self.L2coef * torch.stack([(i).abs().sum() for i in self.fc.parameters()]).mean()
         return loss        
 
-    def fit(self, x, y, valx=None, valy=None, batch_size=50, epochs=10, shuffle=True, use_pbar=False, verbose=True):
+    def fit(self, x, y, valx=None, valy=None, batch_size=50, epochs=10, shuffle=True, use_pbar=False, verbose=0):
 
         optim = self.optimizer()
 
@@ -62,7 +64,7 @@ class MLPBase(nn.Module):
         self.vloss = []
         step = 1
         for epoch in range(epochs):
-            if verbose:
+            if verbose>0:
                 print (f"epoch {epoch+1:3d}",end=" ", flush=True)
 
             if shuffle:
@@ -82,8 +84,10 @@ class MLPBase(nn.Module):
                 step += 1
 
             logs = f"loss {np.mean([i[-1] for i in self.tloss[-len(x)//batch_size:]]):.5f} "\
-                    +f" params sum {N(torch.stack([i.abs().sum() for i in self.parameters()]).sum()):.6f} "\
-                    +"grads "+" ".join([f"{(N(torch.abs(i.grad).mean())):.5f}" for i in self.parameters()])
+                    +f" params sum {N(torch.stack([i.abs().sum() for i in self.parameters()]).sum()):.6f} "
+
+            if verbose>1:
+                logs += "grads "+" ".join([f"{(N(torch.abs(i.grad).mean())):.5f}" for i in self.parameters()])
 
             if valx is not None and valy is not None:
                 with torch.no_grad():
@@ -91,13 +95,20 @@ class MLPBase(nn.Module):
                 self.vloss.append([epoch, step, N(val_loss)])
                 logs  += f" val_loss {val_loss:.5f}"
 
-            if verbose:
+            if verbose>0:
                 print (logs)
 
         self.tloss = np.r_[self.tloss]
         self.vloss = np.r_[self.vloss]
 
-
+    def plot_losses(self):
+        vloss = pd.DataFrame(self.vloss, columns=['epoch', 'step', 'loss'])
+        tloss = pd.DataFrame(self.tloss, columns=['epoch', 'step', 'loss']).rolling(100).mean()
+        plt.plot(vloss.step, vloss.loss, label="val")
+        plt.plot(tloss.step, tloss.loss, label="train")
+        plt.legend();
+        plt.ylim(0.9,1.5)
+        plt.grid()
 
 class MLP_Field_Aggregation_GPUBuffer_Base(MLPBase):
 
@@ -206,12 +217,14 @@ class MLPonFieldsAggregation(MLPBase):
                f"device {self.device()}"  
 
     def __init__(self, input_features, num_classes, hidden_layer_sizes,
+                batch_normalization = True,
                  *args, **kwargs):
         super().__init__(*args, **kwargs)
 
         self.input_features = input_features
         self.num_classes = num_classes
         self.hidden_layer_sizes = hidden_layer_sizes
+        self.batch_normalization = batch_normalization
 
         self.fc = [nn.Linear(input_features, hidden_layer_sizes[0])] + \
                   [nn.Linear(hidden_layer_sizes[i], hidden_layer_sizes[i+1]) \
@@ -220,7 +233,10 @@ class MLPonFieldsAggregation(MLPBase):
 
         self.fc = nn.ModuleList(self.fc)
 
-        self.bn = nn.ModuleList([nn.BatchNorm1d(i.out_features) for i in self.fc[:-1]])
+        if batch_normalization:
+            self.bn = nn.ModuleList([nn.BatchNorm1d(i.out_features) for i in self.fc[:-1]])
+        else:
+            self.bn = [lambda x: x]*(len(self.fc)-1)
 
         self.act = nn.ReLU()
         
@@ -228,10 +244,17 @@ class MLPonFieldsAggregation(MLPBase):
             
     def forward(self, x):
         for f,b in zip(self.fc[:-1], self.bn):
-            x = self.act(b(f(x)))       
+            x = self.act(b(f(x)))
+
         logits = self.fc[-1](x)
         return logits
     
+class MLPLatlonOnFieldsAggregation(MLPonFieldsAggregation):
+
+    def compute_loss(self, x, y):
+        loss = self.loss_fn(self.forward(x), y)
+        loss += self.L2coef * torch.stack([(i).abs().sum() for i in self.fc.parameters()]).mean()
+        return loss   
 
 class PixelConvolutionsClassifier(MLPBase):
     

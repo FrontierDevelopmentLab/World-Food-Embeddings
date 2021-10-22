@@ -15,6 +15,9 @@ from IPython.core.display import display, HTML
 from skimage.io import imread
 from wfe.utils import subplots
 import matplotlib.pyplot as plt
+from wfe.utils import ElapsedTimes
+
+times = ElapsedTimes()
 
 class RadiantEarthCachedDataset(Dataset):
 
@@ -24,12 +27,15 @@ class RadiantEarthCachedDataset(Dataset):
         self.transform = transform
     
     def __getitem__(self, index: int):
+
+      with times("load_pickle"):
         with open(self.chip_files[index], "rb") as f:
             item = pickle.load(f)
+      with times("transforms"):
         if self.transform is not None:
             item = self.transform(item)
 
-        return item
+      return item
 
     def __len__(self):
         return len(self.chip_files)

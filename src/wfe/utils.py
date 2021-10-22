@@ -317,15 +317,16 @@ class GPUBufferSet:
 
 class GPUGroupedBufferSet():
     
-    def __init__(self, buffer_set, group_batch_size, group_index):
+    def __init__(self, buffer_set, group_batch_size, group_index, shuffle=True):
                 
         self.buffer_set = buffer_set
         self.group_batch_size = group_batch_size
         self.group_index = group_index
+        self.shuffle = shuffle
         
         # do an iteration on the group set to findout the number of groups
         print ("initializing groups", flush=True)
-        self.num_groups = np.sum([len(torch.unique(buffers[group_index])) for buffers in pbar(buffer_set)])
+        self.num_groups = np.sum([len(np.unique(buffers[group_index].cpu().numpy())) for buffers in pbar(buffer_set)])
         print (f"there are {self.num_groups} groups")
         
         if buffer_set.shuffle:
@@ -336,7 +337,8 @@ class GPUGroupedBufferSet():
         for b in self.buffer_set:
             groups = b[-1]
             group_ids = torch.unique(groups)
-            group_ids = group_ids[torch.randperm(len(group_ids))]
+            if self.shuffle:
+                group_ids = group_ids[torch.randperm(len(group_ids))]
             
             idx = 0
             while idx < len(group_ids):
@@ -351,5 +353,13 @@ class GPUGroupedBufferSet():
                 
                 yield bdata
                 
+
+    def __iter__(self):
+        self.iter = iter(self())
+        return self
+
+    def __next__(self):
+        return next(self.iter)
+
     def __len__(self):
         return self.num_groups

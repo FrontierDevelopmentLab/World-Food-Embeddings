@@ -18,6 +18,9 @@ from torch.utils.data import DataLoader
 from wfe.data.utils import mParallel
 from wfe.datamodules.datasets.radiant_earth_dataset import RadiantEarthSourceDataset, RadiantEarthCachedDataset
 from wfe.datamodules.datasets.utils import convert_timestamps_to_dates
+from wfe.utils import ElapsedTimes
+
+times = ElapsedTimes()
 
 class RadiantEarthDataModule(LightningDataModule):
     def __init__(
@@ -81,6 +84,7 @@ class RadiantEarthDataModule(LightningDataModule):
             for c in pbar(redset.chips):
                 c = c.as_dict()
                 if "chip_id" in c.keys():
+                    c['chip'] = c['chip'].astype(np.uint8)
                     save_chip(c, self.cache_preprocess, self.cache_path)
                     fields_info.append(get_fields_info(c))
                 else:
@@ -126,7 +130,7 @@ class RadiantEarthDataModule(LightningDataModule):
             # prefetch_factor=1,
             persistent_workers=False,
             drop_last=True,
-            shuffle=False,
+            shuffle=True,
             pin_memory=True,
         )
 
@@ -140,6 +144,7 @@ def save_chip(chip_dict, cache_preprocess, cache_path):
 
 
 def get_fields_info(item):
+  with times("get_fields_info"):
     f = item['field_ids']
     fids = np.unique(f)
     fids = fids[fids!=0]
@@ -160,4 +165,4 @@ def get_fields_info(item):
             info['label'] = int(np.round(np.mean(item['labels'][f==fid]), 0))
 
         finfo.append(info)
-    return pd.DataFrame(finfo)
+  return pd.DataFrame(finfo)
